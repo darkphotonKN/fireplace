@@ -1,6 +1,7 @@
 import { api, apiErrorFrom } from "./client";
 import type { components } from "./generated/schema";
 import { markTouchedToday } from "@/lib/touchedToday";
+import { notifyPlansChanged } from "@/lib/plansChanged";
 
 /**
  * The plans surface through the generated client (FS-0004, I-0016).
@@ -18,6 +19,10 @@ import { markTouchedToday } from "@/lib/touchedToday";
  * rather than in the callers because this is the one seam every mutation
  * already crosses — add a mutation to this file, add the line. A read never
  * gets one (R13), and a rejected call never reaches it (R14).
+ *
+ * PLANS CHANGED: create, update and delete also announce the change, so the
+ * shell's plan list (which outlives every page) refetches. Same seam, same
+ * reason: a page can't forget to tell it.
  */
 export type Plan = components["schemas"]["PlanResp"];
 export type CreatePlanRequest = components["schemas"]["CreatePlanReq"];
@@ -42,6 +47,7 @@ export const createPlan = async (plan: CreatePlanRequest): Promise<Plan> => {
   const { data, error, response } = await api.POST("/api/plans", { body: plan });
   if (error) throw apiErrorFrom(error, response.status);
   markTouchedToday();
+  notifyPlansChanged();
   return data!;
 };
 
@@ -55,6 +61,7 @@ export const updatePlan = async (
   });
   if (error) throw apiErrorFrom(error, response.status);
   markTouchedToday();
+  notifyPlansChanged();
   return data!;
 };
 
@@ -64,6 +71,7 @@ export const deletePlan = async (id: string): Promise<void> => {
   });
   if (error) throw apiErrorFrom(error, response.status);
   markTouchedToday();
+  notifyPlansChanged();
 };
 
 export const listSharedPlans = async (
