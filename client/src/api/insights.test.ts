@@ -49,20 +49,29 @@ describe('setDayPlanSettings', () => {
   });
 });
 
-/** FS-KK5FT R44, §API surface: setDayPlanReset. */
+/** FS-KK5FT R44, R58, R64, §API surface: setDayPlanReset. */
 describe('setDayPlanReset', () => {
-  it('should put the plan, the switch and the hour and resolve to the saved setting', async () => {
-    const saved = { asked: false, resetEnabled: false, resetHour: 4 };
+  it('should put the plan, the switch, the hour and keep and resolve to the saved setting', async () => {
+    const saved = { asked: false, resetEnabled: false, resetHour: 4, resetKeepTodos: true };
     api.PUT.mockResolvedValue({ data: saved, error: undefined, response: { status: 200 } });
-    await expect(setDayPlanReset('plan-1', false, 4)).resolves.toEqual(saved);
+    await expect(setDayPlanReset('plan-1', false, 4, true)).resolves.toEqual(saved);
     expect(api.PUT).toHaveBeenCalledWith('/api/insights/day-plan/reset', {
-      body: { planId: 'plan-1', enabled: false, hour: 4 },
+      body: { planId: 'plan-1', enabled: false, hour: 4, keepTodos: true },
+    });
+  });
+
+  // An absent keepTodos stores keep off (R58), so keep off is sent too (R64).
+  it('should send keep off rather than leave it out', async () => {
+    api.PUT.mockResolvedValue({ data: {}, error: undefined, response: { status: 200 } });
+    await setDayPlanReset('plan-1', true, 0, false);
+    expect(api.PUT).toHaveBeenCalledWith('/api/insights/day-plan/reset', {
+      body: { planId: 'plan-1', enabled: true, hour: 0, keepTodos: false },
     });
   });
 
   it('should throw the problem with its code', async () => {
     api.PUT.mockResolvedValue({ data: undefined, error: { code: 'NOT_FOUND' }, response: { status: 404 } });
-    await expect(setDayPlanReset('plan-1', true, 0)).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
+    await expect(setDayPlanReset('plan-1', true, 0, false)).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
   });
 });
 

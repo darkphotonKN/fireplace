@@ -12,10 +12,14 @@ import {
   planDate,
   RESET_HOURS,
   resetHourLabel,
+  resetOf,
   resolveDayPlan,
   resolveMyDay,
   restoreEntry,
+  sameReset,
   type CandidateSource,
+  type DailyReset,
+  type ResetDay,
   type DayPlanEntrySource,
 } from './dayPlan';
 
@@ -405,7 +409,7 @@ describe('nextBoundary', () => {
   });
 });
 
-// The select's 13 options, 12am to 12pm (FS-KK5FT R40, D3).
+// The dropdown's 13 options, 12am to 12pm (FS-KK5FT R40, R68, D3).
 describe('RESET_HOURS and resetHourLabel', () => {
   it('should offer 12am to 12pm, by the hour', () => {
     expect(RESET_HOURS.map(resetHourLabel)).toEqual([
@@ -416,11 +420,13 @@ describe('RESET_HOURS and resetHourLabel', () => {
 });
 
 // The per-plan cache (FS-KK5FT R34): anything but a well-formed setting is
-// the default, on at 12am.
+// the default, on at 12am. The cache holds only the part that picks the date
+// (R66): keep is never written to it, so it is never read back, and a value
+// cached with a `keep` key still parses, without it.
 describe('parseCachedReset', () => {
   const DEFAULT = { enabled: true, hour: 0 };
 
-  it.each<[string, string | null, { enabled: boolean; hour: number }]>([
+  it.each<[string, string | null, ResetDay]>([
     ['absent', null, DEFAULT],
     ['not JSON', '{oops', DEFAULT],
     ['not an object', '4', DEFAULT],
@@ -432,7 +438,32 @@ describe('parseCachedReset', () => {
     ['enabled not a boolean', '{"enabled":"yes","hour":4}', DEFAULT],
     ['on at 4am', '{"enabled":true,"hour":4}', { enabled: true, hour: 4 }],
     ['off, hour kept', '{"enabled":false,"hour":12}', { enabled: false, hour: 12 }],
+    ['a keep key, tolerated and dropped', '{"enabled":true,"hour":4,"keep":true}', { enabled: true, hour: 4 }],
   ])('%s', (_what, raw, want) => {
-    expect(parseCachedReset(raw)).toEqual(want);
+    expect(parseCachedReset(raw)).toStrictEqual(want);
+  });
+});
+
+// Whether the timer re-arms and the date is re-read (FS-KK5FT R65, R66):
+// keep moves neither the plan date nor the boundary, so a keep-only change is
+// the same reset; the switch or the hour is not.
+describe('sameReset', () => {
+  const on4: DailyReset = { enabled: true, hour: 4, keep: false };
+
+  it.each<[string, DailyReset, boolean]>([
+    ['keep only', { ...on4, keep: true }, true],
+    ['the hour', { ...on4, hour: 5 }, false],
+    ['the switch', { ...on4, enabled: false }, false],
+  ])('a change to %s', (_what, other, same) => {
+    expect(sameReset(on4, other)).toBe(same);
+  });
+});
+
+// The reset a response's settings carry (FS-KK5FT R28, R64), keep included.
+describe('resetOf', () => {
+  it('should read the switch, the hour and keep', () => {
+    expect(
+      resetOf({ resetEnabled: false, resetHour: 6, resetKeepTodos: true })
+    ).toEqual({ enabled: false, hour: 6, keep: true });
   });
 });

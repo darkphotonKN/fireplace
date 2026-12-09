@@ -112,7 +112,7 @@ const planned = (
   generatedAt: DRAWN_AT,
   refreshesRemaining: 3,
   groups,
-  settings: { asked: true, resetEnabled: true, resetHour: 0 },
+  settings: { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false },
   ...extra,
 });
 
@@ -123,7 +123,7 @@ const notPlanned = (extra: Record<string, unknown> = {}) => ({
   refreshesRemaining: 3,
   groups: [],
   // Asked already, so the card is the plain one; the first ask overrides it.
-  settings: { asked: true, resetEnabled: true, resetHour: 0 },
+  settings: { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false },
   ...extra,
 });
 
@@ -145,8 +145,8 @@ const PLAN = planned([
 const withMinutes = (dailyMinutes?: number) =>
   planned(PLAN.groups, {
     settings: dailyMinutes
-      ? { asked: true, dailyMinutes, resetEnabled: true, resetHour: 0 }
-      : { asked: true, resetEnabled: true, resetHour: 0 },
+      ? { asked: true, dailyMinutes, resetEnabled: true, resetHour: 0, resetKeepTodos: false }
+      : { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false },
   });
 
 /** A failure the section must read by its code; `detail` is prose it ignores. */
@@ -496,7 +496,7 @@ describe('DayPlanSection', () => {
 
   describe('the first ask, hours a day (R108–R112)', () => {
     const neverAsked = (extra: Record<string, unknown> = {}) =>
-      notPlanned({ settings: { asked: false, resetEnabled: true, resetHour: 0 }, ...extra });
+      notPlanned({ settings: { asked: false, resetEnabled: true, resetHour: 0, resetKeepTodos: false }, ...extra });
     const chips = () => within(screen.getByRole('group', { name: QUESTION }));
 
     /** Mounts and presses Cook up my day, which asks first (FS-QVWTD S4). */
@@ -534,7 +534,7 @@ describe('DayPlanSection', () => {
     });
 
     it('should save the chip then plan, once each and in that order, in one click', async () => {
-      setDayPlanSettings.mockResolvedValue({ asked: true, dailyMinutes: 60, resetEnabled: true, resetHour: 0 });
+      setDayPlanSettings.mockResolvedValue({ asked: true, dailyMinutes: 60, resetEnabled: true, resetHour: 0, resetKeepTodos: false });
       planMyDay.mockResolvedValue(withMinutes(60));
       await answer('1 hour');
 
@@ -550,7 +550,7 @@ describe('DayPlanSection', () => {
     });
     it('should not ask once asked, so a later not-planned read shows the plain card', async () => {
       freezeDate(new Date(2026, 9, 25, 23, 0));
-      setDayPlanSettings.mockResolvedValue({ asked: true, dailyMinutes: 120, resetEnabled: true, resetHour: 0 });
+      setDayPlanSettings.mockResolvedValue({ asked: true, dailyMinutes: 120, resetEnabled: true, resetHour: 0, resetKeepTodos: false });
       planMyDay.mockResolvedValue(PLAN);
       await answer('2 hours');
       await screen.findByText('Write the release notes');
@@ -559,7 +559,7 @@ describe('DayPlanSection', () => {
       getDayPlan.mockResolvedValue(
         notPlanned({
           date: '2026-10-26',
-          settings: { asked: true, dailyMinutes: 120, resetEnabled: true, resetHour: 0 },
+          settings: { asked: true, dailyMinutes: 120, resetEnabled: true, resetHour: 0, resetKeepTodos: false },
         })
       );
       vi.setSystemTime(new Date(2026, 9, 26, 8, 0));
@@ -587,7 +587,7 @@ describe('DayPlanSection', () => {
     it('should ask again when both the save and the draw fail, and send the chosen answer again on retry (R110)', async () => {
       setDayPlanSettings
         .mockRejectedValueOnce(unavailable())
-        .mockResolvedValueOnce({ asked: true, dailyMinutes: 60, resetEnabled: true, resetHour: 0 });
+        .mockResolvedValueOnce({ asked: true, dailyMinutes: 60, resetEnabled: true, resetHour: 0, resetKeepTodos: false });
       planMyDay.mockRejectedValueOnce(unavailable()).mockResolvedValueOnce(withMinutes(60));
       await answer('1 hour');
       await screen.findByText(/Couldn.t plan your day/);
@@ -630,8 +630,8 @@ describe('DayPlanSection', () => {
       setDayPlanSettings.mockImplementation(
         async (_: string, dailyMinutes: number | null) =>
           dailyMinutes === null
-            ? { asked: true, resetEnabled: true, resetHour: 0 }
-            : { asked: true, dailyMinutes, resetEnabled: true, resetHour: 0 }
+            ? { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false }
+            : { asked: true, dailyMinutes, resetEnabled: true, resetHour: 0, resetKeepTodos: false }
       );
     /** Saves held open until the test settles each one, in order. */
     const heldSaves = () => {
@@ -640,7 +640,7 @@ describe('DayPlanSection', () => {
         (_: string, dailyMinutes: number) =>
           new Promise((resolve, reject) =>
             pending.push({
-              ok: () => resolve({ asked: true, dailyMinutes, resetEnabled: true, resetHour: 0 }),
+              ok: () => resolve({ asked: true, dailyMinutes, resetEnabled: true, resetHour: 0, resetKeepTodos: false }),
               fail: reject,
             })
           )
@@ -766,7 +766,7 @@ describe('DayPlanSection', () => {
 
     it('should count a cog save as asked, so Cook up my day asks nothing after (R118)', async () => {
       echo();
-      getDayPlan.mockResolvedValue(notPlanned({ settings: { asked: false, resetEnabled: true, resetHour: 0 } }));
+      getDayPlan.mockResolvedValue(notPlanned({ settings: { asked: false, resetEnabled: true, resetHour: 0, resetKeepTodos: false } }));
       planMyDay.mockResolvedValue(PLAN);
       mount();
       await cookUp();
@@ -1128,12 +1128,18 @@ describe('DayPlanSection', () => {
       dailyMinutes?: number;
       resetEnabled: boolean;
       resetHour: number;
+      resetKeepTodos: boolean;
     };
     /** The settings a read or a save brings back, with the reset given. */
-    const withReset = (resetEnabled: boolean, resetHour: number): Settings => ({
+    const withReset = (
+      resetEnabled: boolean,
+      resetHour: number,
+      resetKeepTodos = false
+    ): Settings => ({
       asked: true,
       resetEnabled,
       resetHour,
+      resetKeepTodos,
     });
     const cache = (enabled: boolean, hour: number) =>
       window.localStorage.setItem(
@@ -1351,9 +1357,8 @@ describe('DayPlanSection', () => {
           await screen.findByRole('button', { name: 'Day plan settings' })
         );
 
-        fireEvent.change(screen.getByRole('combobox', { name: 'New day starts at' }), {
-          target: { value: '4' },
-        });
+        fireEvent.click(screen.getByRole('button', { name: /^New day starts at/ }));
+        fireEvent.click(screen.getByRole('option', { name: '4am' }));
         await waitFor(() =>
           expect(readDates()).toEqual(['2026-10-25', '2026-10-24'])
         );
@@ -1402,8 +1407,22 @@ describe('DayPlanSection', () => {
         );
       const back = () =>
         userEvent.click(screen.getByRole('button', { name: 'Back to day plan' }));
+      /** The block's three controls, in document order (R62). */
+      const expectControlsInOrder = () => {
+        const controls = [
+          startFresh()!,
+          screen.getByRole('button', { name: /^New day starts at/ }),
+          screen.getByRole('switch', { name: 'Keep the same to-dos' }),
+        ];
+        for (let i = 1; i < controls.length; i++) {
+          expect(
+            controls[i - 1].compareDocumentPosition(controls[i]) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+          ).toBeTruthy();
+        }
+      };
 
-      it("should open only the Daily reset block from My day's view, and Hours a day then the block from FireIntelligence's", async () => {
+      it("should open only the Daily reset block, its three controls in order, from My day's view, and Hours a day then the block from FireIntelligence's", async () => {
         getCustomDayPlan.mockResolvedValue(myDay([MINE]));
         await renderSection();
         await userEvent.click(
@@ -1413,7 +1432,8 @@ describe('DayPlanSection', () => {
 
         await openCog();
         expect(startFresh()).toBeTruthy();
-        expect(screen.getByRole('combobox', { name: 'New day starts at' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: /^New day starts at/ })).toBeTruthy();
+        expectControlsInOrder();
         expect(screen.queryByText('Hours a day')).toBeNull();
         await back();
         expect(screen.getByRole('list', { name: 'My day' })).toBeTruthy();
@@ -1426,6 +1446,7 @@ describe('DayPlanSection', () => {
         expect(
           hours.compareDocumentPosition(startFresh()!) & Node.DOCUMENT_POSITION_FOLLOWING
         ).toBeTruthy();
+        expectControlsInOrder();
       });
 
       it('should open Hours a day and the Daily reset block from the unplanned card', async () => {
@@ -1443,11 +1464,18 @@ describe('DayPlanSection', () => {
     describe('saving (R40–R43)', () => {
       const startFresh = () =>
         screen.getByRole('switch', { name: 'Start fresh each day' });
-      const hourSelect = () =>
-        screen.getByRole('combobox', { name: 'New day starts at' }) as HTMLSelectElement;
+      const hourTrigger = () =>
+        screen.getByRole('button', { name: /^New day starts at/ });
+      /** Opens the hour dropdown and chooses the hour labelled. */
+      const pickHour = async (label: string) => {
+        await userEvent.click(hourTrigger());
+        await userEvent.click(screen.getByRole('option', { name: label }));
+      };
+      const keepTodos = () =>
+        screen.getByRole('switch', { name: 'Keep the same to-dos' });
       /** Mounts on a read carrying the reset given and opens the cog. */
-      const openOn = async (enabled: boolean, hour: number) => {
-        serve(withReset(enabled, hour));
+      const openOn = async (enabled: boolean, hour: number, keep = false) => {
+        serve(withReset(enabled, hour, keep));
         const view = mount();
         await userEvent.click(
           await screen.findByRole('button', { name: 'Day plan settings' })
@@ -1455,34 +1483,42 @@ describe('DayPlanSection', () => {
         return view;
       };
       /** The server stores a save and echoes its settings, hours and all. */
-      const store = (enabled: boolean, hour: number) =>
-        (server = { ...server, resetEnabled: enabled, resetHour: hour });
+      const store = (enabled: boolean, hour: number, keep: boolean) =>
+        (server = {
+          ...server,
+          resetEnabled: enabled,
+          resetHour: hour,
+          resetKeepTodos: keep,
+        });
       /** Every save lands at once. */
       const echo = () =>
         setDayPlanReset.mockImplementation(
-          async (_: string, enabled: boolean, hour: number) => store(enabled, hour)
+          async (_: string, enabled: boolean, hour: number, keep: boolean) =>
+            store(enabled, hour, keep)
         );
       /** Saves held open until the test settles each one, in order. */
       const heldSaves = () => {
         const pending: { ok: () => void; fail: (err: unknown) => void }[] = [];
         setDayPlanReset.mockImplementation(
-          (_: string, enabled: boolean, hour: number) =>
+          (_: string, enabled: boolean, hour: number, keep: boolean) =>
             new Promise((resolve, reject) =>
-              pending.push({ ok: () => resolve(store(enabled, hour)), fail: reject })
+              pending.push({
+                ok: () => resolve(store(enabled, hour, keep)),
+                fail: reject,
+              })
             )
         );
         return pending;
       };
 
-      it('should show the saved setting, disable the select while off, and keep its value', async () => {
+      it('should show the saved setting, disable the hour while off, and keep its value', async () => {
         await openOn(false, 4);
 
         expect(startFresh()).toHaveAttribute('aria-checked', 'false');
-        expect(hourSelect()).toBeDisabled();
-        expect(hourSelect().value).toBe('4');
-        expect(
-          Array.from(hourSelect().options).map((o) => o.textContent)
-        ).toHaveLength(13);
+        expect(hourTrigger()).toBeDisabled();
+        expect(hourTrigger()).toHaveAccessibleName('New day starts at 4am');
+        await userEvent.click(hourTrigger());
+        expect(screen.queryByRole('listbox')).toBeNull();
         expect(screen.getByText('Your day plans carry over to the next day.')).toBeTruthy();
       });
 
@@ -1491,12 +1527,12 @@ describe('DayPlanSection', () => {
         const pending = heldSaves();
         await openOn(true, 0);
 
-        await userEvent.selectOptions(hourSelect(), '4');
+        await pickHour('4am');
         expect(screen.getByText('Your day plans start fresh at 4am.')).toBeTruthy();
         await userEvent.click(startFresh());
         expect(startFresh()).toHaveAttribute('aria-checked', 'false');
-        expect(hourSelect()).toBeDisabled();
-        expect(hourSelect().value).toBe('4');
+        expect(hourTrigger()).toBeDisabled();
+        expect(hourTrigger()).toHaveAccessibleName('New day starts at 4am');
         // One request at a time: the next waits for the one before.
         expect(setDayPlanReset).toHaveBeenCalledTimes(1);
 
@@ -1505,8 +1541,8 @@ describe('DayPlanSection', () => {
         await act(async () => pending[1].ok());
 
         expect(setDayPlanReset.mock.calls).toEqual([
-          ['plan-1', true, 4],
-          ['plan-1', false, 4],
+          ['plan-1', true, 4, false],
+          ['plan-1', false, 4, false],
         ]);
         expect(startFresh()).toHaveAttribute('aria-checked', 'false');
         expect(cached()).toEqual({ enabled: false, hour: 4 });
@@ -1518,10 +1554,10 @@ describe('DayPlanSection', () => {
         setDayPlanReset.mockRejectedValue(unavailable('not found, prose that may change'));
         await openOn(true, 0);
 
-        await userEvent.selectOptions(hourSelect(), '6');
+        await pickHour('6am');
 
         expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
-        expect(hourSelect().value).toBe('0');
+        expect(hourTrigger()).toHaveAccessibleName('New day starts at 12am');
         expect(screen.getByText('Your day plans start fresh at 12am.')).toBeTruthy();
         expect(screen.queryByRole('alert')).toBeNull();
       });
@@ -1541,7 +1577,7 @@ describe('DayPlanSection', () => {
         await openOn(true, 0);
         expect(readDates()).toEqual(['2026-10-25']);
 
-        await userEvent.selectOptions(hourSelect(), '4');
+        await pickHour('4am');
 
         await waitFor(() =>
           expect(readDates()).toEqual(['2026-10-25', '2026-10-24'])
@@ -1578,12 +1614,86 @@ describe('DayPlanSection', () => {
           await screen.findByRole('button', { name: 'Day plan settings' })
         );
 
-        await userEvent.selectOptions(hourSelect(), '4');
+        await pickHour('4am');
         await userEvent.click(startFresh());
         await waitFor(() => expect(setDayPlanReset).toHaveBeenCalledTimes(2));
         await settle();
 
         expect(readDates()).toEqual(['2026-10-25']);
+      });
+
+      describe('Keep the same to-dos (FS-KK5FT §Change: Keep the same to-dos, R62–R66)', () => {
+        it('should save keep with the reset as it stands, say what it does, and read nothing again', async () => {
+          echo();
+          freezeDate(new Date(2026, 9, 25, 13, 0));
+          // My day is empty (not planned): a keep save still reads nothing (R65).
+          await openOn(true, 4);
+          expect(keepTodos()).toHaveAttribute('aria-checked', 'false');
+
+          await userEvent.click(keepTodos());
+
+          expect(keepTodos()).toHaveAttribute('aria-checked', 'true');
+          expect(
+            screen.getByText('Your to-dos stay; their progress resets at 4am.')
+          ).toBeTruthy();
+          await waitFor(() => expect(setDayPlanReset).toHaveBeenCalledTimes(1));
+          await settle();
+          expect(setDayPlanReset).toHaveBeenCalledWith('plan-1', true, 4, true);
+          expect(keepTodos()).toHaveAttribute('aria-checked', 'true');
+          expect(readDates()).toEqual(['2026-10-25']);
+          expect(getCustomDayPlan).toHaveBeenCalledTimes(1);
+          expect(planMyDay).not.toHaveBeenCalled();
+          expect(addCustomDayPlanEntry).not.toHaveBeenCalled();
+          // The cache is for the date, which keep never moves (R66).
+          expect(cached()).toEqual({ enabled: true, hour: 4 });
+        });
+
+        it('should show keep disabled with its value while the reset is off, and save nothing on a click', async () => {
+          await openOn(false, 4, true);
+
+          expect(keepTodos()).toBeDisabled();
+          expect(keepTodos()).toHaveAttribute('aria-checked', 'true');
+          expect(screen.getByText('Your day plans carry over to the next day.')).toBeTruthy();
+          await userEvent.click(keepTodos());
+          expect(setDayPlanReset).not.toHaveBeenCalled();
+        });
+
+        it('should send the current keep with every change, one save after another, the last change stored', async () => {
+          freezeDate(new Date(2026, 9, 25, 13, 0));
+          const pending = heldSaves();
+          await openOn(true, 4, true);
+
+          await pickHour('6am');
+          await userEvent.click(keepTodos());
+          await userEvent.click(startFresh());
+          expect(keepTodos()).toHaveAttribute('aria-checked', 'false');
+          expect(keepTodos()).toBeDisabled();
+          expect(setDayPlanReset).toHaveBeenCalledTimes(1);
+
+          for (let i = 0; i < 3; i++) {
+            await waitFor(() => expect(pending.length).toBe(i + 1));
+            await act(async () => pending[i].ok());
+          }
+
+          expect(setDayPlanReset.mock.calls).toEqual([
+            ['plan-1', true, 6, true],
+            ['plan-1', true, 6, false],
+            ['plan-1', false, 6, false],
+          ]);
+          expect(server).toMatchObject({ resetEnabled: false, resetHour: 6, resetKeepTodos: false });
+          expect(keepTodos()).toHaveAttribute('aria-checked', 'false');
+        });
+
+        it('should put keep back and say so quietly when its save fails', async () => {
+          setDayPlanReset.mockRejectedValue(unavailable());
+          await openOn(true, 4);
+
+          await userEvent.click(keepTodos());
+
+          expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
+          expect(keepTodos()).toHaveAttribute('aria-checked', 'false');
+          expect(screen.getByText('Your day plans start fresh at 4am.')).toBeTruthy();
+        });
       });
 
       describe('a save that lands while a read is in flight (R35, R42)', () => {
@@ -1600,9 +1710,9 @@ describe('DayPlanSection', () => {
           await openOn(true, 0);
           const read = holdNextRead();
 
-          // The keyboard steps the select: 3am moves the date, 4am keeps it.
-          await userEvent.selectOptions(hourSelect(), '3');
-          await userEvent.selectOptions(hourSelect(), '4');
+          // Two choices in a row: 3am moves the date, 4am keeps it.
+          await pickHour('3am');
+          await pickHour('4am');
           await act(async () => pending[0].ok());
           await waitFor(() => expect(readDates()).toEqual(['2026-10-25', '2026-10-24']));
           await waitFor(() => expect(pending.length).toBe(2));
@@ -1614,7 +1724,7 @@ describe('DayPlanSection', () => {
             )
           );
 
-          expect(hourSelect().value).toBe('4');
+          expect(hourTrigger()).toHaveAccessibleName('New day starts at 4am');
           expect(screen.getByText('Your day plans start fresh at 4am.')).toBeTruthy();
           expect(cached()).toEqual({ enabled: true, hour: 4 });
         });

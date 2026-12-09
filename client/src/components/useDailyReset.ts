@@ -3,18 +3,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DayPlanSettings } from '@/api/insights';
 import {
-  DEFAULT_RESET,
   nextBoundary,
   parseCachedReset,
   planDate,
   resetOf,
   sameReset,
-  type DailyReset,
+  type ResetDay,
 } from '@/lib/dayPlan';
 
 /**
  * A plan's daily reset as the Day plan card holds it (FS-KK5FT R33–R36): the
- * setting the card picks its day by, its cache, and the rollover timer.
+ * setting the card picks its day by, its cache, and the rollover timer. Only
+ * the part that picks the day: keep moves neither the date nor the boundary,
+ * is never cached, and the block shows it from the settings (R66).
  *
  * The plan's cached setting until `adopt` is handed the settings a read, a
  * draw or a save brought back (R34, R35, R42). Every change goes through
@@ -31,18 +32,18 @@ import {
 const resetKey = (planId: string) => `dayPlanReset:${planId}`;
 
 /** The plan's cached daily reset; the default if absent, bad or blocked. */
-function readCachedReset(planId: string): DailyReset {
+function readCachedReset(planId: string): ResetDay {
   try {
     return parseCachedReset(window.localStorage.getItem(resetKey(planId)));
   } catch {
-    return DEFAULT_RESET;
+    return parseCachedReset(null);
   }
 }
 
 /** Caches a plan's daily reset; storage blocked, it is just not kept. */
-function cacheReset(planId: string, reset: DailyReset) {
+function cacheReset(planId: string, { enabled, hour }: ResetDay) {
   try {
-    window.localStorage.setItem(resetKey(planId), JSON.stringify(reset));
+    window.localStorage.setItem(resetKey(planId), JSON.stringify({ enabled, hour }));
   } catch {
     // As above.
   }
@@ -58,14 +59,14 @@ export function useDailyReset(
   }
 ) {
   // The setting and the plan it is for: another plan's is never used.
-  const heldRef = useRef<{ planId: string; reset: DailyReset } | null>(null);
+  const heldRef = useRef<{ planId: string; reset: ResetDay } | null>(null);
   // Bumped when the setting changes or the timer fires: the timer re-arms.
   const [arming, setArming] = useState(0);
   const onBoundaryRef = useRef(onBoundary);
   onBoundaryRef.current = onBoundary;
 
   /** The setting the card picks its day by. */
-  const current = useCallback((): DailyReset => {
+  const current = useCallback((): ResetDay => {
     if (heldRef.current?.planId !== planId) {
       heldRef.current = { planId, reset: readCachedReset(planId) };
     }
@@ -80,8 +81,9 @@ export function useDailyReset(
    * cached for the next visit, and the timer follows it. Returns that reset.
    */
   const adopt = useCallback(
-    (settings: DayPlanSettings): DailyReset => {
-      const reset = resetOf(settings);
+    (settings: DayPlanSettings): ResetDay => {
+      const { enabled, hour } = resetOf(settings);
+      const reset = { enabled, hour };
       const changed = !sameReset(reset, current());
       heldRef.current = { planId, reset };
       cacheReset(planId, reset);
