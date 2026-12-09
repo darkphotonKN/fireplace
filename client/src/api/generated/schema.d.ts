@@ -202,7 +202,7 @@ export interface paths {
         get?: never;
         /**
          * Save the daily reset for a plan
-         * @description Saves the caller's daily reset for the plan and returns the caller's whole day plan setting. Per user on a shared plan, and shared by the caller's generated and custom day plans. enabled true starts both day plans fresh each day at hour, a whole local hour from 0 (12am) to 12 (12pm); enabled false carries the latest stored day forward to a day with nothing stored. hour is kept while enabled is false. A later save replaces an earlier one. Saving never plans and never carries: no model call, no draw, no copy, the stored day plans, refreshesRemaining and asked unchanged; the setting applies from the next read. A plan the caller cannot access is 404.
+         * @description Saves the caller's daily reset for the plan and returns the caller's whole day plan setting. Per user on a shared plan, and shared by the caller's generated and custom day plans. enabled true starts both day plans fresh each day at hour, a whole local hour from 0 (12am) to 12 (12pm); enabled false carries the latest stored day forward to a day with nothing stored. hour is kept while enabled is false. keepTodos, optional and false when absent, keeps the to-dos while enabled is true: a new day starts with the latest stored day's to-dos, every one unticked, instead of fresh; enabled false ignores it and keeps it. A later save replaces an earlier one, keepTodos included. Saving never plans and never carries: no model call, no draw, no copy, the stored day plans, refreshesRemaining and asked unchanged; the setting applies from the next read. A plan the caller cannot access is 404.
          */
         put: operations["setDayPlanReset"];
         post?: never;
@@ -1146,6 +1146,8 @@ export interface components {
              * @description The local hour the new day starts at while resetEnabled is true, 0 (12am) to 12 (12pm); 0 when the caller never saved one, and kept, unused, while resetEnabled is false
              */
             resetHour: number;
+            /** @description Keep to-dos, part of the caller's daily reset for this plan and shared by both day plans: true, while resetEnabled is true a new day starts with the latest stored day's to-dos, every one unticked; false, it starts fresh. false when the caller never saved one, and kept, unused, while resetEnabled is false */
+            resetKeepTodos: boolean;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -1353,6 +1355,8 @@ export interface components {
              * @description The local hour the new day starts at, 0 (12am) to 12 (12pm); kept while enabled is false
              */
             hour: number;
+            /** @description Optional, false when absent. true, while enabled is true a new day starts with the latest stored day's to-dos, every one unticked, so their progress resets; false, it starts fresh. Kept, and ignored, while enabled is false, which already carries to-dos and ticks */
+            keepTodos?: boolean;
             /**
              * Format: uuid
              * @description Plan id

@@ -67,7 +67,7 @@ describe('PlanLayout', () => {
       refreshesRemaining: 3,
       groups: [],
       // Asked already (R108).
-      settings: { asked: true, resetEnabled: true, resetHour: 0 },
+      settings: { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false },
     });
     planMyDay.mockReset();
     // No My day either: the unplanned card (FS-QVWTD R25).

@@ -42,6 +42,7 @@ type fakeDayPlans struct {
 	setSettings bool
 
 	gotHour  int
+	gotKeep  bool
 	setReset bool
 }
 
@@ -476,16 +477,18 @@ func (f *fakeDayPlans) SetDayPlanSettings(ctx context.Context, planID, userID uu
 const settingsPath = dayPlanPath + "/settings"
 
 // FS-02JBZ R101: settings are always on the day plan, dailyMinutes only when
-// set. FS-KK5FT R28: the reset fields always, a reset that is off included.
+// set. FS-KK5FT R28, R59: the reset fields always, a reset that is off and
+// keep off included.
 func TestDayPlan_SettingsAreAlwaysPresentAndMinutesOnlyWhenSet(t *testing.T) {
 	for name, tc := range map[string]struct {
 		settings DayPlanSettingsResponse
 		want     string
 	}{
-		"never asked": {DayPlanSettingsResponse{ResetEnabled: true}, `"settings":{"asked":false,"resetEnabled":true,"resetHour":0}`},
-		"no budget":   {DayPlanSettingsResponse{Asked: true, ResetEnabled: true}, `"settings":{"asked":true,"resetEnabled":true,"resetHour":0}`},
-		"2 hours":     {DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true}, `"settings":{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0}`},
-		"reset off":   {DayPlanSettingsResponse{ResetEnabled: false, ResetHour: 4}, `"settings":{"asked":false,"resetEnabled":false,"resetHour":4}`},
+		"never asked": {DayPlanSettingsResponse{ResetEnabled: true}, `"settings":{"asked":false,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
+		"no budget":   {DayPlanSettingsResponse{Asked: true, ResetEnabled: true}, `"settings":{"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
+		"2 hours":     {DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true}, `"settings":{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
+		"reset off":   {DayPlanSettingsResponse{ResetEnabled: false, ResetHour: 4}, `"settings":{"asked":false,"resetEnabled":false,"resetHour":4,"resetKeepTodos":false}`},
+		"keep on":     {DayPlanSettingsResponse{ResetEnabled: true, ResetHour: 4, ResetKeepTodos: true}, `"settings":{"asked":false,"resetEnabled":true,"resetHour":4,"resetKeepTodos":true}`},
 	} {
 		plan := DayPlanResponse{PlanID: uuid.New(), Date: "2026-10-25", Status: "not_planned", RefreshesRemaining: 3, Settings: tc.settings}
 		api := newDayPlanAPI(t, &fakeDayPlans{plan: plan}, uuid.New())
@@ -508,8 +511,8 @@ func TestSetDayPlanSettings_ForwardsIdentityPlanAndMinutesAndPublishesTheSetting
 		settings DayPlanSettingsResponse
 		wantBody string
 	}{
-		"120":  {120, ptrInt(120), DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true}, `{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0}`},
-		"null": {nil, nil, DayPlanSettingsResponse{Asked: true, ResetEnabled: true}, `{"asked":true,"resetEnabled":true,"resetHour":0}`},
+		"120":  {120, ptrInt(120), DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true}, `{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
+		"null": {nil, nil, DayPlanSettingsResponse{Asked: true, ResetEnabled: true}, `{"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
 	} {
 		caller, planID := uuid.New(), uuid.New()
 		d := &fakeDayPlans{settings: tc.settings}
@@ -599,28 +602,58 @@ func TestSetDayPlanSettings_APlanTheCallerCannotAccessIs404NotFound(t *testing.T
 	}
 }
 
-func (f *fakeDayPlans) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (DayPlanSettingsResponse, error) {
+func (f *fakeDayPlans) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (DayPlanSettingsResponse, error) {
 	f.calls++
-	f.gotPlan, f.gotUser, f.gotEnabled, f.gotHour, f.setReset = planID, userID, &enabled, hour, true
+	f.gotPlan, f.gotUser, f.gotEnabled, f.gotHour, f.gotKeep, f.setReset = planID, userID, &enabled, hour, keep, true
 	return f.settings, f.err
 }
 
 const resetPath = dayPlanPath + "/reset"
 
-// FS-KK5FT R25, R28: the caller's reset is forwarded with their identity and
-// the whole DayPlanSettings comes back, the reset fields always present.
+// FS-KK5FT R25, R28, R58, R59: the caller's reset is forwarded with their
+// identity and the whole DayPlanSettings comes back, the reset fields always
+// present. keepTodos is optional: absent saves keep off (Edge States "Old
+// client PUTs without keepTodos").
 func TestSetDayPlanReset_ForwardsIdentityPlanAndResetAndPublishesTheSetting(t *testing.T) {
-	caller, planID := uuid.New(), uuid.New()
-	d := &fakeDayPlans{settings: DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: false, ResetHour: 4}}
+	for name, tc := range map[string]struct {
+		body     map[string]any
+		settings DayPlanSettingsResponse
+		wantKeep bool
+		want     string
+	}{
+		"reset off, no keepTodos": {
+			map[string]any{"enabled": false, "hour": 4},
+			DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: false, ResetHour: 4},
+			false, `{"dailyMinutes":120,"asked":true,"resetEnabled":false,"resetHour":4,"resetKeepTodos":false}`,
+		},
+		"keep on": {
+			map[string]any{"enabled": true, "hour": 4, "keepTodos": true},
+			DayPlanSettingsResponse{ResetEnabled: true, ResetHour: 4, ResetKeepTodos: true},
+			true, `{"asked":false,"resetEnabled":true,"resetHour":4,"resetKeepTodos":true}`,
+		},
+		"keep sent off": {
+			map[string]any{"enabled": true, "hour": 4, "keepTodos": false},
+			DayPlanSettingsResponse{ResetEnabled: true, ResetHour: 4},
+			false, `{"asked":false,"resetEnabled":true,"resetHour":4,"resetKeepTodos":false}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			caller, planID := uuid.New(), uuid.New()
+			d := &fakeDayPlans{settings: tc.settings}
+			tc.body["planId"] = planID.String()
 
-	resp := newDayPlanAPI(t, d, caller).Put(resetPath, map[string]any{"planId": planID.String(), "enabled": false, "hour": 4})
+			resp := newDayPlanAPI(t, d, caller).Put(resetPath, tc.body)
 
-	want := `{"dailyMinutes":120,"asked":true,"resetEnabled":false,"resetHour":4}`
-	if resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != want {
-		t.Fatalf("status %d body %s, want 200 %s", resp.Code, resp.Body.String(), want)
-	}
-	if !d.setReset || d.gotUser != caller || d.gotPlan != planID || d.gotEnabled == nil || *d.gotEnabled || d.gotHour != 4 {
-		t.Fatalf("service called %v with user %s plan %s enabled %v hour %d", d.setReset, d.gotUser, d.gotPlan, d.gotEnabled, d.gotHour)
+			if resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != tc.want {
+				t.Fatalf("status %d body %s, want 200 %s", resp.Code, resp.Body.String(), tc.want)
+			}
+			wantEnabled := tc.body["enabled"].(bool)
+			if !d.setReset || d.gotUser != caller || d.gotPlan != planID || d.gotEnabled == nil ||
+				*d.gotEnabled != wantEnabled || d.gotHour != 4 || d.gotKeep != tc.wantKeep {
+				t.Fatalf("service called %v with user %s plan %s enabled %v hour %d keep %v, want keep %v",
+					d.setReset, d.gotUser, d.gotPlan, d.gotEnabled, d.gotHour, d.gotKeep, tc.wantKeep)
+			}
+		})
 	}
 }
 
@@ -630,18 +663,19 @@ func TestSetDayPlanReset_ForwardsIdentityPlanAndResetAndPublishesTheSetting(t *t
 func TestSetDayPlanReset_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
 	plan := uuid.NewString()
 	for name, body := range map[string]map[string]any{
-		"hour -1":          {"planId": plan, "enabled": true, "hour": -1},
-		"hour 13":          {"planId": plan, "enabled": true, "hour": 13},
-		"hour 24":          {"planId": plan, "enabled": true, "hour": 24},
-		"hour 4.5":         {"planId": plan, "enabled": true, "hour": 4.5},
-		"hour a string":    {"planId": plan, "enabled": true, "hour": "4"},
-		"enabled a string": {"planId": plan, "enabled": "false", "hour": 4},
-		"missing enabled":  {"planId": plan, "hour": 4},
-		"missing hour":     {"planId": plan, "enabled": true},
-		"missing planId":   {"enabled": true, "hour": 4},
-		"malformed planId": {"planId": "nope", "enabled": true, "hour": 4},
-		"unknown member":   {"planId": plan, "enabled": true, "hour": 4, "minute": 30},
-		"identity in body": {"planId": plan, "enabled": true, "hour": 4, "userId": uuid.NewString()},
+		"hour -1":            {"planId": plan, "enabled": true, "hour": -1},
+		"hour 13":            {"planId": plan, "enabled": true, "hour": 13},
+		"hour 24":            {"planId": plan, "enabled": true, "hour": 24},
+		"hour 4.5":           {"planId": plan, "enabled": true, "hour": 4.5},
+		"hour a string":      {"planId": plan, "enabled": true, "hour": "4"},
+		"enabled a string":   {"planId": plan, "enabled": "false", "hour": 4},
+		"keepTodos a string": {"planId": plan, "enabled": true, "hour": 4, "keepTodos": "yes"},
+		"missing enabled":    {"planId": plan, "hour": 4},
+		"missing hour":       {"planId": plan, "enabled": true},
+		"missing planId":     {"enabled": true, "hour": 4},
+		"malformed planId":   {"planId": "nope", "enabled": true, "hour": 4},
+		"unknown member":     {"planId": plan, "enabled": true, "hour": 4, "minute": 30},
+		"identity in body":   {"planId": plan, "enabled": true, "hour": 4, "userId": uuid.NewString()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := &fakeDayPlans{}

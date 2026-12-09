@@ -504,10 +504,14 @@ components:
           maximum: 12
           minimum: 0
           type: integer
+        resetKeepTodos:
+          description: "Keep to-dos, part of the caller's daily reset for this plan and shared by both day plans: true, while resetEnabled is true a new day starts with the latest stored day's to-dos, every one unticked; false, it starts fresh. false when the caller never saved one, and kept, unused, while resetEnabled is false"
+          type: boolean
       required:
         - asked
         - resetEnabled
         - resetHour
+        - resetKeepTodos
       type: object
     ErrorDetail:
       additionalProperties: false
@@ -877,6 +881,9 @@ components:
           maximum: 12
           minimum: 0
           type: integer
+        keepTodos:
+          description: Optional, false when absent. true, while enabled is true a new day starts with the latest stored day's to-dos, every one unticked, so their progress resets; false, it starts fresh. Kept, and ignored, while enabled is false, which already carries to-dos and ticks
+          type: boolean
         planId:
           description: Plan id
           format: uuid
@@ -1917,7 +1924,7 @@ paths:
       summary: Switch revisions for an item
   /api/insights/day-plan/reset:
     put:
-      description: "Saves the caller's daily reset for the plan and returns the caller's whole day plan setting. Per user on a shared plan, and shared by the caller's generated and custom day plans. enabled true starts both day plans fresh each day at hour, a whole local hour from 0 (12am) to 12 (12pm); enabled false carries the latest stored day forward to a day with nothing stored. hour is kept while enabled is false. A later save replaces an earlier one. Saving never plans and never carries: no model call, no draw, no copy, the stored day plans, refreshesRemaining and asked unchanged; the setting applies from the next read. A plan the caller cannot access is 404."
+      description: "Saves the caller's daily reset for the plan and returns the caller's whole day plan setting. Per user on a shared plan, and shared by the caller's generated and custom day plans. enabled true starts both day plans fresh each day at hour, a whole local hour from 0 (12am) to 12 (12pm); enabled false carries the latest stored day forward to a day with nothing stored. hour is kept while enabled is false. keepTodos, optional and false when absent, keeps the to-dos while enabled is true: a new day starts with the latest stored day's to-dos, every one unticked, instead of fresh; enabled false ignores it and keeps it. A later save replaces an earlier one, keepTodos included. Saving never plans and never carries: no model call, no draw, no copy, the stored day plans, refreshesRemaining and asked unchanged; the setting applies from the next read. A plan the caller cannot access is 404."
       operationId: setDayPlanReset
       requestBody:
         content:
