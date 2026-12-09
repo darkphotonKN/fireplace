@@ -180,8 +180,8 @@ func TestSetDayPlanSettings_OneMembersSaveDoesNotChangeAnothers(t *testing.T) {
 // hours, returned beside them on every setting and saved without drawing or
 // carrying.
 
-func (f *fixture) setReset(enabled bool, hour int) (Settings, error) {
-	return f.svc.SetDayPlanReset(context.Background(), f.planID, f.userID, enabled, hour)
+func (f *fixture) setReset(enabled bool, hour int, keep bool) (Settings, error) {
+	return f.svc.SetDayPlanReset(context.Background(), f.planID, f.userID, enabled, hour, keep)
 }
 
 func TestDayPlanSettings_ANeverSavedResetIsOnAtMidnightInEveryState(t *testing.T) {
@@ -202,46 +202,51 @@ func TestDayPlanSettings_ANeverSavedResetIsOnAtMidnightInEveryState(t *testing.T
 		t.Fatal(err)
 	}
 	for name, p := range map[string]DayPlan{"not planned": fresh, "plan my day": planned, "planned read": read} {
-		if p.Settings.Reset != DefaultReset || !DefaultReset.Enabled || DefaultReset.Hour != 0 {
-			t.Fatalf("%s: reset = %+v, want on at 0", name, p.Settings.Reset)
+		if p.Settings.Reset != DefaultReset || !DefaultReset.Enabled || DefaultReset.Hour != 0 || DefaultReset.Keep {
+			t.Fatalf("%s: reset = %+v, want on at 0, keep off", name, p.Settings.Reset)
 		}
 	}
 }
 
+// §Change R48, C5: keep is saved and returned with the rest, and saving it
+// never carries either.
 func TestSetDayPlanReset_ReturnsTheWholeSettingAndChangesNothingElse(t *testing.T) {
 	tf := newTreeFixture()
-	f := newFixture(tf.items())
-	if _, err := f.setDailyMinutes(ptr(120)); err != nil {
-		t.Fatal(err)
-	}
-	f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "x")}}}, tf.bfs)
-	calls, saves := f.gen.calls(), f.store.saves
+	for _, reset := range []Reset{{Enabled: false, Hour: 4}, {Enabled: true, Hour: 4, Keep: true}, {Enabled: false, Hour: 9, Keep: true}} {
+		t.Run(fmt.Sprintf("%+v", reset), func(t *testing.T) {
+			f := newFixture(tf.items())
+			if _, err := f.setDailyMinutes(ptr(120)); err != nil {
+				t.Fatal(err)
+			}
+			f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "x")}}}, tf.bfs)
+			calls, saves := f.gen.calls(), f.store.saves
 
-	saved, err := f.setReset(false, 4)
-	if err != nil {
-		t.Fatalf("SetDayPlanReset: %v", err)
-	}
+			saved, err := f.setReset(reset.Enabled, reset.Hour, reset.Keep)
+			if err != nil {
+				t.Fatalf("SetDayPlanReset: %v", err)
+			}
 
-	want := Settings{DailyMinutes: ptr(120), Asked: true, Reset: Reset{Enabled: false, Hour: 4}}
-	if saved.Reset != want.Reset || !saved.Asked || !equalMinutes(saved.DailyMinutes, want.DailyMinutes) {
-		t.Fatalf("saved = %+v, want hours as stored and the reset off at 4", saved)
-	}
-	if f.gen.calls() != calls || f.store.saves != saves || f.counter.spentFor(f.key()) != 0 {
-		t.Fatal("a reset save drew, stored a plan or spent")
-	}
-	if _, ok := f.store.stored(f.key()); ok || len(f.store.ticksFor(f.key())) != 0 {
-		t.Fatal("a reset save carried: saving never carries (R5)")
-	}
-	read, err := f.getDayPlan()
-	if err != nil || read.Settings.Reset != want.Reset || !read.Settings.Asked {
-		t.Fatalf("next read settings = %+v err %v, want the saved reset beside the hours", read.Settings, err)
+			if saved.Reset != reset || !saved.Asked || !equalMinutes(saved.DailyMinutes, ptr(120)) {
+				t.Fatalf("saved = %+v, want hours as stored and the reset %+v", saved, reset)
+			}
+			if f.gen.calls() != calls || f.store.saves != saves || f.counter.spentFor(f.key()) != 0 {
+				t.Fatal("a reset save drew, stored a plan or spent")
+			}
+			if _, ok := f.store.stored(f.key()); ok || len(f.store.ticksFor(f.key())) != 0 {
+				t.Fatal("a reset save carried: saving never carries (R5, R53)")
+			}
+			read, err := f.getDayPlan()
+			if err != nil || read.Settings.Reset != reset || !read.Settings.Asked {
+				t.Fatalf("next read settings = %+v err %v, want the saved reset beside the hours", read.Settings, err)
+			}
+		})
 	}
 }
 
 func TestSetDayPlanReset_LeavesANeverAskedUserNotAsked(t *testing.T) {
 	f := newFixture(nil)
 
-	saved, err := f.setReset(true, 6)
+	saved, err := f.setReset(true, 6, false)
 
 	if err != nil || saved.Asked || saved.DailyMinutes != nil || saved.Reset != (Reset{Enabled: true, Hour: 6}) {
 		t.Fatalf("saved = %+v err %v, want not asked with the reset on at 6", saved, err)
@@ -253,7 +258,7 @@ func TestSetDayPlanReset_LeavesANeverAskedUserNotAsked(t *testing.T) {
 
 func TestSetDayPlanSettings_ReturnsTheStoredResetAndNeverWritesIt(t *testing.T) {
 	f := newFixture(nil)
-	if _, err := f.setReset(false, 9); err != nil {
+	if _, err := f.setReset(false, 9, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -277,7 +282,7 @@ func TestSetDayPlanReset_AnHourOutsideZeroToTwelveIsInvalidInput(t *testing.T) {
 	for _, hour := range []int{-1, 13, 23, 24} {
 		f := newFixture(nil)
 
-		_, err := f.setReset(true, hour)
+		_, err := f.setReset(true, hour, false)
 
 		if !errors.Is(err, ErrResetHourInvalid) || !errors.Is(err, commonconstants.ErrInvalidInput) {
 			t.Fatalf("%d: err = %v, want ErrResetHourInvalid (an InvalidInput)", hour, err)
@@ -287,7 +292,7 @@ func TestSetDayPlanReset_AnHourOutsideZeroToTwelveIsInvalidInput(t *testing.T) {
 		}
 	}
 	for _, hour := range []int{0, 1, 11, 12} {
-		if _, err := newFixture(nil).setReset(false, hour); err != nil {
+		if _, err := newFixture(nil).setReset(false, hour, false); err != nil {
 			t.Fatalf("%d refused: %v", hour, err)
 		}
 	}
@@ -297,7 +302,7 @@ func TestSetDayPlanReset_APlanTheCallerCannotAccessIsNotFoundAndNothingIsSaved(t
 	f := newFixture(nil)
 	f.plans.err = fmt.Errorf("insights: plan client: get plan: %w", commonconstants.ErrNotFound)
 
-	_, err := f.setReset(false, 4)
+	_, err := f.setReset(false, 4, false)
 
 	if !errors.Is(err, commonconstants.ErrNotFound) || len(f.store.resets) != 0 {
 		t.Fatalf("err = %v, resets %v; want NotFound with nothing saved", err, f.store.resets)
@@ -306,7 +311,7 @@ func TestSetDayPlanReset_APlanTheCallerCannotAccessIsNotFoundAndNothingIsSaved(t
 
 func TestSetDayPlanReset_OneMembersSaveDoesNotChangeAnothers(t *testing.T) {
 	f := newFixture(nil)
-	if _, err := f.setReset(false, 4); err != nil {
+	if _, err := f.setReset(false, 4, false); err != nil {
 		t.Fatal(err)
 	}
 

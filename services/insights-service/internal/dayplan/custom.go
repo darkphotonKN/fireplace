@@ -48,10 +48,11 @@ type CustomStore interface {
 
 // GetCustomDayPlan returns the caller's custom plan for (plan, date): planned
 // with its entries in order, or not_planned with none when nothing was ever
-// added for the date (FS-QVWTD R14). With the caller's daily reset off, a key
-// with no custom plan first carries the latest earlier one forward (FS-KK5FT
-// B1, R8). date is YYYY-MM-DD within the date rule (D9); a plan the caller
-// cannot access is NotFound from plan-service.
+// added for the date (FS-QVWTD R14). A key with no custom plan first carries
+// the latest earlier one forward when the caller's daily reset allows it: off,
+// or on with keep to-dos (FS-KK5FT B1, R8, §Change R50; see carry.go). date is
+// YYYY-MM-DD within the date rule (D9); a plan the caller cannot access is
+// NotFound from plan-service.
 func (s *Service) GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (CustomDayPlan, error) {
 	key, profile, err := s.customKey(ctx, planID, userID, date)
 	if err != nil {

@@ -36,7 +36,7 @@ type DayPlanService interface {
 	UntickEntry(ctx context.Context, entryID, userID uuid.UUID) error
 	SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error
 	SetDayPlanSettings(ctx context.Context, planID, userID uuid.UUID, dailyMinutes *int) (dayplan.Settings, error)
-	SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (dayplan.Settings, error)
+	SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (dayplan.Settings, error)
 
 	GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.CustomDayPlan, error)
 	AddCustomDayPlanEntry(ctx context.Context, planID, userID uuid.UUID, date string, itemID uuid.UUID) (dayplan.CustomDayPlan, error)
@@ -222,16 +222,17 @@ func (h *Handler) SetDayPlanSettings(ctx context.Context, req *pb.SetDayPlanSett
 	return &pb.SetDayPlanSettingsResponse{Settings: toPBSettings(saved)}, nil
 }
 
-// SetDayPlanReset serves FS-KK5FT's daily reset (R3-R5): the caller's whole
-// setting back. An hour outside 0-12 is InvalidArgument (R4); a plan the
-// caller cannot access is NotFound.
+// SetDayPlanReset serves FS-KK5FT's daily reset (R3-R5, §Change R48, R60):
+// enabled, hour and keep to-dos (keep_todos absent is false), and the
+// caller's whole setting back. An hour outside 0-12 is InvalidArgument (R4);
+// a plan the caller cannot access is NotFound.
 func (h *Handler) SetDayPlanReset(ctx context.Context, req *pb.SetDayPlanResetRequest) (*pb.SetDayPlanResetResponse, error) {
 	const op = "insights: set day plan reset"
 	planID, userID, err := parseIDs(req.GetPlanId(), req.GetUserId())
 	if err != nil {
 		return nil, commongrpc.Fail(ctx, op, err)
 	}
-	saved, err := h.dayPlans.SetDayPlanReset(ctx, planID, userID, req.GetEnabled(), int(req.GetHour()))
+	saved, err := h.dayPlans.SetDayPlanReset(ctx, planID, userID, req.GetEnabled(), int(req.GetHour()), req.GetKeepTodos())
 	if err != nil {
 		return nil, commongrpc.Fail(ctx, op, err)
 	}
@@ -460,9 +461,11 @@ func toPBCustomDayPlan(p dayplan.CustomDayPlan) *pb.CustomDayPlan {
 }
 
 // toPBSettings maps a day plan setting; unset daily minutes stay unset, and
-// the reset is always filled (FS-KK5FT R29).
+// the reset, keep included, is always filled (FS-KK5FT R29, §Change R60).
 func toPBSettings(s dayplan.Settings) *pb.DayPlanSettings {
-	out := &pb.DayPlanSettings{Asked: s.Asked, ResetEnabled: s.Reset.Enabled, ResetHour: int32(s.Reset.Hour)}
+	out := &pb.DayPlanSettings{
+		Asked: s.Asked, ResetEnabled: s.Reset.Enabled, ResetHour: int32(s.Reset.Hour), ResetKeepTodos: s.Reset.Keep,
+	}
 	if s.DailyMinutes != nil {
 		m := int32(*s.DailyMinutes)
 		out.DailyMinutes = &m
