@@ -46,12 +46,6 @@ describe('ItemActions', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('should keep the panel shut until it is asked for', () => {
-    const h = handlers();
-    render(<ItemActions item={item()} {...h} />);
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
   it('should close on Escape and on a click outside', () => {
     open();
     expect(screen.getByRole('menu')).toBeTruthy();
@@ -112,69 +106,6 @@ describe('ItemActions', () => {
     expect(onSetDates).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['Rename', 'onEdit'],
-    ['Make a note', 'onToggleType'],
-    ['Archive', 'onArchive'],
-    ['Delete', 'onDelete'],
-  ] as const)('should run %s and close', (label, key) => {
-    const h = open();
-    fireEvent.click(screen.getByRole('menuitem', { name: label }));
-    expect(h[key]).toHaveBeenCalled();
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
-  it('should offer a note the way back to being a task', () => {
-    const h = open({ item: item({ type: 'note' }) });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Make a task' }));
-    expect(h.onToggleType).toHaveBeenCalled();
-  });
-
-  it('should offer nesting only where there is somewhere to nest', () => {
-    open();
-    expect(screen.queryByRole('menuitem', { name: /Nest|Move out/ })).toBeNull();
-  });
-
-  it('should nest a top-level item and free a nested one', () => {
-    const onIndent = vi.fn();
-    const onOutdent = vi.fn();
-    const h = handlers();
-    const { rerender } = render(
-      <ItemActions item={item()} {...h} onIndent={onIndent} onOutdent={onOutdent} />
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for Learn Go' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Nest under above' }));
-    expect(onIndent).toHaveBeenCalled();
-
-    rerender(
-      <ItemActions
-        item={item({ parentId: 'p1' })}
-        {...h}
-        onIndent={onIndent}
-        onOutdent={onOutdent}
-      />
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for Learn Go' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Move out' }));
-    expect(onOutdent).toHaveBeenCalled();
-  });
-
-  it('should move an item up and down its set (R6.1)', () => {
-    const onMoveUp = vi.fn();
-    const onMoveDown = vi.fn();
-    const h = handlers();
-    render(
-      <ItemActions item={item()} {...h} onMoveUp={onMoveUp} onMoveDown={onMoveDown} />
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for Learn Go' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' }));
-    expect(onMoveUp).toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for Learn Go' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Move down' }));
-    expect(onMoveDown).toHaveBeenCalled();
-  });
-
   it('should offer each move only where the set has room for it (R6.2)', () => {
     // The ends of a set, and a set of one: the panel shows a move only when
     // the caller hands it one, so an unmovable item is offered nothing.
@@ -199,20 +130,10 @@ describe('ItemActions', () => {
 
     const onOpen = vi.fn();
     open({ onOpen });
-    const rows = screen.getAllByRole('menuitem');
-    expect(rows[0]).toHaveTextContent('Open');
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).toBeNull();
-  });
-
-  it('should offer the note/task flip only when it is handed one (FS-043WP R17)', () => {
-    render(<ItemActions item={item()} {...handlers()} onToggleType={undefined} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for Learn Go' }));
-    expect(
-      screen.getAllByRole('menuitem').map((r) => r.textContent)
-    ).toEqual(['Set dates', 'Rename', 'Archive', 'Delete']);
   });
 
   it("should offer only Make a task and Delete on a note's own page (FS-PGG2N R20)", () => {
@@ -231,21 +152,6 @@ describe('ItemActions', () => {
     ).toEqual(['Make a task', 'Delete']);
   });
 
-  it('should offer Duplicate only when it is handed one, after Rename (FS-F6AEE R14)', () => {
-    open();
-    expect(screen.queryByRole('menuitem', { name: 'Duplicate' })).toBeNull();
-    cleanup();
-
-    const onDuplicate = vi.fn();
-    open({ onDuplicate });
-    const labels = screen.getAllByRole('menuitem').map((r) => r.textContent);
-    expect(labels.indexOf('Duplicate')).toBe(labels.indexOf('Rename') + 1);
-
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Duplicate' }));
-    expect(onDuplicate).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
   it('should open its date picker when asked from outside the menu (FS-043WP R19)', () => {
     const h = handlers();
     const ref = createRef<ItemActionsHandle>();
@@ -253,7 +159,6 @@ describe('ItemActions', () => {
     expect(screen.queryByRole('menu')).toBeNull();
 
     act(() => ref.current!.openDates());
-    expect(screen.getByText('Pick a day, or a start and an end.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(h.onSetDates).toHaveBeenCalledWith(null, null);

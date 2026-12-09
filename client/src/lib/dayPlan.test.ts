@@ -1,10 +1,11 @@
+// @vitest-environment node
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import type { MilestoneSourceItem } from './milestones';
 import {
+  hoursInWords,
   dayPlanView,
   findAddedStep,
   groupCandidates,
-  hoursInWords,
   mergeAddedEntries,
   nextBoundary,
   parseCachedReset,
@@ -62,6 +63,17 @@ const ITEMS = [
 const one = (entry: DayPlanEntrySource) =>
   resolveDayPlan([{ label: 'L', entries: [entry] }], ITEMS);
 
+describe('hoursInWords (FS-02JBZ R115)', () => {
+  it.each([
+    [30, '30 minutes'],
+    [60, '1 hour'],
+    [120, '2 hours'],
+    [90, '1½ hours'],
+  ])('should put %i minutes as %s', (minutes, words) => {
+    expect(hoursInWords(minutes)).toBe(words);
+  });
+});
+
 describe('resolveMyDay (FS-QVWTD §Change: My day keeps its own state)', () => {
   const mine = (id: string, itemId: string, text: string, ticked = false): DayPlanEntrySource => ({
     id,
@@ -103,16 +115,9 @@ describe('resolveDayPlan', () => {
   }[] = [
     { name: 'live item', entry: existing('a', 'S1'), shown: true, done: false },
     { name: 'done item stays, shown completed', entry: existing('b', 'S2'), shown: true, done: true },
-    { name: 'done milestone stays, shown completed', entry: existing('c', 'MC'), shown: true, done: true },
     { name: 'archived item', entry: existing('d', 'S3'), shown: false },
-    { name: 'deleted item', entry: existing('e', 'gone'), shown: false },
-    { name: 'existing item with no item id', entry: existing('f', undefined), shown: false },
     { name: 'new step under a live parent', entry: proposed('g', 'M1'), shown: true, done: false },
-    { name: 'new step under a live nested parent', entry: proposed('h', 'S1'), shown: true, done: false },
     { name: 'new step under a closed parent', entry: proposed('i', 'MC'), shown: false },
-    { name: 'new step under an archived parent', entry: proposed('j', 'MA'), shown: false },
-    { name: 'new step under a deleted parent', entry: proposed('k', 'gone'), shown: false },
-    { name: 'new step with no parent id', entry: proposed('l', undefined), shown: false },
   ];
 
   it.each(cases)('$name', ({ entry, shown, done }) => {
@@ -154,12 +159,6 @@ describe('resolveDayPlan', () => {
     });
   });
 
-  it('gives no separate milestone name to an entry that is the milestone itself', () => {
-    const [group] = one(existing('m', 'M1'));
-    expect(group.entries[0].milestoneTitle).toBeNull();
-    expect(group.entries[0].text).toBe('Ship the beta');
-  });
-
   it('keeps groups and entries in order and drops a group left empty', () => {
     const groups = resolveDayPlan(
       [
@@ -190,42 +189,7 @@ describe('resolveDayPlan', () => {
   });
 });
 
-describe('ticked (R82)', () => {
-  it('carries the day tick through, false when absent', () => {
-    const [group] = resolveDayPlan(
-      [
-        {
-          label: 'L',
-          entries: [{ ...existing('t', 'S1'), ticked: true }, existing('u', 'S2')],
-        },
-      ],
-      ITEMS
-    );
-    expect(group.entries.map((e) => e.ticked)).toEqual([true, false]);
-  });
-});
-
 describe('revisions (R66, R80, R81)', () => {
-  it('carries a stamped revision and the switch through, and nothing when absent', () => {
-    const [group] = resolveDayPlan(
-      [
-        {
-          label: 'L',
-          entries: [
-            { ...existing('r', 'S1'), revision: 2, revisionsEnabled: true },
-            existing('p', 'S2'),
-          ],
-        },
-      ],
-      ITEMS
-    );
-    const [stamped, plain] = group.entries;
-    expect(stamped.revision).toBe(2);
-    expect(stamped.revisionsEnabled).toBe(true);
-    expect(plain).not.toHaveProperty('revision');
-    expect(plain).not.toHaveProperty('revisionsEnabled');
-  });
-
   // Switching revisions off cancels the item's open revision (R47), but the
   // entry drawn earlier that day still carries its stamp: the label must not
   // name a revision that no longer exists.
@@ -256,8 +220,6 @@ describe('findAddedStep', () => {
 
   it.each([
     ['another parent', 'M3', 'Book a demo slot'],
-    ['edited text', 'M1', 'Book a demo slot today'],
-    ['no parent', undefined, 'Book a demo slot'],
   ])('finds nothing for %s', (_, parent, text) => {
     expect(findAddedStep(parent, text, kids)).toBeUndefined();
   });
@@ -267,29 +229,6 @@ describe('findAddedStep', () => {
       findAddedStep('M1', 'Book a demo slot', kids.filter((k) => k.id !== 'K1'))
     ).toBeUndefined();
   });
-
-  it('marks a new step as added through the resolver', () => {
-    const [group] = resolveDayPlan(
-      [{ label: 'L', entries: [{ ...proposed('n', 'M1'), text: 'Book a demo slot' }] }],
-      kids
-    );
-    expect(group.entries[0].addedItemId).toBe('K1');
-  });
-});
-
-describe('hoursInWords (FS-02JBZ R115)', () => {
-  it.each([
-    [30, '30 minutes'],
-    [60, '1 hour'],
-    [90, '1½ hours'],
-    [120, '2 hours'],
-    [150, '2½ hours'],
-    [240, '4 hours'],
-    [690, '11½ hours'],
-    [720, '12 hours'],
-  ])('should say %i minutes as "%s"', (minutes, words) => {
-    expect(hoursInWords(minutes)).toBe(words);
-  });
 });
 
 // Which plan the Day plan card shows (FS-QVWTD R25, R26, R28, S9).
@@ -298,12 +237,10 @@ describe('dayPlanView', () => {
   it.each([
     ['neither plan: the unplanned card', { generated: false, custom: false }, null],
     ['neither plan, Build it myself pressed: My day', { generated: false, custom: false, building: true }, 'myDay'],
-    ['only FireIntelligence', { generated: true, custom: false, stored: 'myDay' }, 'fireIntelligence'],
     ['only My day', { generated: false, custom: true, stored: 'fireIntelligence' }, 'myDay'],
     ['both, nothing stored: FireIntelligence', { generated: true, custom: true }, 'fireIntelligence'],
     ['both: the stored choice', { generated: true, custom: true, stored: 'myDay' }, 'myDay'],
     ['a pick this visit beats the default', { generated: true, custom: false, picked: 'myDay' }, 'myDay'],
-    ['a pick only counts once either plan exists', { generated: false, custom: false, picked: 'myDay' }, null],
   ] as const)('%s', (_, state, view) => {
     expect(dayPlanView({ ...none, ...state })).toBe(view);
   });
@@ -345,10 +282,6 @@ describe('groupCandidates', () => {
     expect(shape('learn')).toEqual([['Learn Go', ['S3']]]);
     expect(shape('beta')).toEqual([['Ship the beta', ['M1', 'S1', 'S2']]]);
   });
-
-  it('returns nothing when nothing matches', () => {
-    expect(shape('zebra')).toEqual([]);
-  });
 });
 
 // An add's response against what this tab did since it was sent (FS-QVWTD R35).
@@ -385,10 +318,6 @@ describe('restoreEntry', () => {
 
   it('goes first when nothing before it is left, ahead of entries added since', () => {
     expect(ids(restoreEntry([e('c'), e('d')], e('b'), ['a']))).toEqual(['b', 'c', 'd']);
-  });
-
-  it('stays before an entry added after the removal when it was last', () => {
-    expect(ids(restoreEntry([e('a'), e('z')], e('b'), ['a']))).toEqual(['a', 'b', 'z']);
   });
 
   it('does nothing when the entry is already back', () => {

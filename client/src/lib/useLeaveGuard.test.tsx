@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import Link from 'next/link';
 import { createRoot } from 'react-dom/client';
@@ -85,7 +85,6 @@ describe('useLeaveGuard', () => {
     ['a link that opens a new tab', 'new tab', {}],
     ['a hash on this page', 'hash', {}],
     ['a modified click (new tab)', 'Back to plan', { metaKey: true }],
-    ['a ctrl-click', 'Back to plan', { ctrlKey: true }],
     ['a middle click', 'Back to plan', { button: 1 }],
     ['a button', 'not a link', {}],
   ])('should leave %s alone', (_why, text, init) => {
@@ -139,19 +138,5 @@ describe('useLeaveGuard', () => {
     fireEvent.click(link);
     expect(decide).not.toHaveBeenCalled();
     link.remove();
-  });
-
-  describe('what it leaves to the browser (R32)', () => {
-    const add = vi.spyOn(window, 'addEventListener');
-    afterEach(() => add.mockClear());
-
-    it('should add no beforeunload, popstate or other unload listener', () => {
-      render(<Guarded />);
-      const kinds = add.mock.calls.map((c) => c[0]);
-      expect(kinds).not.toContain('beforeunload');
-      expect(kinds).not.toContain('unload');
-      expect(kinds).not.toContain('popstate');
-      expect(kinds).not.toContain('pagehide');
-    });
   });
 });

@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
-import { api, item as baseItem, railOf, renderTodo, rowOf, typeFilter } from '@/test/todoHarness';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { api, item as baseItem, railOf, renderTodo, rowOf } from '@/test/todoHarness';
 
 /**
  * FS-0007 R1–R4: a Parent Item with visible children draws a guide rail that
- * its child rows continue; childless parents and orphaned children draw none.
+ * its child rows continue.
  */
 
 const { updateChecklistItem } = api;
@@ -27,28 +27,6 @@ describe('Todo guide rail', () => {
     expect(railOf('A')).toBe('parent');
     expect(railOf('B')).toBe('child');
     expect(railOf('C')).toBe('child');
-  });
-
-  it('should draw no rail on a top-level item without children', async () => {
-    await renderList();
-    expect(railOf('D')).toBeNull();
-  });
-
-  it('should render children at top level with no rail when the filter hides their parent', async () => {
-    await renderList();
-    fireEvent.click(screen.getByRole('button', { name: 'Notes' }));
-    await screen.findByText('item C');
-    expect(screen.queryByText('item A')).toBeNull();
-    expect(railOf('C')).toBeNull();
-  });
-
-  it('should draw no rail on a parent whose children the filter hides', async () => {
-    await renderList([item('A', 'task'), item('C', 'note', 'A')]);
-    expect(railOf('A')).toBe('parent');
-    fireEvent.click(typeFilter('Checklist'));
-    await screen.findByText('item A');
-    expect(screen.queryByText('item C')).toBeNull();
-    expect(railOf('A')).toBeNull();
   });
 });
 

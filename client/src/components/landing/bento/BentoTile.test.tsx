@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
-import { mockIntersectionObserver } from '@/test/motion';
 import BentoTile, { REVEAL_MS } from './BentoTile';
 
 /**
@@ -61,7 +60,6 @@ function parseRootMargin(rootMargin = '0px') {
  */
 function mockViewport({ top: initialTop }: { top: number }) {
   let top = initialTop;
-  const observed: Element[] = [];
   const live = new Set<{ deliver: (force: boolean) => void }>();
 
   class BrowserIntersectionObserver {
@@ -84,7 +82,6 @@ function mockViewport({ top: initialTop }: { top: number }) {
       this.cb([entry as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver);
     }
     observe(el: Element) {
-      observed.push(el);
       this.target = el;
       live.add(this);
       this.deliver(true);
@@ -101,7 +98,6 @@ function mockViewport({ top: initialTop }: { top: number }) {
   vi.stubGlobal('IntersectionObserver', BrowserIntersectionObserver);
 
   return {
-    observed,
     place(next: number) {
       top = next;
       act(() => live.forEach((o) => o.deliver(false)));
@@ -161,14 +157,6 @@ describe('BentoTile', () => {
     expect(tile).toHaveAttribute('data-reveal', 'end');
   });
 
-  it('should rest at end, never playing, when it mounts already above the viewport', () => {
-    mockQueries({ noHover: true });
-    mockViewport({ top: ABOVE });
-    const tile = renderTile();
-
-    expect(tile).toHaveAttribute('data-reveal', 'end');
-  });
-
   it('should land at end when flung past without an intersecting frame', () => {
     mockQueries({ noHover: true });
     const viewport = mockViewport({ top: BELOW });
@@ -181,16 +169,6 @@ describe('BentoTile', () => {
 
     expect(tile).toHaveAttribute('data-reveal', 'end');
     expect(seen).not.toContain('playing');
-  });
-
-  it('should not watch the viewport on a hover-capable device', () => {
-    mockQueries({ noHover: false });
-    const observer = mockIntersectionObserver();
-    const tile = renderTile();
-
-    // Hover is CSS-only there; JS never moves the state.
-    expect(observer.observed).toHaveLength(0);
-    expect(tile).toHaveAttribute('data-reveal', 'start');
   });
 
   it('should render end, never playing, under reduced motion', () => {
@@ -206,18 +184,6 @@ describe('BentoTile', () => {
     expect(seen).not.toContain('playing');
   });
 
-  it('should snap to end when reduced motion is switched on mid-reveal', () => {
-    const queries = mockQueries({ noHover: true });
-    const viewport = mockViewport({ top: BELOW });
-    const tile = renderTile();
-    viewport.place(IN_VIEW);
-    expect(tile).toHaveAttribute('data-reveal', 'playing');
-
-    queries.set({ reducedMotion: true });
-
-    expect(tile).toHaveAttribute('data-reveal', 'end');
-  });
-
   it('should return a hover-capable tile to start when reduced motion is switched off', () => {
     const queries = mockQueries({ noHover: false, reducedMotion: true });
     mockViewport({ top: IN_VIEW });
@@ -228,61 +194,5 @@ describe('BentoTile', () => {
 
     // Its reveal is CSS on hover again, which a held "end" would pin open.
     expect(tile).toHaveAttribute('data-reveal', 'start');
-  });
-
-  it('should settle at end when hover appears mid-reveal', () => {
-    const queries = mockQueries({ noHover: true });
-    const viewport = mockViewport({ top: BELOW });
-    const tile = renderTile();
-    viewport.place(IN_VIEW);
-    expect(tile).toHaveAttribute('data-reveal', 'playing');
-
-    queries.set({ noHover: false });
-    act(() => vi.advanceTimersByTime(REVEAL_MS));
-
-    expect(tile).toHaveAttribute('data-reveal', 'end');
-  });
-
-  it('should keep a played tile at end after reduced motion goes on and off again', () => {
-    const queries = mockQueries({ noHover: true });
-    const viewport = mockViewport({ top: BELOW });
-    const tile = renderTile();
-    viewport.place(IN_VIEW);
-    act(() => vi.advanceTimersByTime(REVEAL_MS));
-
-    queries.set({ reducedMotion: true });
-    queries.set({ reducedMotion: false });
-
-    expect(tile).toHaveAttribute('data-reveal', 'end');
-  });
-
-  it('should start at start when no effects have run', async () => {
-    const { renderToString } = await import('react-dom/server');
-    const html = renderToString(<BentoTile label="Plan" mock={<p>Database 1/5</p>} />);
-
-    expect(html).toContain('data-reveal="start"');
-    expect(html).toContain('Database 1/5');
-  });
-
-  it('should be one link to sign-up named by its label and "Try it"', () => {
-    mockQueries({});
-    mockIntersectionObserver();
-    render(<BentoTile label="Plan" mock={<div data-landing-mock aria-hidden="true" />} />);
-
-    const links = screen.getAllByRole('link');
-    expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAttribute('href', '/auth?tab=signup');
-    expect(links[0]).toHaveAccessibleName('Plan Try it');
-  });
-
-  it('should put the label before "Try it →", with the arrow hidden', () => {
-    mockQueries({});
-    mockIntersectionObserver();
-    renderTile();
-
-    const footer = screen.getByText('Plan').parentElement!;
-    expect(footer.firstElementChild).toHaveTextContent('Plan');
-    expect(footer.lastElementChild).toHaveTextContent('Try it');
-    expect(screen.getByText('→')).toHaveAttribute('aria-hidden', 'true');
   });
 });

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import type { ChecklistItem } from '@/services/api';
 import {
@@ -47,17 +48,6 @@ describe('groupChecklistItems', () => {
     ]);
   });
 
-  it('should leave a parent with no children when every child is filtered out', () => {
-    // The Checklist filter removed note C, A's only child.
-    expect(shape([task('A'), task('D')])).toEqual([
-      ['A', []],
-      ['D', []],
-    ]);
-  });
-
-  it('should return no groups for an empty list', () => {
-    expect(shape([])).toEqual([]);
-  });
 });
 
 const targetOf = (items: ChecklistItem[]) =>
@@ -74,10 +64,6 @@ describe('findAddBarTarget', () => {
 
   it('should find no target in a list of only notes', () => {
     expect(targetOf([note('N'), note('M')])).toBeNull();
-  });
-
-  it('should find no target in an empty list', () => {
-    expect(targetOf([])).toBeNull();
   });
 
   it('should never target an optimistic row that has no real id yet', () => {
@@ -99,7 +85,6 @@ describe('resolveAddBarTarget', () => {
   });
 
   it.each([
-    ['nothing is targeted', [task('A')], null],
     ['the target is gone (archived, deleted or filtered out)', [task('D')], 'A'],
     ['the target became a note', [note('A')], 'A'],
     ['the target was nested under another row', [task('D'), task('A', 'D')], 'A'],

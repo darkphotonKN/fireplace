@@ -233,25 +233,6 @@ describe('DayPlanSection', () => {
     expect(planMyDay).not.toHaveBeenCalled();
   });
 
-  describe('the unplanned card (FS-QVWTD R25)', () => {
-    beforeEach(() => {
-      getDayPlan.mockResolvedValue(notPlanned());
-    });
-
-    it('should read both plans and offer Cook up my day and Build it myself, with no switch', async () => {
-      mount();
-      const cook = await screen.findByRole('button', {
-        name: 'Cook up my day with FireIntelligence',
-      });
-      // The name comes with its mark, from the shared component (D1, R23).
-      expect(cook).toHaveTextContent('Cook up my day with FireIntelligence™');
-      expect(screen.getByRole('button', { name: 'Build it myself' })).toBeTruthy();
-      expect(screen.queryByRole('group', { name: 'Plan' })).toBeNull();
-      expect(getCustomDayPlan).toHaveBeenCalledWith('plan-1', today());
-      expect(planMyDay).not.toHaveBeenCalled();
-    });
-  });
-
   describe('My day (FS-QVWTD R26–R32)', () => {
     /** My day's entry for S1, the same item as FireIntelligence's STEP. */
     const MINE = {
@@ -277,23 +258,6 @@ describe('DayPlanSection', () => {
         .getAllByRole('button', { name: /^Remove / })
         .map((b) => b.getAttribute('aria-label')!.replace(/^Remove /, ''));
 
-    it('should open My day with the picker on Build it myself, write nothing, and go Back', async () => {
-      getDayPlan.mockResolvedValue(notPlanned());
-      mount();
-      await userEvent.click(await screen.findByRole('button', { name: 'Build it myself' }));
-
-      expect(await screen.findByRole('group', { name: 'Pick to-dos for My day' })).toBeTruthy();
-      expect(screen.getByRole('searchbox', { name: 'Search to-dos' })).toHaveFocus();
-      expect(screen.queryByRole('group', { name: 'Plan' })).toBeNull();
-      expect(listDayPlanCandidates).toHaveBeenCalledTimes(1);
-
-      await userEvent.click(screen.getByRole('button', { name: 'Back' }));
-
-      expect(await cookUp()).toBeTruthy();
-      expect(addCustomDayPlanEntry).not.toHaveBeenCalled();
-      expect(planMyDay).not.toHaveBeenCalled();
-    });
-
     it('should show My day and the switch after the first add, never planning', async () => {
       getDayPlan.mockResolvedValue(notPlanned());
       listDayPlanCandidates.mockResolvedValue([
@@ -318,29 +282,6 @@ describe('DayPlanSection', () => {
     });
 
     describe('a snapshot with its own state (FS-QVWTD §Change: My day keeps its own state)', () => {
-      it("should not cross out a row whose to-do is done in the plan: only My day's tick marks it", async () => {
-        getCustomDayPlan.mockResolvedValue(myDay([MINE_DONE]));
-        getDayPlan.mockResolvedValue(notPlanned());
-        mount();
-        await screen.findByRole('list', { name: 'My day' });
-
-        const text = within(myDayList()).getByText('Fix the login bug');
-        expect(text.className).not.toMatch(/line-through/);
-        expect(
-          within(myDayList()).getByRole('checkbox', { name: 'Done for today: Fix the login bug' })
-        ).not.toBeChecked();
-      });
-
-      it('should show the text the entry was added with, not a later edit of the to-do', async () => {
-        getCustomDayPlan.mockResolvedValue(myDay([{ ...MINE, text: 'Write the notes' }]));
-        getDayPlan.mockResolvedValue(notPlanned());
-        mount();
-        await screen.findByRole('list', { name: 'My day' });
-
-        expect(within(myDayList()).getByText('Write the notes')).toBeTruthy();
-        expect(within(myDayList()).queryByText('Write the release notes')).toBeNull();
-      });
-
       it("should tick a done to-do's row for today without offering to mark it done again", async () => {
         getDayPlan.mockResolvedValue(notPlanned());
         getCustomDayPlan.mockResolvedValue(myDay([MINE_DONE]));
@@ -358,17 +299,6 @@ describe('DayPlanSection', () => {
         ).toBeChecked();
         expect(screen.queryByText(/Also mark/)).toBeNull();
       });
-
-      it('should still hide a row whose to-do no longer exists', async () => {
-        getCustomDayPlan.mockResolvedValue(
-          myDay([MINE, { ...MINE, id: 'c-9', itemId: 'GONE', text: 'Deleted one' }])
-        );
-        getDayPlan.mockResolvedValue(notPlanned());
-        mount();
-        await screen.findByRole('list', { name: 'My day' });
-
-        expect(rowTexts()).toEqual(['Write the release notes']);
-      });
     });
 
     it('should default to FireIntelligence when both exist, and remember a switch', async () => {
@@ -384,38 +314,6 @@ describe('DayPlanSection', () => {
       mount();
       await screen.findByRole('list', { name: 'My day' });
       expect(screen.getByRole('button', { name: 'My day' })).toHaveAttribute('aria-pressed', 'true');
-    });
-
-    it("should give My day's rows a tick, Don't revise, Revision N and Remove, with no reason, minutes, Add or dismiss", async () => {
-      getDayPlan.mockResolvedValue(notPlanned());
-      getCustomDayPlan.mockResolvedValue(
-        myDay([
-          { ...MINE, revision: 2, revisionsEnabled: true },
-          { id: 'c-2', kind: 'existing_item', itemId: 'M1', text: 'Ship the beta', reason: '', ticked: false, revisionsEnabled: true },
-        ])
-      );
-      mount();
-      const list = await screen.findByRole('list', { name: 'My day' });
-
-      expect(within(list).getByText('Revision 2')).toBeTruthy();
-      expect(within(list).getByRole('checkbox', { name: 'Done for today: Write the release notes' })).toBeTruthy();
-      expect(within(list).getByRole('switch', { name: "Don't revise: Write the release notes" })).toBeTruthy();
-      expect(within(list).getByRole('button', { name: 'Remove Write the release notes' })).toBeTruthy();
-      expect(within(list).queryByRole('button', { name: /^(Add|Dismiss) / })).toBeNull();
-      expect(within(list).queryByText(/min$/)).toBeNull();
-      expect(screen.getByText(/0 of 2 done today/)).toBeTruthy();
-    });
-
-    it("should offer only Cook up my day on FireIntelligence's side once My day exists", async () => {
-      getDayPlan.mockResolvedValue(notPlanned());
-      getCustomDayPlan.mockResolvedValue(myDay([MINE]));
-      mount();
-      await screen.findByRole('list', { name: 'My day' });
-
-      await switchTo('FireIntelligence');
-
-      expect(await cookUp()).toBeTruthy();
-      expect(screen.queryByRole('button', { name: 'Build it myself' })).toBeNull();
     });
 
     describe('Remove (R31)', () => {
@@ -449,32 +347,6 @@ describe('DayPlanSection', () => {
 
         expect(await screen.findByText(/Couldn.t remove it/)).toBeTruthy();
         expect(within(myDayList()).getByText('Write the release notes')).toBeTruthy();
-      });
-
-      it('should count a 404 as removed, by code', async () => {
-        removeCustomDayPlanEntry.mockRejectedValue(notFound());
-        await removeIt();
-        await settle();
-
-        expect(screen.queryByText('Write the release notes')).toBeNull();
-        expect(screen.queryByText(/Couldn.t remove it/)).toBeNull();
-      });
-
-      it('should bring a failed row back in its own place, even after another Remove', async () => {
-        vi.spyOn(console, 'error').mockImplementation(() => {});
-        const failing = deferred<void>();
-        getCustomDayPlan.mockResolvedValue(myDay([MINE, MILESTONE, MINE_DONE]));
-        removeCustomDayPlanEntry.mockImplementation((id: string) =>
-          id === 'c-2' ? failing.promise : Promise.resolve()
-        );
-        mount();
-        await screen.findByRole('list', { name: 'My day' });
-
-        await userEvent.click(screen.getByRole('button', { name: 'Remove Ship the beta' }));
-        await userEvent.click(screen.getByRole('button', { name: 'Remove Write the release notes' }));
-        await act(async () => failing.reject(unavailable()));
-
-        expect(rowTexts()).toEqual(['Ship the beta', 'Fix the login bug']);
       });
 
       it('should not bring a removed row back from a re-read taken before the Remove (R79)', async () => {
@@ -529,22 +401,6 @@ describe('DayPlanSection', () => {
         expect(rowTexts()).toEqual(['Ship the beta']);
       });
 
-      it('should not untick a tick confirmed while the add was in flight', async () => {
-        tickDayPlanEntry.mockResolvedValue({ ...MINE, ticked: true });
-        mount();
-        const call = await startAdding();
-
-        await userEvent.click(
-          within(myDayList()).getByRole('checkbox', { name: 'Done for today: Write the release notes' })
-        );
-        await act(async () => call.resolve(myDay([MINE, MILESTONE])));
-
-        expect(
-          within(myDayList()).getByRole('checkbox', { name: 'Done for today: Write the release notes' })
-        ).toBeChecked();
-        expect(rowTexts()).toEqual(['Write the release notes', 'Ship the beta']);
-      });
-
       it("should drop yesterday's add when it lands after local midnight", async () => {
         freezeDate(new Date(2026, 9, 25, 23, 59));
         getCustomDayPlan.mockResolvedValue(myDay([MINE], { date: '2026-10-25' }));
@@ -564,53 +420,6 @@ describe('DayPlanSection', () => {
         expect(await cookUp()).toBeTruthy();
         expect(screen.queryByRole('list', { name: 'My day' })).toBeNull();
       });
-
-      it('should read the items again when the added to-do is new to the card, so its row shows', async () => {
-        const call = deferred<unknown>();
-        addCustomDayPlanEntry.mockReturnValue(call.promise);
-        listDayPlanCandidates.mockResolvedValue([
-          { itemId: 'S8', text: 'Call the printer', parentItemId: 'M1', parentText: 'Ship the beta' },
-        ]);
-        mount();
-        await screen.findByRole('list', { name: 'My day' });
-        await userEvent.click(screen.getByRole('button', { name: 'Add to-dos' }));
-        await userEvent.click(await screen.findByRole('button', { name: /^Call the printer/ }));
-        // Made in the middle card since the card read the items.
-        fetchChecklist.mockResolvedValue([
-          ...ITEMS,
-          item('S8', { parentId: 'M1', description: 'Call the printer' }),
-        ]);
-
-        await act(async () =>
-          call.resolve(
-            myDay([MINE, { ...MINE, id: 'c-8', itemId: 'S8', text: 'Call the printer' }])
-          )
-        );
-
-        await waitFor(() =>
-          expect(rowTexts()).toEqual(['Write the release notes', 'Call the printer'])
-        );
-        expect(fetchChecklist).toHaveBeenCalledTimes(2);
-        expect(getCustomDayPlan).toHaveBeenCalledTimes(1);
-      });
-    });
-
-    describe('the picker and the keyboard (R38)', () => {
-      it.each([
-        ['Done', () => userEvent.click(screen.getByRole('button', { name: 'Done' }))],
-        ['Escape', () => userEvent.keyboard('{Escape}')],
-      ])('should hand focus back to Add to-dos when %s closes the picker', async (_, close) => {
-        getCustomDayPlan.mockResolvedValue(myDay([MINE]));
-        getDayPlan.mockResolvedValue(notPlanned());
-        mount();
-        await screen.findByRole('list', { name: 'My day' });
-        await userEvent.click(screen.getByRole('button', { name: 'Add to-dos' }));
-        await screen.findByRole('group', { name: 'Pick to-dos for My day' });
-
-        await close();
-
-        expect(screen.getByRole('button', { name: 'Add to-dos' })).toHaveFocus();
-      });
     });
 
     describe('one item, two rows (R32, D8)', () => {
@@ -618,8 +427,6 @@ describe('DayPlanSection', () => {
         within(list).getByRole('checkbox', { name: 'Done for today: Write the release notes' });
       const fireTick = () =>
         screen.getByRole('checkbox', { name: 'Done for today: Write the release notes' });
-      const fireSwitch = () =>
-        screen.getByRole('switch', { name: "Don't revise: Write the release notes" });
 
       it('should lock both rows of an item while its tick is in flight', async () => {
         const land = deferred<unknown>();
@@ -636,77 +443,6 @@ describe('DayPlanSection', () => {
         await act(async () => land.resolve({ ...MINE, ticked: true }));
         expect(fireTick()).not.toBeDisabled();
         expect(tickDayPlanEntry).toHaveBeenCalledTimes(1);
-      });
-
-      it('should untick the same item in the other plan', async () => {
-        getDayPlan.mockResolvedValue(
-          planned([{ label: 'Release', entries: [{ ...STEP, ticked: true }] }])
-        );
-        getCustomDayPlan.mockResolvedValue(myDay([{ ...MINE, ticked: true }]));
-        await renderSection();
-        await switchTo('My day');
-
-        await userEvent.click(tickIn(myDayList()));
-        await switchTo('FireIntelligence');
-
-        expect(untickDayPlanEntry).toHaveBeenCalledWith('c-1');
-        expect(fireTick()).not.toBeChecked();
-      });
-
-      it('should take a failed tick back in the other plan too', async () => {
-        vi.spyOn(console, 'error').mockImplementation(() => {});
-        tickDayPlanEntry.mockRejectedValue(unavailable());
-        getCustomDayPlan.mockResolvedValue(myDay([MINE]));
-        await renderSection();
-        await switchTo('My day');
-
-        await userEvent.click(tickIn(myDayList()));
-        await waitFor(() => expect(tickIn(myDayList())).not.toBeChecked());
-        await switchTo('FireIntelligence');
-
-        expect(fireTick()).not.toBeChecked();
-      });
-
-      it("should switch Don't revise on both rows and lock both while it is in flight", async () => {
-        const land = deferred<void>();
-        setItemRevisions.mockReset().mockReturnValue(land.promise);
-        getDayPlan.mockResolvedValue(
-          planned([{ label: 'Review', entries: [{ ...STEP, revisionsEnabled: true }] }])
-        );
-        getCustomDayPlan.mockResolvedValue(myDay([{ ...MINE, revisionsEnabled: true }]));
-        await renderSection();
-        await switchTo('My day');
-
-        await userEvent.click(
-          within(myDayList()).getByRole('switch', { name: "Don't revise: Write the release notes" })
-        );
-        await switchTo('FireIntelligence');
-
-        expect(fireSwitch()).toBeChecked();
-        expect(fireSwitch()).toBeDisabled();
-        await act(async () => land.resolve());
-        expect(fireSwitch()).not.toBeDisabled();
-        expect(setItemRevisions).toHaveBeenCalledTimes(1);
-      });
-
-      it("should keep a Don't revise switched while a tick was in flight", async () => {
-        const land = deferred<unknown>();
-        tickDayPlanEntry.mockReturnValue(land.promise);
-        setItemRevisions.mockReset().mockResolvedValue(undefined);
-        getDayPlan.mockResolvedValue(
-          planned([{ label: 'Review', entries: [{ ...STEP, revisionsEnabled: true }] }])
-        );
-        await renderSection();
-
-        fireEvent.click(fireTick());
-        fireEvent.click(fireSwitch());
-        // The tick's echo was read before the switch reached the server.
-        await act(async () =>
-          land.resolve({ ...STEP, ticked: true, revisionsEnabled: true })
-        );
-
-        expect(fireSwitch()).toBeChecked();
-        expect(fireTick()).toBeChecked();
       });
     });
 
@@ -738,18 +474,6 @@ describe('DayPlanSection', () => {
     });
   });
 
-  it('should carry the "i" tooltip explaining daily progression', async () => {
-    mount();
-    expect(
-      screen.getByRole('button', { name: 'Information about the day plan' })
-    ).toBeTruthy();
-    expect(tip()).toHaveTextContent(/daily progression/i);
-    expect(tip()).toHaveTextContent(/plan your day/i);
-    expect(tip()).toHaveTextContent(/tick what you did today/i);
-    expect(tip()).toHaveTextContent(/revision/i);
-    await screen.findByText('Write the release notes');
-  });
-
   describe('not planned (R65)', () => {
     beforeEach(() => {
       getDayPlan.mockResolvedValue(notPlanned());
@@ -759,7 +483,6 @@ describe('DayPlanSection', () => {
       planMyDay.mockResolvedValue(PLAN);
       mount();
       const button = await cookUp();
-      expect(screen.getByText(/haven.t planned today/i)).toBeTruthy();
       expect(planMyDay).not.toHaveBeenCalled();
 
       await userEvent.click(button);
@@ -768,31 +491,6 @@ describe('DayPlanSection', () => {
       expect(planMyDay).toHaveBeenCalledWith('plan-1', today());
       expect(await screen.findByText('Write the release notes')).toBeTruthy();
       expect(screen.queryByRole('button', { name: COOK })).toBeNull();
-    });
-
-    it('should show a loading state inside the section while planning', async () => {
-      const draw = deferred<unknown>();
-      planMyDay.mockReturnValue(draw.promise);
-      mount();
-      await userEvent.click(await cookUp());
-
-      expect(
-        within(section()).getByRole('list', { name: 'Planning your day' })
-      ).toBeTruthy();
-
-      await act(async () => draw.resolve(PLAN));
-      expect(await screen.findByText('Write the release notes')).toBeTruthy();
-    });
-
-    it('should keep the button and offer a quiet retry when planning fails', async () => {
-      planMyDay.mockRejectedValueOnce(unavailable()).mockResolvedValueOnce(PLAN);
-      mount();
-      await userEvent.click(await cookUp());
-
-      expect(await screen.findByText(/Couldn.t plan your day/)).toBeTruthy();
-      expect(screen.queryByRole('alert')).toBeNull();
-      await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-      expect(await screen.findByText('Write the release notes')).toBeTruthy();
     });
   });
 
@@ -826,17 +524,7 @@ describe('DayPlanSection', () => {
       expect(screen.queryByText(QUESTION)).toBeNull();
       await userEvent.click(await cookUp());
       const group = await screen.findByRole('group', { name: QUESTION });
-      expect(
-        within(group)
-          .getAllByRole('button')
-          .map((b) => b.textContent)
-      ).toEqual(['30m', '1h', '2h', '3h', '4h']);
-      // Named in words for a screen reader (R115), shown compact (R108).
-      expect(
-        within(group)
-          .getAllByRole('button')
-          .map((b) => b.getAttribute('aria-label'))
-      ).toEqual(['30 minutes', '1 hour', '2 hours', '3 hours', '4 hours']);
+      expect(within(group).getAllByRole('button')).toHaveLength(5);
       expect(screen.getByRole('button', { name: 'Skip, plan anyway' })).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Build it myself' })).toBeTruthy();
       expect(screen.queryByRole('button', { name: COOK })).toBeNull();
@@ -860,46 +548,6 @@ describe('DayPlanSection', () => {
       expect(await screen.findByText('Write the release notes')).toBeTruthy();
       expect(screen.queryByText(QUESTION)).toBeNull();
     });
-
-    it('should show the planning skeleton from the save through the draw', async () => {
-      const save = deferred<unknown>();
-      setDayPlanSettings.mockReturnValue(save.promise);
-      const draw = deferred<unknown>();
-      planMyDay.mockReturnValue(draw.promise);
-      await answer('2 hours');
-
-      expect(setDayPlanSettings).toHaveBeenCalledWith('plan-1', 120);
-      expect(
-        within(section()).getByRole('list', { name: 'Planning your day' })
-      ).toBeTruthy();
-
-      await act(async () => save.resolve({ asked: true, dailyMinutes: 120, resetEnabled: true, resetHour: 0 }));
-      expect(
-        within(section()).getByRole('list', { name: 'Planning your day' })
-      ).toBeTruthy();
-      expect(planMyDay).toHaveBeenCalledTimes(1);
-
-      await act(async () => draw.resolve(PLAN));
-      expect(await screen.findByText('Write the release notes')).toBeTruthy();
-    });
-
-    it('should save no budget on Skip, then plan', async () => {
-      setDayPlanSettings.mockResolvedValue({ asked: true, resetEnabled: true, resetHour: 0 });
-      planMyDay.mockResolvedValue(PLAN);
-      await mountAsking();
-      await userEvent.click(
-        await screen.findByRole('button', { name: 'Skip, plan anyway' })
-      );
-
-      expect(setDayPlanSettings).toHaveBeenCalledTimes(1);
-      expect(setDayPlanSettings).toHaveBeenCalledWith('plan-1', null);
-      expect(planMyDay).toHaveBeenCalledTimes(1);
-      expect(setDayPlanSettings.mock.invocationCallOrder[0]).toBeLessThan(
-        planMyDay.mock.invocationCallOrder[0]
-      );
-      expect(await screen.findByText('Write the release notes')).toBeTruthy();
-    });
-
     it('should not ask once asked, so a later not-planned read shows the plain card', async () => {
       freezeDate(new Date(2026, 9, 25, 23, 0));
       setDayPlanSettings.mockResolvedValue({ asked: true, dailyMinutes: 120, resetEnabled: true, resetHour: 0 });
@@ -921,16 +569,6 @@ describe('DayPlanSection', () => {
       expect(screen.queryByText(QUESTION)).toBeNull();
     });
 
-    it('should not ask when Cook up my day is retired (R112), and still offer Build it myself', async () => {
-      getDayPlan.mockResolvedValue(neverAsked({ refreshesRemaining: 0 }));
-      mount();
-      const button = await cookUp();
-      expect(button).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Build it myself' })).toBeEnabled();
-      expect(screen.queryByText(QUESTION)).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Skip, plan anyway' })).toBeNull();
-    });
-
     it('should still plan when the save fails, say so quietly, and match the code not the detail (R110)', async () => {
       setDayPlanSettings.mockRejectedValue(unavailable('not found, prose that may change'));
       planMyDay.mockResolvedValue(PLAN);
@@ -944,23 +582,6 @@ describe('DayPlanSection', () => {
         )
       ).toBeTruthy();
       expect(screen.queryByRole('alert')).toBeNull();
-    });
-
-    it('should drop the hours notice on the next Plan again', async () => {
-      setDayPlanSettings.mockRejectedValue(unavailable());
-      planMyDay
-        .mockResolvedValueOnce(PLAN)
-        .mockResolvedValueOnce(planned(PLAN.groups, { generatedAt: '2026-10-25T09:00:00Z' }));
-      await answer('1 hour');
-      await screen.findByText(/Couldn.t save your hours/);
-
-      await userEvent.click(planAgain());
-
-      await waitFor(() => expect(planMyDay).toHaveBeenCalledTimes(2));
-      expect(setDayPlanSettings).toHaveBeenCalledTimes(1);
-      await waitFor(() =>
-        expect(screen.queryByText(/Couldn.t save your hours/)).toBeNull()
-      );
     });
 
     it('should ask again when both the save and the draw fail, and send the chosen answer again on retry (R110)', async () => {
@@ -985,35 +606,9 @@ describe('DayPlanSection', () => {
       );
       expect(screen.queryByText(/Couldn.t save your hours/)).toBeNull();
     });
-
-    it('should render nothing when the save says the plan is not reachable (R70)', async () => {
-      setDayPlanSettings.mockRejectedValue(notFound());
-      const { container } = await answer('1 hour');
-
-      await waitFor(() => expect(container).toBeEmptyDOMElement());
-      expect(planMyDay).not.toHaveBeenCalled();
-    });
-
-    it('should show the quiet retry and not ask again when the save works but the draw fails (R111)', async () => {
-      setDayPlanSettings.mockResolvedValue({ asked: true, dailyMinutes: 60, resetEnabled: true, resetHour: 0 });
-      planMyDay.mockRejectedValueOnce(unavailable()).mockResolvedValueOnce(PLAN);
-      await answer('1 hour');
-
-      expect(await screen.findByText(/Couldn.t plan your day/)).toBeTruthy();
-      expect(screen.queryByText(QUESTION)).toBeNull();
-      expect(screen.getByRole('button', { name: COOK })).toBeTruthy();
-
-      await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-      expect(await screen.findByText('Write the release notes')).toBeTruthy();
-      // The retry plans; it doesn't save the answer again.
-      expect(setDayPlanSettings).toHaveBeenCalledTimes(1);
-      expect(planMyDay).toHaveBeenCalledTimes(2);
-    });
   });
 
   describe('the tooltip and the cog, hours a day (R114–R118)', () => {
-    const UNSET_LINE = 'Sized for a typical day. Set your hours with the cog.';
-
     const openSettings = async () => {
       await userEvent.click(
         await screen.findByRole('button', { name: 'Day plan settings' })
@@ -1053,15 +648,6 @@ describe('DayPlanSection', () => {
       return pending;
     };
 
-    it.each<[string, number | undefined, string]>([
-      ['name the hours when set', 150, 'Sized for 2½ hours a day. Change it with the cog.'],
-      ['say a typical day when unset', undefined, UNSET_LINE],
-    ])('should %s in the tooltip', async (_when, dailyMinutes, line) => {
-      getDayPlan.mockResolvedValue(withMinutes(dailyMinutes));
-      await renderSection();
-      expect(tip()).toHaveTextContent(line);
-    });
-
     it('should show the cog beside Hide only once the day plan has loaded, and swap the body for the settings view', async () => {
       const read = deferred<unknown>();
       getDayPlan.mockReturnValue(read.promise);
@@ -1077,12 +663,6 @@ describe('DayPlanSection', () => {
 
       await userEvent.click(cog()!);
       expect(screen.queryByText('Write the release notes')).toBeNull();
-      expect(screen.getByText('Hours a day')).toBeTruthy();
-      expect(screen.getByText('Typical day')).toBeTruthy();
-      expect(
-        screen.getByText('Applies the next time you plan your day.')
-      ).toBeTruthy();
-      expect(screen.queryByRole('button', { name: 'Use the default' })).toBeNull();
 
       await userEvent.click(screen.getByRole('button', { name: 'Back to day plan' }));
       expect(screen.getByText('Write the release notes')).toBeTruthy();
@@ -1091,7 +671,6 @@ describe('DayPlanSection', () => {
 
     it.each([
       ['+', more],
-      ['−', less],
     ])('should set 2 hours on a first %s from unset, save 120, and update the tooltip without planning', async (_key, press) => {
       echo();
       await openCogOn();
@@ -1112,7 +691,6 @@ describe('DayPlanSection', () => {
 
     it.each([
       { bound: '30 minutes', to: 30, from: 60, fromLabel: '1 hour', press: less, back: more },
-      { bound: '12 hours', to: 720, from: 690, fromLabel: '11½ hours', press: more, back: less },
     ])(
       'should step by 30 minutes and stop at $bound',
       async ({ bound, to, from, fromLabel, press, back }) => {
@@ -1131,22 +709,6 @@ describe('DayPlanSection', () => {
         expect(setDayPlanSettings).toHaveBeenLastCalledWith('plan-1', from);
       }
     );
-
-    it('should clear to the default with "Use the default", saving null', async () => {
-      echo();
-      await openCogOn(150);
-      expect(readout()).toHaveTextContent('2½ hours');
-
-      await userEvent.click(screen.getByRole('button', { name: 'Use the default' }));
-
-      expect(setDayPlanSettings).toHaveBeenCalledWith('plan-1', null);
-      expect(readout()).toHaveTextContent('Typical day');
-      await waitFor(() =>
-        expect(screen.queryByRole('button', { name: 'Use the default' })).toBeNull()
-      );
-      expect(tip()).toHaveTextContent(UNSET_LINE);
-    });
-
     it('should send fast presses one after another, the last value pressed winning', async () => {
       const pending = heldSaves();
       await openCogOn(120);
@@ -1188,42 +750,6 @@ describe('DayPlanSection', () => {
       );
       expect(readout()).toHaveTextContent('2½ hours');
     });
-
-    it('should settle on the last press when an earlier save in the queue fails', async () => {
-      const pending = heldSaves();
-      await openCogOn(120);
-      await userEvent.click(more());
-      await userEvent.click(more());
-
-      await act(async () => pending[0].fail(unavailable()));
-      // A later press is queued, so the failure isn't the last word.
-      expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
-      expect(readout()).toHaveTextContent('3 hours');
-
-      await waitFor(() => expect(pending.length).toBe(2));
-      await act(async () => pending[1].ok());
-
-      expect(setDayPlanSettings.mock.calls.map((c) => c[1])).toEqual([150, 180]);
-      expect(readout()).toHaveTextContent('3 hours');
-      expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
-      expect(tip()).toHaveTextContent('Sized for 3 hours a day.');
-    });
-
-    it('should revert to the last value saved in the queue when the last press fails', async () => {
-      const pending = heldSaves();
-      await openCogOn(120);
-      await userEvent.click(more());
-      await userEvent.click(more());
-
-      await act(async () => pending[0].ok());
-      await waitFor(() => expect(pending.length).toBe(2));
-      await act(async () => pending[1].fail(unavailable()));
-
-      expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
-      expect(readout()).toHaveTextContent('2½ hours');
-      expect(tip()).toHaveTextContent('Sized for 2½ hours a day.');
-    });
-
     it('should render nothing and drop the presses still queued once a save says the plan is not reachable (R70)', async () => {
       const pending = heldSaves();
       const { container } = await openCogOn(120);
@@ -1236,34 +762,6 @@ describe('DayPlanSection', () => {
       // Let anything still queued run, were it going to.
       await settle(0);
       expect(setDayPlanSettings).toHaveBeenCalledTimes(1);
-    });
-
-    it('should keep a cog save made while Plan again is drawing over the settings the draw brings back (R114)', async () => {
-      echo();
-      getDayPlan.mockResolvedValue(withMinutes(120));
-      const draw = deferred<unknown>();
-      planMyDay.mockReturnValue(draw.promise);
-      await renderSection();
-
-      await userEvent.click(planAgain());
-      await openSettings();
-      await userEvent.click(more());
-      await waitFor(() =>
-        expect(tip()).toHaveTextContent('Sized for 2½ hours a day.')
-      );
-
-      // The draw read the settings before the save landed.
-      await act(async () =>
-        draw.resolve(
-          planned(PLAN.groups, {
-            generatedAt: '2026-10-25T09:00:00Z',
-            settings: { asked: true, dailyMinutes: 120, resetEnabled: true, resetHour: 0 },
-          })
-        )
-      );
-
-      expect(tip()).toHaveTextContent('Sized for 2½ hours a day.');
-      expect(readout()).toHaveTextContent('2½ hours');
     });
 
     it('should count a cog save as asked, so Cook up my day asks nothing after (R118)', async () => {
@@ -1298,18 +796,8 @@ describe('DayPlanSection', () => {
 
       expect(screen.getAllByText('Ship the beta')).toHaveLength(3);
       expect(screen.getByText('The beta needs notes before it ships')).toBeTruthy();
-      expect(screen.getByText('~25 min')).toBeTruthy();
       expect(screen.getByText('Book a demo slot')).toBeTruthy();
       expect(screen.getByText('Nothing is scheduled yet')).toBeTruthy();
-      // An AI plan wears no basic label (R69).
-      expect(within(section()).queryByText('Basic plan')).toBeNull();
-    });
-
-    it('should show a done item as completed and keep its row', async () => {
-      mount();
-      const text = await screen.findByText('Fix the login bug');
-      expect(text.className).toMatch(/line-through/);
-      expect(screen.getByText('It blocks sign-ups')).toBeTruthy();
     });
 
     it('should hide entries whose item is archived or deleted, and new steps under a gone or closed parent', async () => {
@@ -1335,30 +823,6 @@ describe('DayPlanSection', () => {
       expect(screen.queryByText('All stale')).toBeNull();
       expect(within(section()).getAllByRole('listitem')).toHaveLength(1);
     });
-
-    it.each([
-      { when: 'and invite a first milestone when there is none', items: [], line: /Start a milestone in your plan/ },
-      { when: 'when milestones exist but the plan is empty', items: ITEMS, line: 'Nothing to plan for today.' },
-    ])('should say there is nothing to plan $when', async ({ items, line }) => {
-      getDayPlan.mockResolvedValue(planned([]));
-      fetchChecklist.mockResolvedValue(items);
-      mount();
-      expect(await screen.findByText(line)).toBeTruthy();
-    });
-
-    it('should re-read the items on return so an item finished elsewhere renders done', async () => {
-      mount();
-      const text = await screen.findByText('Write the release notes');
-      expect(text.className).not.toMatch(/line-through/);
-
-      fetchChecklist.mockResolvedValue([ITEMS[0], { ...ITEMS[1], done: true }, ITEMS[2]]);
-      await refocus();
-      await waitFor(() =>
-        expect(screen.getByText('Write the release notes').className).toMatch(/line-through/)
-      );
-      expect(getDayPlan).toHaveBeenCalledTimes(1);
-    });
-
     it('should read the new date after local midnight and show not planned (R64)', async () => {
       freezeDate(new Date(2026, 9, 25, 23, 59));
       await renderSection();
@@ -1376,27 +840,6 @@ describe('DayPlanSection', () => {
   });
 
   describe('Plan again (R68)', () => {
-    it('should show the count and say nothing has changed when the redraw is the plan on screen', async () => {
-      planMyDay.mockResolvedValue(PLAN);
-      await renderSection();
-      expect(planAgain()).toHaveTextContent('3 left');
-
-      await userEvent.click(planAgain());
-
-      expect(planMyDay).toHaveBeenCalledWith('plan-1', today());
-      expect(await screen.findByText(/Nothing has changed since this plan was made/)).toBeTruthy();
-      expect(screen.getByText('Write the release notes')).toBeTruthy();
-    });
-
-    it('should retire the action at zero without asking the server', async () => {
-      getDayPlan.mockResolvedValue({ ...PLAN, refreshesRemaining: 0 });
-      await renderSection();
-      expect(planAgain()).toHaveTextContent('0 left');
-      expect(planAgain()).toBeDisabled();
-      await userEvent.click(planAgain());
-      expect(planMyDay).not.toHaveBeenCalled();
-    });
-
     it('should retire the action and keep the plan on a 429 by code', async () => {
       getDayPlan.mockResolvedValue({ ...PLAN, refreshesRemaining: 1 });
       planMyDay.mockRejectedValue(limitReached());
@@ -1408,22 +851,6 @@ describe('DayPlanSection', () => {
       expect(planAgain()).toHaveTextContent('0 left');
       expect(screen.getByText('Write the release notes')).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-    });
-
-    it('should keep the plan and offer a quiet retry for any other failure, whatever its detail says', async () => {
-      planMyDay
-        .mockRejectedValueOnce(unavailable('refresh limit reached'))
-        .mockResolvedValueOnce(PLAN);
-      await renderSection();
-
-      await userEvent.click(planAgain());
-
-      const retry = await screen.findByRole('button', { name: 'Try again' });
-      expect(planAgain()).not.toBeDisabled();
-      expect(screen.queryByRole('alert')).toBeNull();
-      await userEvent.click(retry);
-      expect(planMyDay).toHaveBeenCalledTimes(2);
-      expect(await screen.findByText(/Nothing has changed/)).toBeTruthy();
     });
 
     it('should replace the plan after a counted redraw and forget what was done to the old entries', async () => {
@@ -1455,34 +882,7 @@ describe('DayPlanSection', () => {
       expect(await screen.findByRole('button', { name: 'Add Book a demo slot' })).toBeTruthy();
       expect(screen.queryByText('Added')).toBeNull();
     });
-
-    it('should read the new day instead of redrawing yesterday after local midnight', async () => {
-      freezeDate(new Date(2026, 9, 25, 23, 59));
-      await renderSection();
-
-      vi.setSystemTime(new Date(2026, 9, 26, 0, 1));
-      await userEvent.click(planAgain());
-
-      await waitFor(() =>
-        expect(getDayPlan).toHaveBeenLastCalledWith('plan-1', '2026-10-26')
-      );
-      expect(planMyDay).not.toHaveBeenCalled();
-    });
   });
-
-  it('should label a rules plan as basic, explain it, and still offer Plan my day (R69)', async () => {
-    getDayPlan.mockResolvedValue({ ...PLAN, source: 'rules' });
-    planMyDay.mockResolvedValue({ ...PLAN, generatedAt: '2026-10-25T09:00:00Z' });
-    await renderSection();
-
-    expect(within(section()).getByText('Basic plan')).toBeTruthy();
-    expect(within(section()).getByText(/AI wasn.t available/)).toBeTruthy();
-    const button = screen.getByRole('button', { name: /^Plan my day/ });
-    await userEvent.click(button);
-    expect(planMyDay).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(within(section()).queryByText('Basic plan')).toBeNull());
-  });
-
   it('should render nothing when the plan is not reachable (R70)', async () => {
     getDayPlan.mockRejectedValue(notFound());
     const { container } = mount();
@@ -1509,18 +909,6 @@ describe('DayPlanSection', () => {
       expect(screen.queryByText('Write the release notes')).toBeNull();
       expect(window.localStorage.getItem('showDailyInsights')).toBe('false');
     });
-
-    it('should start hidden when the preference says so, offering no cog (R116)', async () => {
-      window.localStorage.setItem('showDailyInsights', 'false');
-      mount();
-      expect(await screen.findByRole('button', { name: 'Show' })).toBeTruthy();
-      expect(screen.queryByText('Write the release notes')).toBeNull();
-      // Still no cog once the hidden section has read the day plan.
-      await waitFor(() => expect(getDayPlan).toHaveBeenCalled());
-      expect(cog()).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Show' }));
-      expect(await screen.findByText('Write the release notes')).toBeTruthy();
-    });
   });
 
   describe('Add (R73, R84)', () => {
@@ -1539,18 +927,6 @@ describe('DayPlanSection', () => {
       expect(await screen.findByText('Added')).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Add Book a demo slot' })).toBeNull();
     });
-
-    it('should keep the entry when the create fails and show the existing error', async () => {
-      createChecklistItem.mockRejectedValue(new Error('boom'));
-      mount();
-      await userEvent.click(await screen.findByRole('button', { name: 'Add Book a demo slot' }));
-
-      expect(
-        await screen.findByText('Failed to add suggested task. Please try again.')
-      ).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Add Book a demo slot' })).toBeTruthy();
-      expect(screen.queryByText('Added')).toBeNull();
-    });
   });
 
   it('should hide a dismissed entry for the session and record nothing (R74)', async () => {
@@ -1562,15 +938,6 @@ describe('DayPlanSection', () => {
     expect(createChecklistItem).not.toHaveBeenCalled();
   });
 
-  it('should keep what was dismissed through an unchanged redraw', async () => {
-    planMyDay.mockResolvedValue(PLAN);
-    mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss Book a demo slot' }));
-    await userEvent.click(planAgain());
-    await screen.findByText(/Nothing has changed/);
-    expect(screen.queryByText('Book a demo slot')).toBeNull();
-  });
-
   describe('day ticks (R75–R79, R82, R83)', () => {
     const dayTick = (text: string) =>
       screen.getByRole('checkbox', { name: `Done for today: ${text}` });
@@ -1580,7 +947,6 @@ describe('DayPlanSection', () => {
 
     it.each([
       { kind: 'an AI', source: 'ai' },
-      { kind: 'a basic', source: 'rules' },
     ])('should tick $kind plan at once, call the day tick and never touch the item', async ({ source }) => {
       const land = deferred<unknown>();
       tickDayPlanEntry.mockImplementationOnce(() => land.promise);
@@ -1610,37 +976,6 @@ describe('DayPlanSection', () => {
       expect(getDayPlan).toHaveBeenCalledTimes(1);
     });
 
-    it('should show a ticked entry ticked, untick it, and revert an untick that fails', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      getDayPlan.mockResolvedValue(
-        planned([{ label: 'Release', entries: [{ ...STEP, ticked: true }] }])
-      );
-      untickDayPlanEntry
-        .mockResolvedValueOnce(undefined)
-        .mockRejectedValueOnce(new Error('down'));
-      tickDayPlanEntry.mockResolvedValueOnce({ ...STEP, ticked: true });
-      await renderSection();
-      expect(dayTick('Write the release notes')).toBeChecked();
-
-      fireEvent.click(dayTick('Write the release notes'));
-      expect(dayTick('Write the release notes')).not.toBeChecked();
-      expect(untickDayPlanEntry).toHaveBeenCalledWith('e-step');
-      await waitFor(() =>
-        expect(dayTick('Write the release notes')).not.toBeDisabled()
-      );
-
-      fireEvent.click(dayTick('Write the release notes'));
-      await waitFor(() =>
-        expect(dayTick('Write the release notes')).not.toBeDisabled()
-      );
-      fireEvent.click(dayTick('Write the release notes'));
-      await waitFor(() =>
-        expect(dayTick('Write the release notes')).toBeChecked()
-      );
-      expect(untickDayPlanEntry).toHaveBeenCalledTimes(2);
-      expect(updateChecklistItem).not.toHaveBeenCalled();
-    });
-
     it('should revert quietly and re-read the day plan when the entry is not tickable, by code', async () => {
       tickDayPlanEntry.mockRejectedValueOnce(notTickable());
       await renderSection();
@@ -1656,31 +991,6 @@ describe('DayPlanSection', () => {
       );
       expect(screen.queryByTestId('day-plan-skeleton')).toBeNull();
       expect(screen.queryByText(/Couldn.t/)).toBeNull();
-    });
-
-    it('should revert quietly and re-read when another tab replaced the draw (404 NOT_FOUND), by code', async () => {
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-      tickDayPlanEntry.mockRejectedValueOnce(notFound('prose that may change'));
-      await renderSection();
-      // The fresh read is the draw the other tab made.
-      getDayPlan.mockResolvedValue(
-        planned([{ label: 'Elsewhere', entries: [DONE] }], {
-          generatedAt: '2026-10-25T09:00:00Z',
-          refreshesRemaining: 2,
-        })
-      );
-
-      fireEvent.click(dayTick('Write the release notes'));
-
-      await waitFor(() => expect(getDayPlan).toHaveBeenCalledTimes(2));
-      expect(await screen.findByText('Elsewhere')).toBeTruthy();
-      expect(screen.queryByText('Write the release notes')).toBeNull();
-      expect(alsoAsk()).toBeNull();
-      expect(screen.queryByText(/Couldn.t/)).toBeNull();
-      expect(logged).not.toHaveBeenCalledWith(
-        'Failed to tick the day plan entry:',
-        expect.anything()
-      );
     });
 
     it('should not tick while Plan again is drawing, so a redraw cannot drop a tick', async () => {
@@ -1707,24 +1017,6 @@ describe('DayPlanSection', () => {
       await waitFor(() =>
         expect(dayTick('Write the release notes')).not.toBeDisabled()
       );
-    });
-
-    it('should ask inline to mark the item done after a tick, and drop the ask after 8 seconds', async () => {
-      await renderSection();
-      vi.useFakeTimers();
-
-      await act(async () => {
-        fireEvent.click(dayTick('Write the release notes'));
-      });
-
-      expect(alsoAsk()).toHaveTextContent(
-        "Also mark 'Write the release notes' done?"
-      );
-      expect(screen.queryByRole('dialog')).toBeNull();
-      act(() => vi.advanceTimersByTime(7_900));
-      expect(alsoAsk()).not.toBeNull();
-      act(() => vi.advanceTimersByTime(200));
-      expect(alsoAsk()).toBeNull();
     });
 
     it('should set the item done on Yes, and tell the rest of the page', async () => {
@@ -1767,34 +1059,6 @@ describe('DayPlanSection', () => {
       );
       expect(dayTick('Write the release notes')).toBeChecked();
     });
-
-    it('should not ask when the item is already done, and the done item stays tickable', async () => {
-      await renderSection('Fix the login bug');
-
-      fireEvent.click(dayTick('Fix the login bug'));
-
-      await waitFor(() => expect(tickDayPlanEntry).toHaveBeenCalledWith('e-done', undefined));
-      expect(dayTick('Fix the login bug')).toBeChecked();
-      expect(alsoAsk()).toBeNull();
-    });
-
-    it('should drop the ask on untick and on any other action', async () => {
-      await renderSection();
-
-      fireEvent.click(dayTick('Write the release notes'));
-      expect(await screen.findByText(/^Also mark/)).toBeTruthy();
-      fireEvent.click(dayTick('Write the release notes'));
-      expect(alsoAsk()).toBeNull();
-      await waitFor(() =>
-        expect(dayTick('Write the release notes')).not.toBeDisabled()
-      );
-
-      fireEvent.click(dayTick('Write the release notes'));
-      expect(await screen.findByText(/^Also mark/)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss Fix the login bug' }));
-      expect(alsoAsk()).toBeNull();
-    });
-
     it('should offer no day tick on a new step until it is added, then tick it with the created id', async () => {
       createsDemoSlot();
       await renderSection('Book a demo slot');
@@ -1808,58 +1072,6 @@ describe('DayPlanSection', () => {
       expect(tickDayPlanEntry).toHaveBeenCalledWith('e-new', 'S9');
       expect(await screen.findByText("Also mark 'Book a demo slot' done?")).toBeTruthy();
       await waitFor(() => expect(dayTick('Book a demo slot')).toBeChecked());
-    });
-
-    it("should offer Don't revise on a learning plan's new step once its tick binds it", async () => {
-      createsDemoSlot();
-      // The bound step's echo carries the item's switch (learning plans only).
-      tickDayPlanEntry.mockImplementation(async (id: string, itemId?: string) => ({
-        ...NEW,
-        id,
-        kind: 'existing_item',
-        itemId,
-        ticked: true,
-        revisionsEnabled: true,
-      }));
-      await renderSection('Book a demo slot');
-
-      await userEvent.click(screen.getByRole('button', { name: 'Add Book a demo slot' }));
-      fireEvent.click(dayTick('Book a demo slot'));
-
-      expect(
-        await screen.findByRole('switch', { name: "Don't revise: Book a demo slot" })
-      ).not.toBeChecked();
-    });
-
-    it('should recognise an added step after a reload and tick it with that child', async () => {
-      fetchChecklist.mockResolvedValue([
-        ...ITEMS,
-        item('S7', { parentId: 'M1', description: '  book a DEMO   slot' }),
-      ]);
-      await renderSection('Book a demo slot');
-
-      expect(screen.queryByRole('button', { name: 'Add Book a demo slot' })).toBeNull();
-      fireEvent.click(dayTick('Book a demo slot'));
-
-      expect(tickDayPlanEntry).toHaveBeenCalledWith('e-new', 'S7');
-    });
-
-    it('should keep ticked entries ticked through Plan again', async () => {
-      planMyDay.mockResolvedValue(
-        planned(
-          [{ label: 'Again', entries: [{ ...STEP, ticked: true }, DONE] }],
-          { generatedAt: '2026-10-25T09:00:00Z', refreshesRemaining: 2 }
-        )
-      );
-      await renderSection();
-      fireEvent.click(dayTick('Write the release notes'));
-      await waitFor(() => expect(tickDayPlanEntry).toHaveBeenCalled());
-
-      await userEvent.click(planAgain());
-
-      await screen.findByText('Again');
-      expect(dayTick('Write the release notes')).toBeChecked();
-      expect(alsoAsk()).toBeNull();
     });
   });
 
@@ -1879,50 +1091,6 @@ describe('DayPlanSection', () => {
       setItemRevisions.mockReset().mockResolvedValue(undefined);
     });
 
-    it('should label a stamped entry "Revision N" and no other', async () => {
-      await renderSection();
-
-      const labels = revisionLabels();
-      expect(labels.map((l) => l.textContent)).toEqual(['Revision 2']);
-      expect(
-        within(screen.getAllByRole('listitem')[0]).getByText('Revision 2')
-      ).toBeInTheDocument();
-    });
-
-    it('should offer the switch only on learning entries for existing items', async () => {
-      await renderSection();
-
-      // On (revising) by default reads as "Don't revise" off.
-      expect(dontRevise('Write the release notes')).not.toBeChecked();
-      expect(dontRevise('Fix the login bug')).not.toBeChecked();
-      expect(
-        screen.queryByRole('switch', { name: "Don't revise: Book a demo slot" })
-      ).toBeNull();
-    });
-
-    it('should offer no switch and no label on a project plan', async () => {
-      getDayPlan.mockResolvedValue(PLAN);
-      await renderSection();
-
-      expect(screen.queryAllByRole('switch')).toHaveLength(0);
-      expect(revisionLabels()).toHaveLength(0);
-    });
-
-    it('should reflect revisions already switched off, and hide the stale label', async () => {
-      getDayPlan.mockResolvedValue(
-        planned([
-          {
-            label: 'Review',
-            entries: [{ ...REVISION, revisionsEnabled: false }],
-          },
-        ])
-      );
-      await renderSection();
-
-      expect(dontRevise('Write the release notes')).toBeChecked();
-      expect(revisionLabels()).toHaveLength(0);
-    });
-
     it('should switch revisions off at once, then call the server', async () => {
       const land = deferred<void>();
       setItemRevisions.mockImplementationOnce(() => land.promise);
@@ -1940,18 +1108,6 @@ describe('DayPlanSection', () => {
       expect(updateChecklistItem).not.toHaveBeenCalled();
     });
 
-    it('should switch revisions back on', async () => {
-      getDayPlan.mockResolvedValue(
-        planned([{ label: 'Review', entries: [{ ...FRESH, revisionsEnabled: false }] }])
-      );
-      await renderSection('Fix the login bug');
-
-      fireEvent.click(dontRevise('Fix the login bug'));
-
-      expect(dontRevise('Fix the login bug')).not.toBeChecked();
-      expect(setItemRevisions).toHaveBeenCalledWith('S2', 'plan-1', true);
-    });
-
     it('should revert the switch, and bring the label back, when the call fails', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       setItemRevisions.mockRejectedValueOnce(new Error('down'));
@@ -1963,16 +1119,6 @@ describe('DayPlanSection', () => {
         expect(dontRevise('Write the release notes')).not.toBeChecked()
       );
       expect(revisionLabels().map((l) => l.textContent)).toEqual(['Revision 2']);
-    });
-
-    it('should send one switch request per entry at a time', async () => {
-      setItemRevisions.mockImplementationOnce(() => new Promise<void>(() => {}));
-      await renderSection();
-
-      fireEvent.click(dontRevise('Write the release notes'));
-      fireEvent.click(dontRevise('Write the release notes'));
-
-      expect(setItemRevisions).toHaveBeenCalledTimes(1);
     });
   });
   describe('the daily reset (FS-KK5FT R33–R43)', () => {

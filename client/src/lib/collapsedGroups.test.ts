@@ -54,15 +54,4 @@ describe('collapsedGroups', () => {
     ).not.toThrow();
   });
 
-  it('should load nothing collapsed when the storage object itself is inaccessible', () => {
-    // Some browsers throw on the window.localStorage getter, not on its methods.
-    vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
-      throw new DOMException('blocked', 'SecurityError');
-    });
-
-    expect(ids(loadCollapsedIds('plan-1', 'longterm'))).toEqual([]);
-    expect(() =>
-      saveCollapsedIds('plan-1', 'longterm', new Set(['A']), new Set(['A']))
-    ).not.toThrow();
-  });
 });

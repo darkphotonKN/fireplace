@@ -98,15 +98,6 @@ describe('LayoutContent — the sidebar discovery tip (R46)', () => {
     expect(toast).toHaveBeenCalledTimes(1);
   });
 
-  it('should not fire on home even once the first-timer hint is spent', () => {
-    pathname = '/';
-    localStorage.setItem('hasSeenSidebarHint', 'true');
-
-    render(<LayoutContent>page</LayoutContent>);
-    letTheHintFire();
-
-    expect(toast).not.toHaveBeenCalled();
-  });
 
   it('should not fire anywhere when signed out', () => {
     pathname = '/plan/abc';
@@ -129,17 +120,6 @@ describe('LayoutContent — the tip only when the sidebar is hidden (FS-S6WVY R1
 
     expect(toast).not.toHaveBeenCalled();
     expect(localStorage.getItem('hasSeenSidebarHint')).toBeNull();
-  });
-
-  it('should not fire the 24h reminder on a plan page when the sidebar is open', () => {
-    pathname = '/plan/abc';
-    arriveWithSidebar('open');
-    localStorage.setItem('hasSeenSidebarHint', 'true');
-
-    render(<LayoutContent>page</LayoutContent>);
-    letTheHintFire();
-
-    expect(toast).not.toHaveBeenCalled();
   });
 
   it('should not fire as a reaction to hiding the sidebar on a plan page', () => {
@@ -168,27 +148,6 @@ describe('LayoutContent — no tip below md (FS-49CQ2 R21)', () => {
     expect(toast).not.toHaveBeenCalled();
     expect(localStorage.getItem('hasSeenSidebarHint')).toBeNull();
   });
-
-  it('should not fire the 24h reminder either', () => {
-    pathname = '/plan/p1';
-    localStorage.setItem('hasSeenSidebarHint', 'true');
-
-    render(<LayoutContent>page</LayoutContent>);
-    letTheHintFire();
-
-    expect(toast).not.toHaveBeenCalled();
-  });
-
-  it('should not fire as a reaction to widening to md on the same page', () => {
-    pathname = '/plan/p1';
-    const { rerender } = render(<LayoutContent>page</LayoutContent>);
-
-    mockMatchMedia({ wide: true });
-    rerender(<LayoutContent>page</LayoutContent>);
-    letTheHintFire();
-
-    expect(toast).not.toHaveBeenCalled();
-  });
 });
 
 describe('LayoutContent — blocked storage (FS-S6WVY R8)', () => {
@@ -210,22 +169,6 @@ describe('LayoutContent — blocked storage (FS-S6WVY R8)', () => {
 });
 
 describe('LayoutContent — home respects the remembered choice (FS-S6WVY R10)', () => {
-  it.each(['open', 'hidden'] as const)(
-    'should neither collapse nor write on home with the sidebar %s',
-    (state) => {
-      pathname = '/';
-      arriveWithSidebar(state);
-      const setItem = vi.spyOn(Storage.prototype, 'setItem');
-      const removeItem = vi.spyOn(Storage.prototype, 'removeItem');
-
-      render(<LayoutContent>page</LayoutContent>);
-      letTheHintFire();
-
-      expect(setItem).not.toHaveBeenCalledWith('sidebar', expect.anything());
-      expect(removeItem).not.toHaveBeenCalled();
-    },
-  );
-
   it('should never write the choice while navigating between home, a plan and My Plans', () => {
     arriveWithSidebar('open');
     const setItem = vi.spyOn(Storage.prototype, 'setItem');

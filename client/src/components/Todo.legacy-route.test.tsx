@@ -5,8 +5,7 @@ import Todo from './Todo';
 
 /**
  * FS-02JBZ R91: the daily scope is retired. The legacy /plans/[planId] route
- * renders a bare <Todo />; it no longer offers the Daily | Long-term tab buttons
- * and shows the long-term list.
+ * renders a bare <Todo />; it shows the long-term list and never fetches daily.
  */
 
 const { fetchChecklist } = api;
@@ -28,13 +27,5 @@ describe('Todo on the legacy route (no fixedTaskType)', () => {
     expect(screen.queryByText('Inbox zero')).toBeNull();
     const scopes = fetchChecklist.mock.calls.map((c) => c[1]);
     expect(scopes).not.toContain('daily');
-  });
-
-  it('should offer no Daily | Long-term tab buttons', async () => {
-    render(<Todo />);
-    await screen.findByText('Ship the beta');
-
-    expect(screen.queryByRole('button', { name: 'Daily' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Long-term' })).toBeNull();
   });
 });

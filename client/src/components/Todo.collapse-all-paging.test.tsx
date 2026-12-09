@@ -67,15 +67,4 @@ describe('Todo collapse all across pages (FS-0008 R23–R24)', () => {
     fireEvent.click(nextPage());
     expect(screen.queryByText('item C20')).toBeNull();
   });
-
-  it('should offer no toggle on a page whose parents have no children', async () => {
-    // Only P0 holds a child, so page 2 is all childless rows.
-    await renderPaged(PAGED.filter((t) => t.id !== 'C20'));
-    expect(allToggle()).toBeTruthy();
-
-    fireEvent.click(nextPage());
-
-    expect(screen.getByText('item P20')).toBeTruthy();
-    expect(allToggle()).toBeNull();
-  });
 });

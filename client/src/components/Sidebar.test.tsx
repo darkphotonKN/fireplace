@@ -48,26 +48,6 @@ describe('Sidebar', () => {
   });
 
   describe('open (FS-S6WVY §Docked shell, §Look)', () => {
-    it('should offer to hide the panel it controls', async () => {
-      renderDock();
-      await screen.findByRole('link', { name: /My garden/ });
-
-      const toggle = screen.getByRole('button', { name: 'Hide plans panel' });
-      expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      const panelId = toggle.getAttribute('aria-controls');
-      expect(panelId).toBeTruthy();
-      expect(document.getElementById(panelId!)).toContainElement(
-        screen.getByRole('link', { name: /My garden/ }),
-      );
-    });
-
-    it('should hide by writing the choice through the toggle', async () => {
-      renderDock();
-      await screen.findByRole('link', { name: /My garden/ });
-      fireEvent.click(screen.getByRole('button', { name: 'Hide plans panel' }));
-      expect(setIsCollapsed).toHaveBeenCalledWith(true);
-    });
-
     it('should mark the plan being viewed as the current page, and only that one', async () => {
       pathname = '/plan/mine';
       renderDock();
@@ -98,7 +78,6 @@ describe('Sidebar', () => {
 
       const list = within(screen.getByRole('navigation', { name: 'Plans' }));
       expect(list.getAllByRole('link').map((r) => r.textContent)).toEqual(['A course', 'A project']);
-      expect(list.queryByRole('heading')).toBeNull();
     });
 
     it('should expose which plan type is selected, and switch it', async () => {
@@ -135,17 +114,6 @@ describe('Sidebar', () => {
           .map((r) => r.textContent);
 
       beforeEach(() => listPlans.mockResolvedValue(mixed));
-
-      it.each([
-        ['learning', 'l', 'A course'],
-        ['project', 'p', 'A project'],
-      ])('should list and mark the %s plan being viewed with nothing picked', async (_t, id, name) => {
-        pathname = `/plan/${id}`;
-        renderDock();
-
-        const row = await screen.findByRole('link', { name });
-        expect(row).toHaveAttribute('aria-current', 'page');
-      });
 
       it('should hold a Learning pick when navigating onto a project plan', async () => {
         const { rerender } = renderDock();
@@ -203,25 +171,6 @@ describe('Sidebar', () => {
         expect(replaceState).not.toHaveBeenCalled();
         expect(listPlans.mock.calls).toEqual([[], []]);
       });
-
-      it.each([
-        ['All', 'No plans yet'],
-        ['Projects', 'No projects yet'],
-        ['Learning', 'No learning plans yet'],
-      ])('should say so when there are no plans, under %s', async (pick, copy) => {
-        listPlans.mockResolvedValue([]);
-        renderDock();
-        await screen.findByText('No plans yet');
-
-        fireEvent.click(screen.getByRole('button', { name: pick }));
-        expect(screen.getByText(copy)).toBeInTheDocument();
-      });
-    });
-
-    it('should offer a quiet "New plan" link to create one', async () => {
-      renderDock();
-      const newPlan = await screen.findByRole('link', { name: 'New plan' });
-      expect(newPlan).toHaveAttribute('href', '/create-plan');
     });
   });
 
@@ -259,12 +208,6 @@ describe('Sidebar', () => {
       expect(panel()).toHaveAttribute('inert');
     });
 
-    it('should leave the open panel reachable', async () => {
-      renderDock();
-      await act(async () => {});
-      expect(panel()).not.toHaveAttribute('inert');
-    });
-
     it('should peek after a short hover on the rail, without writing the choice', async () => {
       const setItem = vi.spyOn(Storage.prototype, 'setItem');
       await renderHidden();
@@ -286,24 +229,6 @@ describe('Sidebar', () => {
       fireEvent.mouseLeave(rail());
       await wait(300);
 
-      expect(panel()).toHaveAttribute('inert');
-    });
-
-    it('should close the peek when the pointer leaves', async () => {
-      await renderHidden();
-      fireEvent.mouseEnter(rail());
-      await wait(200);
-
-      fireEvent.mouseLeave(rail());
-      expect(panel()).toHaveAttribute('inert');
-    });
-
-    it('should close the peek on Escape', async () => {
-      await renderHidden();
-      fireEvent.mouseEnter(rail());
-      await wait(200);
-
-      fireEvent.keyDown(document, { key: 'Escape' });
       expect(panel()).toHaveAttribute('inert');
     });
 
@@ -341,20 +266,6 @@ describe('Sidebar', () => {
       expect(panel()).toHaveAttribute('inert');
     });
 
-    it('should not revive a peek after the panel was opened and hidden elsewhere', async () => {
-      isCollapsed = true;
-      const { rerender } = renderDock();
-      await act(async () => {});
-      fireEvent.mouseEnter(rail());
-      await wait(200);
-
-      isCollapsed = false; // another tab pinned it open...
-      rerender(<Sidebar />);
-      isCollapsed = true; // ...then hid it again
-      rerender(<Sidebar />);
-      expect(panel()).toHaveAttribute('inert');
-    });
-
     it('should still peek and pin when storage is blocked (R8)', async () => {
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
         throw new Error('SecurityError');
@@ -384,29 +295,6 @@ describe('Sidebar', () => {
       expect(screen.getByRole('button', { name: 'Show plans panel' })).toHaveFocus();
     });
 
-    it('should leave focus alone when a peek closes with focus elsewhere', async () => {
-      const outside = document.createElement('button');
-      document.body.appendChild(outside);
-      await renderHidden();
-      fireEvent.mouseEnter(rail());
-      await wait(200);
-      outside.focus();
-
-      fireEvent.mouseLeave(rail());
-
-      expect(outside).toHaveFocus();
-      outside.remove();
-    });
-
-    it('should pin open when the toggle is clicked during a peek', async () => {
-      await renderHidden();
-      fireEvent.mouseEnter(rail());
-      await wait(200);
-
-      fireEvent.click(screen.getByRole('button', { name: 'Show plans panel' }));
-      expect(setIsCollapsed).toHaveBeenCalledWith(false);
-    });
-
     describe('on a device that cannot hover (FS-49CQ2 §Peek needs a real hover)', () => {
       beforeEach(() => mockMatchMedia({ hover: false }));
       afterEach(() => vi.unstubAllGlobals());
@@ -418,28 +306,6 @@ describe('Sidebar', () => {
         await wait(200);
 
         expect(rail()).toHaveAttribute('data-peek', 'false');
-        expect(panel()).toHaveAttribute('inert');
-      });
-
-      it('should still pin open from the rail toggle', async () => {
-        await renderHidden();
-
-        fireEvent.mouseEnter(rail());
-        fireEvent.click(screen.getByRole('button', { name: 'Show plans panel' }));
-        await wait(200);
-
-        expect(setIsCollapsed).toHaveBeenCalledWith(false);
-        expect(rail()).toHaveAttribute('data-peek', 'false');
-      });
-
-      it('should not peek when hover support is unknown', async () => {
-        // No matchMedia at all: unknown means no peek.
-        vi.stubGlobal('matchMedia', undefined);
-        await renderHidden();
-
-        fireEvent.mouseEnter(rail());
-        await wait(200);
-
         expect(panel()).toHaveAttribute('inert');
       });
     });

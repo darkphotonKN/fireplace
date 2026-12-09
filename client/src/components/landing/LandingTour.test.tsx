@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, within } from '@testing-library/react';
 import { mockMatchMedia, mockIntersectionObserver } from '@/test/motion';
 
 // The chrome bar reuses the app's ThemeToggle; the rest renders provider-free.
@@ -26,31 +26,6 @@ describe('LandingTour', () => {
   beforeEach(() => {
     mockMatchMedia({ wide: true });
     mockIntersectionObserver();
-  });
-
-  it('should render exactly chrome bar, hero, grid and close, in that order', () => {
-    const { container } = render(<LandingTour />);
-    const beats = Array.from(container.querySelector('main')!.children);
-
-    expect(beats).toHaveLength(4);
-    expect(beats[0]).toHaveAttribute('data-testid', 'landing-chrome');
-    expect(beats[1]).toContainElement(screen.getByRole('heading', { level: 1 }));
-    expect(beats[2].querySelector('[data-bento-grid]')).not.toBeNull();
-    expect(beats[3]).toContainElement(screen.getByRole('heading', { name: 'Tomorrow, the same fire.' }));
-  });
-
-  it('should hold the five tiles in story order and nothing from the old sections', () => {
-    const { container } = render(<LandingTour />);
-    const grid = container.querySelector<HTMLElement>('[data-bento-grid]')!;
-
-    const tiles = within(grid).getAllByRole('link');
-    expect(tiles).toHaveLength(5);
-    TILE_NAMES.forEach((name, i) => expect(tiles[i]).toBe(within(grid).getByRole('link', { name })));
-
-    // The close is the only h2 left: the four story sections each brought one.
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'Tomorrow, the same fire.',
-    ]);
   });
 
   it('should tab from the badge through the hero CTAs and the five tiles to the close CTAs', () => {

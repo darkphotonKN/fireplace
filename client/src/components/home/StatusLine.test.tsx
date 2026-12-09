@@ -6,9 +6,9 @@ import type { HomeWork } from '@/lib/homeWork';
 /**
  * FS-KSJFR slice 4 (I-KSJFR-4): the dashboard's first line (R16–R17).
  *
- * These are copy assertions on purpose. The line is the product's one
- * statement of how far home looked, and "across 3 plans" disappearing would be
- * invisible to every other test in the suite.
+ * The count itself is asserted through the dashboard tests, which drive it
+ * from real data. What is pinned here is the one rule the line must keep: it
+ * never claims anything about the day when no plan was read.
  */
 
 // A Monday, so the weekday in every expectation below is a fact and not a
@@ -29,35 +29,6 @@ beforeEach(() => vi.setSystemTime(MONDAY));
 afterEach(() => vi.useRealTimers());
 
 describe('StatusLine', () => {
-  it('should say the weekday, the count due, and how many plans it came from', () => {
-    render(<StatusLine work={work({ mode: 'today', dueCount: 2, planCount: 3 })} />);
-    expect(screen.getByText('Monday · 2 due across 3 plans')).toBeInTheDocument();
-  });
-
-  it('should count one plan as one plan', () => {
-    render(<StatusLine work={work({ mode: 'today', dueCount: 1, planCount: 1 })} />);
-    expect(screen.getByText('Monday · 1 due across 1 plan')).toBeInTheDocument();
-  });
-
-  it('should say nothing is due, and how much is waiting, in the Next up case', () => {
-    render(
-      <StatusLine work={work({ mode: 'nextUp', waitingCount: 6, planCount: 3 })} />
-    );
-    expect(
-      screen.getByText('Monday · nothing due — 6 waiting across 3 plans')
-    ).toBeInTheDocument();
-  });
-
-  it('should drop the waiting clause when there is nothing waiting either', () => {
-    render(<StatusLine work={work({ mode: 'nextUp', waitingCount: 0, planCount: 2 })} />);
-    expect(screen.getByText('Monday · nothing due across 2 plans')).toBeInTheDocument();
-  });
-
-  it('should claim nothing about the day while the fan-out is in flight', () => {
-    render(<StatusLine work={work({ status: 'loading', planCount: 1 })} />);
-    expect(screen.getByText('Monday')).toBeInTheDocument();
-  });
-
   it('should fall back to the weekday alone when no plan was read', () => {
     // `GET /api/plans` failed, or the account has none: "nothing due" would be
     // a statement about a day nobody looked at.

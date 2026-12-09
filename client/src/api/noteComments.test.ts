@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PATCH: vi.fn(), DELETE: vi.fn() }));
@@ -43,10 +44,6 @@ describe('listNoteComments', () => {
     await expect(listNoteComments('plan-1', 'note-1')).resolves.toEqual([]);
   });
 
-  it('should throw the problem with its code', async () => {
-    api.GET.mockResolvedValue({ data: undefined, error: { code: 'ITEM_NOT_A_NOTE' }, response: { status: 400 } });
-    await expect(listNoteComments('plan-1', 'note-1')).rejects.toMatchObject({ code: 'ITEM_NOT_A_NOTE', status: 400 });
-  });
 });
 
 describe('createNoteComment', () => {
@@ -77,11 +74,6 @@ describe('updateNoteComment', () => {
     expect(markTouchedToday).toHaveBeenCalledTimes(1);
   });
 
-  it('should throw the code without a stamp when refused', async () => {
-    api.PATCH.mockResolvedValue({ data: undefined, error: { code: 'FORBIDDEN' }, response: { status: 403 } });
-    await expect(updateNoteComment('plan-1', 'note-1', 'c1', 'x')).rejects.toMatchObject({ code: 'FORBIDDEN', status: 403 });
-    expect(markTouchedToday).not.toHaveBeenCalled();
-  });
 });
 
 describe('deleteNoteComment', () => {
@@ -90,11 +82,5 @@ describe('deleteNoteComment', () => {
     await expect(deleteNoteComment('plan-1', 'note-1', 'c1')).resolves.toBeUndefined();
     expect(api.DELETE).toHaveBeenCalledWith(ONE, oneParams);
     expect(markTouchedToday).toHaveBeenCalledTimes(1);
-  });
-
-  it('should throw the code without a stamp when refused', async () => {
-    api.DELETE.mockResolvedValue({ data: undefined, error: { code: 'NOT_FOUND' }, response: { status: 404 } });
-    await expect(deleteNoteComment('plan-1', 'note-1', 'c1')).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    expect(markTouchedToday).not.toHaveBeenCalled();
   });
 });

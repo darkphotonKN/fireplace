@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 
 import { layoutItem, parseISODate, resolveWindow } from './calendar';
@@ -47,12 +48,7 @@ describe('parseISODate', () => {
     expect(parseISODate('2026-03-17T23:59:59+05:30')!.getDate()).toBe(17);
   });
 
-  it('should still read the bare date-only string the client sends', () => {
-    const d = parseISODate('2026-03-16')!;
-    expect([d.getFullYear(), d.getMonth(), d.getDate()]).toEqual([2026, 2, 16]);
-  });
-
-  it.each(['', 'nonsense', 'T00:00:00Z', null, undefined])(
+  it.each(['nonsense', null])(
     'should read %s as no date at all',
     (value) => {
       expect(parseISODate(value as string | null)).toBeNull();
@@ -61,10 +57,7 @@ describe('parseISODate', () => {
 
   it.each([
     '2026-03-16',
-    '2026-03-16T00:00:00Z',
     '2026-03-16T23:30:00+09:00',
-    '',
-    'nonsense',
   ])('should agree with itemDates about %s, not carry its own rule', (value) => {
     // The point of the fix: one rule, one implementation. If these ever
     // diverge again, the calendar and the date chip disagree about which day

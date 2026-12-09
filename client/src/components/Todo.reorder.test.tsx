@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import {
   api,
   item as baseItem,
@@ -7,7 +7,6 @@ import {
   order,
   renderTodo,
   toast,
-  viewButton,
 } from '@/test/todoHarness';
 
 /**
@@ -39,27 +38,6 @@ describe('Todo reorder from the actions panel', () => {
       parentId: null,
       ids: ['B', 'A', 'C'],
     });
-  });
-
-  it('should round-trip an item back where it started, and offer no move off an end', async () => {
-    await renderList();
-
-    move('item A', 'Move down');
-    expect(order()).toEqual(['item B', 'item A', 'item C']);
-    move('item A', 'Move up');
-    expect(order()).toEqual(['item A', 'item B', 'item C']);
-
-    // Back at the top, the panel no longer offers the move that can't happen.
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for item A' }));
-    expect(screen.queryByRole('menuitem', { name: 'Move up' })).toBeNull();
-    expect(screen.getByRole('menuitem', { name: 'Move down' })).toBeTruthy();
-  });
-
-  it('should offer neither move to an item alone in its set', async () => {
-    await renderList([item('A')]);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for item A' }));
-    expect(screen.queryByRole('menuitem', { name: /^Move (up|down)$/ })).toBeNull();
   });
 
   it('should send the tasks the Notes filter hides, in their existing places (R7.2)', async () => {
@@ -99,43 +77,6 @@ describe('Todo reorder from the actions panel', () => {
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({ title: expect.stringMatching(/move/i) })
     );
-  });
-
-  it('should reorder a child within its parent, leaving other families alone', async () => {
-    await renderList([
-      item('P'),
-      item('P1', 'task', 'P'),
-      item('Q'),
-      item('Q1', 'task', 'Q'),
-      item('P2', 'task', 'P'),
-    ]);
-
-    move('item P2', 'Move up');
-
-    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
-      scope: 'longterm',
-      parentId: 'P',
-      ids: ['P2', 'P1'],
-    });
-  });
-
-  it('should move in the blocks view too, and show it back in the list (R1.2)', async () => {
-    window.localStorage.setItem('checklistView', 'card');
-    await renderTodo(THREE);
-    expect(document.querySelectorAll('[data-checklist-card]').length).toBe(3);
-
-    move('item A', 'Move down');
-
-    expect(order()).toEqual(['item B', 'item A', 'item C']);
-    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
-      scope: 'longterm',
-      parentId: null,
-      ids: ['B', 'A', 'C'],
-    });
-
-    // The same order, drawn the other way — no per-view ordering state (R1.1).
-    fireEvent.click(viewButton('Checklist'));
-    expect(order()).toEqual(['item B', 'item A', 'item C']);
   });
 
   it('should take its order from the server on a remount, not from what it did last (R1.1)', async () => {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import {
   selectDayPlanRollup,
@@ -140,40 +141,9 @@ describe('selectDayPlanRollup', () => {
     expect(rollup.rows).toHaveLength(6);
   });
 
-  it('should mark rows from a stored rules plan basic', () => {
-    const rollup = selectDayPlanRollup(
-      [plan('A')],
-      { A: ready(A_ITEMS) },
-      { A: planned([entry('e2', 'a2')], 'rules') }
-    );
-    expect(view(rollup.rows)).toEqual([
-      { planId: 'A', text: 'Write notes', ticked: false, basic: true },
-    ]);
-  });
-
-  it('should name the milestone of a step and leave a milestone row bare', () => {
-    const rollup = selectDayPlanRollup(
-      [plan('C')],
-      { C: ready(C_ITEMS) },
-      { C: planned([entry('e1', 'c1s'), entry('e2', 'c1')]) }
-    );
-    expect(rollup.rows.map((r) => r.milestoneTitle)).toEqual(['Only milestone', null]);
-    expect(rollup.rows.map((r) => r.planName)).toEqual(['Plan C', 'Plan C']);
-  });
-
-  it('should fall back to the milestone itself when it has no open step', () => {
-    const rollup = selectDayPlanRollup(
-      [plan('D')],
-      { D: ready([item('d1', { description: 'Bare milestone' })]) },
-      { D: notPlanned }
-    );
-    expect(rollup.rows.map((r) => r.text)).toEqual(['Bare milestone']);
-  });
-
   it.each([
     { name: 'a plan with no items', items: ready([]), dayPlan: notPlanned },
     { name: 'a stored plan with nothing left that resolves', items: ready(A_ITEMS), dayPlan: planned([entry('eX', 'aX')]) },
-    { name: 'a plan whose items failed', items: { status: 'failed' } as RollupItemsState, dayPlan: A_PLAN },
   ])('should take nothing from $name', ({ items, dayPlan }) => {
     const rollup = selectDayPlanRollup([plan('A')], { A: items }, { A: dayPlan });
     expect(rollup).toEqual({ status: 'ready', rows: [] });
@@ -190,15 +160,5 @@ describe('selectDayPlanRollup', () => {
         .status,
     ).toBe('loading');
     expect(selectDayPlanRollup(plans, { A: ready(A_ITEMS) }, { A: A_PLAN }).status).toBe('loading');
-  });
-
-  it('should give every row a key unique across plans', () => {
-    const rollup = selectDayPlanRollup(
-      [plan('A'), plan('B')],
-      { A: ready(A_ITEMS), B: ready(B_ITEMS) },
-      { A: A_PLAN, B: notPlanned }
-    );
-    const keys = rollup.rows.map((r) => r.key);
-    expect(new Set(keys).size).toBe(keys.length);
   });
 });

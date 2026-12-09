@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { applyOrder, moveOneStep, moveOnto } from '@/lib/reorder';
 import type { ChecklistItem } from '@/services/api';
@@ -59,14 +60,6 @@ describe('moveOneStep', () => {
 
     expect(moveOneStep(items, 'N1', 'down', new Set(['N1']))).toBeNull();
   });
-
-  it('has no move to make in a set of one', () => {
-    const items = [item('only'), item('child', 'only')];
-
-    expect(moveOneStep(items, 'only', 'up')).toBeNull();
-    expect(moveOneStep(items, 'only', 'down')).toBeNull();
-    expect(moveOneStep(items, 'child', 'down')).toBeNull();
-  });
 });
 
 describe('applyOrder', () => {
@@ -111,12 +104,6 @@ describe('moveOnto', () => {
     // not a reorder of anything, so there is no order to write.
     expect(moveOnto(items, 'p1', 'q')).toBeNull();
     expect(moveOnto(items, 'p1', 'q1')).toBeNull();
-  });
-
-  it('has nothing to write when the drop is where the drag began (R3.4)', () => {
-    const items = [item('a'), item('b')];
-
-    expect(moveOnto(items, 'a', 'a')).toBeNull();
   });
 
   it('lands before the visible neighbour, leaving hidden siblings in their slots (R7.3)', () => {

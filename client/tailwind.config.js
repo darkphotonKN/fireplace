@@ -154,6 +154,34 @@ module.exports = {
           '0%': { opacity: '0', maxHeight: '0' },
           '100%': { opacity: '1', maxHeight: '5rem' },
         },
+        // A step joining or leaving a fit-first milestone card's drawn rows
+        // (FS-FSFEC R74): the row's one grid track opens from nothing while it
+        // fades in and settles down, so the rows around it slide rather than
+        // jump. foldOut is the same in reverse and holds its end until the row
+        // is removed. The lift lives on the row's inner box (rowLiftIn/Out) so
+        // it never fights the drag transform on the row itself.
+        foldIn: {
+          '0%': { gridTemplateRows: '0fr', opacity: '0' },
+          '100%': { gridTemplateRows: '1fr', opacity: '1' },
+        },
+        foldOut: {
+          '0%': { gridTemplateRows: '1fr', opacity: '1' },
+          '100%': { gridTemplateRows: '0fr', opacity: '0' },
+        },
+        rowLiftIn: {
+          '0%': { transform: 'translateY(-6px)' },
+          '100%': { transform: 'translateY(0)' },
+        },
+        rowLiftOut: {
+          '0%': { transform: 'translateY(0)' },
+          '100%': { transform: 'translateY(-6px)' },
+        },
+        // A card's chip or overflow count changing (R74): one soft pop.
+        countPulse: {
+          '0%': { transform: 'scale(1)' },
+          '40%': { transform: 'scale(1.18)' },
+          '100%': { transform: 'scale(1)' },
+        },
       },
       animation: {
         'accordion-down': 'accordion-down 0.2s ease-out',
@@ -162,6 +190,12 @@ module.exports = {
         fadeIn: 'fadeIn 600ms cubic-bezier(0.22, 1, 0.36, 1) both',
         riseIn: 'riseIn 400ms cubic-bezier(0.16, 1, 0.3, 1) both',
         groupReveal: 'groupReveal 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+        // FOLD_MS in lib/useFoldMotion.ts; keep the two in step.
+        foldIn: 'foldIn 300ms cubic-bezier(0.22, 1, 0.36, 1)',
+        foldOut: 'foldOut 300ms cubic-bezier(0.4, 0, 0.2, 1) forwards',
+        rowLiftIn: 'rowLiftIn 300ms cubic-bezier(0.22, 1, 0.36, 1)',
+        rowLiftOut: 'rowLiftOut 300ms cubic-bezier(0.4, 0, 0.2, 1) forwards',
+        countPulse: 'countPulse 260ms cubic-bezier(0.22, 1, 0.36, 1)',
       },
     },
   },

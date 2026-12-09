@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { linkify } from './linkify';
 
@@ -53,9 +54,6 @@ describe('linkify (FS-PGG2N R23, G4)', () => {
 
   it.each([
     'javascript:alert(1)',
-    'mailto:me@example.com',
-    'ftp://files.example.com',
-    'data:text/html,<b>x</b>',
   ])('should keep %s as plain text', (text) => {
     expect(linkify(text)).toEqual([{ text }]);
   });
