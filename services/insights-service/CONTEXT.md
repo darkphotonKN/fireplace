@@ -123,8 +123,8 @@ one **plan date**, only when the user asks (**Plan my day**). Stored per (plan, 
 the daily brief, reusing its plan-state hash, validation, refresh counter and usage ledger. Its
 `status` is `planned` or `not_planned`; a planned day plan with zero entries ("nothing to plan")
 is a different answer from `not_planned` ("nobody asked yet"). A read returns what is stored or
-`not_planned`, and never generates, never runs a rules draw and never copies another date's plan
-forward (ADR-0019). A day plan is **not a Plan**: it belongs to one, and plan-service never sees
+`not_planned`, and never generates and never runs a rules draw (ADR-0019). The one write a read
+may make is a **carry forward**, and only when the user's **daily reset** is off (FS-KK5FT). A day plan is **not a Plan**: it belongs to one, and plan-service never sees
 it. On a shared plan each member has their own. Not the brief renamed: the brief is 0–3 moves on
 read, the day plan is ≤ 6 grouped entries on request.
 
@@ -135,8 +135,10 @@ retired brief's refresh shared it while it existed). A draw that falls back to a
 empty plan with no candidates, neither counts nor uses up the free draw. "Draw" is the verb for
 producing a day plan, AI or rules; "redraw" is any draw after the first that day.
 
-**Plan Date** — the user's local calendar date (`YYYY-MM-DD`) sent by the client, and the date in
-a day plan's key, its day ticks and its revision due dates. It must lie within one day of the
+**Plan Date** — the user's day (`YYYY-MM-DD`) as the client computes and sends it, and the date in
+a day plan's key, its day ticks and its revision due dates. It is the local calendar date, one day
+earlier before the **reset hour** while the daily reset is on (FS-KK5FT); this service never
+computes it, since it does not know the user's time zone. It must lie within one day of the
 server's UTC date. Not the **budget day**, which is the server's UTC day: "today" in this section
 means the plan date unless the token budget is the subject.
 
@@ -214,6 +216,38 @@ pickable. Not the generated plan's candidate (FS-02JBZ R8): that one is open, or
 revision due, because the model plans work still to do; a custom entry is a snapshot with its own
 day tick, so the item's `done` does not bar it. Read from plan-service as the caller on every
 request, never cached. Not a proposal: the user never writes a new item through the picker.
+
+**Daily Reset** — the user's setting, per (user, plan), for when their day plans start fresh
+(FS-KK5FT): **on** (the default) at a **reset hour**, or **off**. One setting serves both kinds of
+day plan, so the generated and the custom plan are always on the same plan date and their shared
+day ticks keep mirroring. Stored in its own table beside the day plan setting, never in it: a day
+plan setting row means "hours asked", and saving the reset must not ask or un-ask the hours. Saving
+it never draws, never carries and changes nothing stored; it applies from the next read. Not
+plan-service's retired `plans.daily_reset` / `dailyReset` (the nightly un-complete of daily-scope
+items, FS-02JBZ D12): that field is vestigial and unrelated, so no server name for this setting
+says `daily_reset` or `dailyReset`; the wire says `resetEnabled` and `resetHour`.
+
+**Reset Hour** — the whole local hour, 0–12 (12am–12pm), at which the user's day starts while the
+daily reset is on: before it, the plan date is still yesterday's local date, so yesterday's plans
+and ticks still show; from it, both plans start fresh. 0 (midnight) is the default and is the plain
+local date. Kept while the reset is off, but unused then: with the reset off the plan date is the
+plain local date. Not a time zone, and not minutes.
+
+**Carry Forward** — what a read does, while the user's daily reset is off, for a kind of day plan
+with nothing stored for the plan date: it copies that kind's most recent stored day plan (the
+latest earlier plan date) to the plan date, entries and their day ticks, in one transaction, and
+serves the copy. The copy is a **carried plan**: an ordinary stored plan of its key from then on
+(ticks, adds, removes and redraws work on it unchanged), with fresh entry ids, its source's
+`source`, and the free draw unused. No model call, no rules draw, no ledger row, no refresh spent.
+Only reads carry; Plan my day, adds, removes, ticks and unticks never do. Not a draw and not a
+redraw: nothing is chosen, it is a copy. Not shown on the wire: a carried plan looks like any
+stored plan.
+
+**Carried Tick** — a day tick a carry forward copied to the plan date, marked as carried. It reads
+as ticked like any day tick, is pinned through a redraw and is shared by both plans, but it never
+touches the revision ladder: ticking an item that holds one changes nothing, and unticking it only
+removes it. A new tick on the item after that is an ordinary one and moves the ladder. Not a first
+tick: it always copies an earlier tick.
 
 **Usage Ledger** — one row per generation (kind, model, input / cached input / output tokens).
 FS-DF4ZB introduced it; FS-02JBZ makes it load-bearing: every model call this service makes is
