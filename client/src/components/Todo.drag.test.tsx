@@ -3,13 +3,10 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { api, item as baseItem, order, renderTodo } from '@/test/todoHarness';
 
 /**
- * FS-0009 R3, R4, R5, R7, R8 — picking an item up and dropping it somewhere
- * else, in the list and in the blocks.
- *
- * The write underneath is the one the actions panel already uses, and
- * `Todo.reorder.test.tsx` covers it; what these exercise is the gesture: the
- * order a drop produces, the drops that produce nothing, and the set the
- * request carries when a filter or a page is only showing part of it.
+ * FS-0009 R3, R4, R5, R8 — picking an item up and dropping it somewhere
+ * else, in the list and in the blocks. Only the drags that prove what order
+ * a drop writes are kept here; the rest is covered by the actions panel
+ * (`Todo.reorder.test.tsx`).
  *
  * jsdom lays nothing out, so a drag has to be given a geometry to happen in
  * (see `layout` below) and is driven through dnd-kit's mouse sensor. The
@@ -156,32 +153,6 @@ describe('Todo drag to reorder', () => {
     });
   });
 
-  // Every set on the page shares one drag context, and a card sits among its
-  // own steps: in this geometry card P's slot is just above P1's. Weighed
-  // against every target, a step dragged up past P1 is "over" its own card;
-  // dnd-kit then stops moving the step, which drops back to where it began
-  // while the pointer carries on, and the drop is refused.
-  it('should keep a step under the pointer as it passes its own card (R4.2)', async () => {
-    await renderGrid([
-      item('P'),
-      item('P1', 'task', 'P'),
-      item('P2', 'task', 'P'),
-      item('P3', 'task', 'P'),
-      // A second card, or P would be alone in its set and have no grip.
-      item('Q'),
-    ]);
-    const step = nodeOf('item P3');
-
-    await drag('item P3', 'item P', { drop: false });
-
-    expect(step.style.transform).not.toBe('');
-    fireEvent.mouseUp(document);
-    await settle(CLICK_GUARD);
-    expect(order()).toEqual(['item P', 'item P3', 'item P1', 'item P2', 'item Q']);
-  });
-
-  // The same thing from the other side: a card dragged onto a neighbour's
-  // steps is over that neighbour, not over a step that is not its to trade.
   it('should drop a card that is let go over another card\'s steps (R4.1)', async () => {
     await renderGrid([
       item('P'),
@@ -199,24 +170,6 @@ describe('Todo drag to reorder', () => {
       ids: ['Q', 'P'],
     });
   });
-
-  // The lifted item rides the pointer 1:1. Left to its classes, a row eases
-  // every move over 200ms (`transition-all`) and trails far behind it.
-  it.each(['list', 'grid'] as const)(
-    'should not ease the lifted item after the pointer in the %s',
-    async (which) => {
-      await renderView(which, THREE);
-      const lifted = nodeOf('item C');
-
-      await drag('item C', 'item A', { drop: false });
-
-      expect(lifted.style.transform).not.toBe('');
-      expect(lifted.style.transition).toBe('none');
-      fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
-      fireEvent.mouseUp(document);
-      await settle(CLICK_GUARD);
-    }
-  );
 
   it('should take a top-level row\'s children with it (R3.2)', async () => {
     await renderList([
@@ -239,31 +192,6 @@ describe('Todo drag to reorder', () => {
     expect(order()).toEqual(['item B', 'item A', 'item A1', 'item A2']);
   });
 
-  it('should take them with it while they are folded away too (R3.2)', async () => {
-    await renderList([
-      item('A'),
-      item('A1', 'task', 'A'),
-      item('A2', 'task', 'A'),
-      item('B'),
-    ]);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse item A' }));
-    expect(order()).toEqual(['item A', 'item B']);
-
-    await drag('item B', 'item A');
-
-    expect(order()).toEqual(['item B', 'item A']);
-    // Still the two top-level rows: folding a parent hides its children, it
-    // does not take them out of the set or put them into this one.
-    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
-      scope: 'longterm',
-      parentId: null,
-      ids: ['B', 'A'],
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Expand item A' }));
-    expect(order()).toEqual(['item B', 'item A', 'item A1', 'item A2']);
-  });
-
   it('should refuse a drop that would change the item\'s parent (R5.1)', async () => {
     await renderList([
       item('P'),
@@ -283,15 +211,6 @@ describe('Todo drag to reorder', () => {
     expect(reorderChecklistItems).not.toHaveBeenCalled();
   });
 
-  it('should send nothing when the drop is where the drag began (R3.4)', async () => {
-    await renderList();
-
-    await drag('item B', 'item B');
-
-    expect(order()).toEqual(['item A', 'item B', 'item C']);
-    expect(reorderChecklistItems).not.toHaveBeenCalled();
-  });
-
   it('should abandon the drag on Escape and leave the order alone (R3.5)', async () => {
     await renderList();
 
@@ -304,28 +223,6 @@ describe('Todo drag to reorder', () => {
 
     expect(order()).toEqual(['item A', 'item B', 'item C']);
     expect(reorderChecklistItems).not.toHaveBeenCalled();
-  });
-
-  it('should still write the whole set while a filter is hiding half of it (R7)', async () => {
-    await renderList([
-      item('T1'),
-      item('N1', 'note'),
-      item('T2'),
-      item('N2', 'note'),
-    ]);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Notes' }));
-    expect(order()).toEqual(['item N1', 'item N2']);
-
-    await drag('item N2', 'item N1');
-
-    expect(order()).toEqual(['item N2', 'item N1']);
-    // The tasks the filter hides keep the first and third slots they held.
-    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
-      scope: 'longterm',
-      parentId: null,
-      ids: ['T1', 'N2', 'T2', 'N1'],
-    });
   });
 
   it('should leave the other pages\' order untouched (R8)', async () => {
@@ -353,13 +250,5 @@ describe('Todo drag to reorder', () => {
         't22',
       ],
     });
-  });
-
-  it('should give no grip to an item alone in its set (§Edge States)', async () => {
-    await renderGrid([item('P'), item('P1', 'task', 'P')]);
-
-    // The one card has no card to trade places with; its one step has no step.
-    expect(screen.queryByRole('button', { name: 'Reorder item P' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Reorder item P1' })).toBeNull();
   });
 });

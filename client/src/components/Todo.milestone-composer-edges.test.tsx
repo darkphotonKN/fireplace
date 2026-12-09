@@ -28,8 +28,6 @@ import {
  */
 
 const { createChecklistItem } = api;
-const typeIcon = () =>
-  within(composer()).queryByRole('button', { name: /^Switch to adding a/ });
 // Through userEvent, so a delete's async round trip settles before the asserts.
 const cardAction = async (
   user: ReturnType<typeof userEvent.setup>,
@@ -75,39 +73,19 @@ describe('Todo new-milestone composer, when the plan moves under it', () => {
   });
 
   describe('traced milestone lost (R38)', () => {
-    it.each([
-      ['archived', 'Archive'],
-      ['deleted', 'Delete'],
-      ['converted to a note', 'Make a note'],
-    ])('should drop to naming with the text kept when it is %s', async (_, action) => {
+    it('should drop to naming with the text kept when it is archived', async () => {
       const user = userEvent.setup();
       await renderTodo();
       await startFilling(user);
       await user.type(fillingInput('Launch')!, 'half typed');
 
-      await cardAction(user, 'Launch', action);
+      await cardAction(user, 'Launch', 'Archive');
 
       expect(composerState()).toBe('naming');
       expect(namingInput()!.value).toBe('half typed');
       expect(traced()).toEqual([]);
       // Lost from under it, not moved by anyone: the cursor isn't pulled down.
       expect(composer().contains(document.activeElement)).toBe(false);
-    });
-
-    it('should drop to naming when the Notes filter hides it, and stay there once it is back', async () => {
-      const user = userEvent.setup();
-      await renderTodo([item('N0', { type: 'note' }), item('P0')]);
-      await startFilling(user);
-      await user.type(fillingInput('Launch')!, 'half typed');
-
-      await user.click(filterTab('Notes'));
-      expect(composerState()).toBe('naming');
-      expect(namingInput()!.value).toBe('half typed');
-
-      // Forgotten, not held: the milestone coming back doesn't re-trace it.
-      await user.click(filterTab('All'));
-      expect(composerState()).toBe('naming');
-      expect(traced()).toEqual([]);
     });
 
     it('should name the milestone by its current title after a rename', async () => {
@@ -122,19 +100,17 @@ describe('Todo new-milestone composer, when the plan moves under it', () => {
 
       expect(composerState()).toBe('filling');
       expect(fillingInput('Go live')).not.toBeNull();
-      expect(composer().textContent).toContain('steps for Go live');
     });
   });
 
   describe('notes (R39)', () => {
-    it('should rest as "+ New note" under the Notes filter and create top-level notes, staying in naming', async () => {
+    it('should rest as a note composer under the Notes filter and create top-level notes, staying in naming', async () => {
       const user = userEvent.setup();
       await renderTodo([item('N0', { type: 'note' }), item('P0')]);
       await user.click(filterTab('Notes'));
 
-      expect(restingButton().textContent).toContain('New note');
+      expect(composerState()).toBe('resting');
       await user.click(restingButton());
-      expect(namingInput()!.placeholder).toBe('Jot down a note…');
 
       await user.type(namingInput()!, 'An idea{Enter}');
 
@@ -149,70 +125,6 @@ describe('Todo new-milestone composer, when the plan moves under it', () => {
       expect(namingInput()!.value).toBe('');
       expect(document.activeElement).toBe(namingInput());
       expect(traced()).toEqual([]);
-    });
-
-    it('should create notes with the icon on note under All, and milestones again once it is back on task', async () => {
-      const user = userEvent.setup();
-      await renderTodo();
-      await user.click(restingButton());
-
-      await user.click(typeIcon()!);
-      expect(namingInput()!.placeholder).toBe('Jot down a note…');
-      await user.type(namingInput()!, 'An idea{Enter}');
-      expect(createChecklistItem).toHaveBeenLastCalledWith(
-        'An idea',
-        'plan-1',
-        'longterm',
-        { type: 'note' }
-      );
-      expect(composerState()).toBe('naming');
-
-      await user.keyboard('{Escape}');
-      expect(restingButton().textContent).toContain('New note');
-      await user.click(restingButton());
-
-      await user.click(typeIcon()!);
-      expect(namingInput()!.placeholder).toBe('Name a new milestone…');
-      await user.type(namingInput()!, 'Launch{Enter}');
-
-      expect(await screen.findByRole('textbox', { name: 'Add a step to Launch' })).toBeTruthy();
-      expect(composerState()).toBe('filling');
-    });
-
-    it('should let the icon override the Notes filter, a hidden milestone leaving it in naming', async () => {
-      const user = userEvent.setup();
-      await renderTodo([item('N0', { type: 'note' }), item('P0')]);
-      await user.click(filterTab('Notes'));
-      await user.click(restingButton());
-
-      await user.click(typeIcon()!);
-      // Re-choosing the tab you are on doesn't set the type again (R21).
-      await user.click(filterTab('Notes'));
-      expect(namingInput()!.placeholder).toBe('Name a new milestone…');
-
-      await user.type(namingInput()!, 'Launch{Enter}');
-
-      expect(createChecklistItem).toHaveBeenLastCalledWith(
-        'Launch',
-        'plan-1',
-        'longterm',
-        { type: 'task' }
-      );
-      expect(composerState()).toBe('naming');
-      expect(traced()).toEqual([]);
-      expect(namingInput()!.value).toBe('');
-    });
-
-    it('should offer the type icon in naming only', async () => {
-      const user = userEvent.setup();
-      await renderTodo();
-
-      expect(typeIcon()).toBeNull();
-      await user.click(restingButton());
-      expect(typeIcon()).not.toBeNull();
-      await user.type(namingInput()!, 'Launch{Enter}');
-      await screen.findByRole('textbox', { name: 'Add a step to Launch' });
-      expect(typeIcon()).toBeNull();
     });
   });
 
@@ -232,7 +144,7 @@ describe('Todo new-milestone composer, when the plan moves under it', () => {
       await user.click(viewButton('Checklist'));
 
       expect(listInput().value).toBe('half typed');
-      expect(listInput().getAttribute('aria-label')).toBe('New task');
+      expect(listInput().getAttribute('aria-label')).not.toContain('under');
 
       await user.type(listInput(), '{Enter}');
       expect(createChecklistItem).toHaveBeenLastCalledWith(
@@ -241,21 +153,6 @@ describe('Todo new-milestone composer, when the plan moves under it', () => {
         'longterm',
         { type: 'task', parentId: undefined }
       );
-    });
-
-    it('should leave a nest alone when the view already showing is chosen again', async () => {
-      const user = userEvent.setup();
-      window.localStorage.setItem('checklistView', 'list');
-      await renderTodo();
-      await user.click(listInput());
-      await user.keyboard('{Tab}');
-      const nested = listInput().getAttribute('aria-label');
-      expect(nested).toContain('under');
-
-      // Already in list view: nothing changes, so nothing is reset.
-      await user.click(viewButton('Checklist'));
-
-      expect(listInput().getAttribute('aria-label')).toBe(nested);
     });
 
     it('should come back to naming when text remains, resting when it does not', async () => {

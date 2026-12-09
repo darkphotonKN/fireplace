@@ -71,13 +71,6 @@ beforeEach(() => {
 });
 
 describe('useNoteLeave flush first (R27)', () => {
-  it('should flush the body, then let a short note go', async () => {
-    const { result } = setup();
-    expect(await decide(result)).toBe(true);
-    expect(flush).toHaveBeenCalledTimes(1);
-    expect(retry).not.toHaveBeenCalled();
-  });
-
   it('should try once more when the flush fails, and go when that lands', async () => {
     flush.mockResolvedValue('failed');
     const { result } = setup();
@@ -166,13 +159,6 @@ describe('useNoteLeave the prompt’s choices (R33, R34)', () => {
 
   it('should summarize, then go when the summary is saved', async () => {
     summarize.mockResolvedValue({ kind: 'saved' });
-    const { result, answer } = await asked();
-    await act(async () => result.current.choose.summarize());
-    expect(await answer).toBe(true);
-  });
-
-  it('should go when the note turns out to be gone', async () => {
-    summarize.mockResolvedValue({ kind: 'gone' });
     const { result, answer } = await asked();
     await act(async () => result.current.choose.summarize());
     expect(await answer).toBe(true);

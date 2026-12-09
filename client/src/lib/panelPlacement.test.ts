@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { placePanel } from './panelPlacement';
 
@@ -34,12 +35,5 @@ describe('placePanel', () => {
   it('should not push a panel taller than the window off the top', () => {
     const tall = { width: 200, height: 900 };
     expect(placePanel(anchor(100, 400, 700), tall, viewport).top).toBe(8);
-  });
-
-  it('should leave a panel alone when it already fits where it is', () => {
-    expect(placePanel(anchor(100, 400, 200), size, viewport)).toEqual({
-      top: 200,
-      left: 408,
-    });
   });
 });

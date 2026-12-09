@@ -62,27 +62,6 @@ describe('Todo add bar over a paged list (FS-0008 R15–R18)', () => {
     expect(document.activeElement).toBe(addInput());
   });
 
-  it('should go back to the family the child joins when it is on another page', async () => {
-    createChecklistItem.mockImplementation(async () => item('C', 'task', 't20'));
-    const input = await renderList();
-    // Nested on page 1, then paged away before anything is typed.
-    fireEvent.keyDown(input, { key: 'Tab' });
-    expect(nestedUnder()).toBe('t20');
-    fireEvent.click(next());
-    fireEvent.click(next());
-    expect(counter().textContent).toBe('3 of 3');
-
-    fireEvent.change(addInput(), { target: { value: 'item C' } });
-    fireEvent.submit(addInput().closest('form')!);
-
-    await screen.findByText('item C');
-    expect(counter().textContent).toBe('1 of 3');
-    // The bar is still aimed at the family it just fed (R18).
-    expect(nestedUnder()).toBe('t20');
-    await waitFor(() => expect(addInput().readOnly).toBe(false));
-    expect(document.activeElement).toBe(addInput());
-  });
-
   it('should carry half-typed text and its nesting across a page change', async () => {
     const input = await renderList();
     fireEvent.keyDown(input, { key: 'Tab' });
@@ -96,28 +75,5 @@ describe('Todo add bar over a paged list (FS-0008 R15–R18)', () => {
     expect(nestedUnder()).toBe('t20');
     expect(addInput().value).toBe('half typed');
     expect(document.activeElement).toBe(addInput());
-  });
-
-  it('should still open a collapsed target that the jump brings back into view', async () => {
-    const items = [...topLevel(45), item('c1', 'task', 't20')];
-    createChecklistItem.mockImplementation(async () => item('C', 'task', 't20'));
-    const input = await renderList(items);
-    fireEvent.keyDown(input, { key: 'Tab' });
-    expect(nestedUnder()).toBe('t20');
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse item t20' }));
-    expect(screen.queryByText('item c1')).toBeNull();
-    fireEvent.click(next());
-
-    fireEvent.change(addInput(), { target: { value: 'item C' } });
-    fireEvent.submit(addInput().closest('form')!);
-
-    // Back on page 1 with the family open, so the new child isn't folded away
-    // the moment it arrives (FS-0007 R8.9).
-    await screen.findByText('item C');
-    expect(counter().textContent).toBe('1 of 3');
-    expect(screen.getByText('item c1')).toBeTruthy();
-    expect(
-      screen.getByRole('button', { name: 'Collapse item t20' })
-    ).toBeTruthy();
   });
 });

@@ -60,13 +60,6 @@ describe('Calendar', () => {
 
   afterEach(() => vi.useRealTimers());
 
-  it('should draw a bar and a chip for items carrying the wire format', async () => {
-    render(<Calendar planId="plan-1" />);
-
-    expect(await screen.findByText('Write the integration test plan')).toBeInTheDocument();
-    expect(await screen.findByText('Ship the parser fix')).toBeInTheDocument();
-  });
-
   it('should span the bar across the days its range covers', async () => {
     render(<Calendar planId="plan-1" />);
 

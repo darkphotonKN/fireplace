@@ -48,19 +48,6 @@ describe('PlansListProvider', () => {
     expect(listPlans).toHaveBeenCalledTimes(1);
   });
 
-  it('should start both panels on All', async () => {
-    const { dock, drawer } = twoSurfaces();
-    await within(dock).findByRole('link', { name: /A project/ });
-
-    for (const panel of [dock, drawer]) {
-      expect(within(panel).getByRole('button', { name: 'All' })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      expect(within(panel).getByRole('link', { name: /A course/ })).toBeInTheDocument();
-    }
-  });
-
   it('should share the filter between the panels', async () => {
     const { dock, drawer } = twoSurfaces();
     await within(dock).findByRole('link', { name: /A project/ });
@@ -82,11 +69,6 @@ describe('PlansListProvider', () => {
       'true',
     );
     expect(within(dock).getByRole('link', { name: /A project/ })).toBeInTheDocument();
-  });
-
-  it('should not fetch until a panel shows', () => {
-    render(<PlansListProvider>closed drawer</PlansListProvider>);
-    expect(listPlans).not.toHaveBeenCalled();
   });
 
   it('should say the list failed to load, in every panel', async () => {

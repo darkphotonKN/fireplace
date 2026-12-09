@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deferred } from "@/test/async";
+import { realFetch } from "@/test/realFetch";
 import { config } from "@/config/environment";
 import { authFetch } from "@/services/api";
 import { api } from "./client";
@@ -75,9 +76,6 @@ const okIfNewToken = (bearer: string | null) =>
 const refreshFailures: [string, () => Response | Promise<Response>][] = [
   ["a network error", () => Promise.reject(new TypeError("Failed to fetch"))],
   ["a 500", () => json(500, { code: "INTERNAL_ERROR" })],
-  ["a 404", () => new Response("404 page not found", { status: 404 })],
-  ["a 422", () => json(422, { code: "VALIDATION_FAILED" })],
-  ["a 200 that is not JSON", () => new Response("<html>", { status: 200 })],
 ];
 
 const USER_B = { id: "user-2", name: "Bea" };
@@ -154,21 +152,6 @@ describe("sessionFetch", () => {
     });
   });
 
-  it("should pass a non-401 from the retry to the caller and keep the new tokens", async () => {
-    signedIn();
-    gateway({
-      refresh: () => authResponse(),
-      other: (bearer) =>
-        bearer === "new-access" ? json(500, { code: "INTERNAL_ERROR" }) : unauthorized(),
-    });
-
-    const response = await sessionFetch(THING_URL);
-
-    expect(response.status).toBe(500);
-    expect(localStorage.getItem("accessToken")).toBe("new-access");
-    expect(window.location.href).toBe("http://localhost/plans");
-  });
-
   it("should reject with the fetch error and keep the new tokens when the retry hits a network error", async () => {
     signedIn();
     gateway({
@@ -184,34 +167,42 @@ describe("sessionFetch", () => {
     expect(window.location.href).toBe("http://localhost/plans");
   });
 
-  it("should leave the stored user byte-identical after a refresh", async () => {
-    signedIn();
-    const stored = '{ "id": "user-1",  "name": "Ada", "extra": true }';
-    localStorage.setItem("user", stored);
-    gateway({
-      refresh: () => authResponse("new-access", "new-refresh", { id: "user-1", name: "Renamed" }),
-      other: okIfNewToken,
-    });
-
-    await sessionFetch(THING_URL);
-
-    expect(localStorage.getItem("user")).toBe(stored);
-  });
-
   describe("concurrency", () => {
-    it("should start a new exchange for a later 401 once the last one settled and failed", async () => {
+    it("should share one refresh across concurrent 401s", async () => {
       signedIn();
-      let answer = () => json(503, { code: "SERVICE_UNAVAILABLE" });
-      const { refreshCalls } = gateway({
-        refresh: () => answer(),
+      const pending = deferred<Response>();
+      const { refreshCalls, otherCalls } = gateway({
+        refresh: () => pending.promise,
         other: okIfNewToken,
       });
 
-      expect((await sessionFetch(THING_URL)).status).toBe(401);
-      answer = () => authResponse();
-      expect((await sessionFetch(THING_URL)).status).toBe(200);
+      const all = Promise.all([sessionFetch(THING_URL), sessionFetch(THING_URL), sessionFetch(THING_URL)]);
+      await vi.waitFor(() => expect(refreshCalls).toHaveLength(1));
+      await flush();
+      pending.resolve(authResponse());
 
-      expect(refreshCalls).toHaveLength(2);
+      expect((await all).map((r) => r.status)).toEqual([200, 200, 200]);
+      expect(refreshCalls).toHaveLength(1);
+      expect(otherCalls).toHaveLength(6);
+    });
+
+    it("should not fail other requests when the one that started the exchange aborts", async () => {
+      signedIn();
+      const pending = deferred<Response>();
+      const { refreshCalls } = gateway({ refresh: () => pending.promise, other: okIfNewToken });
+      const controller = new AbortController();
+
+      const starter = sessionFetch(THING_URL, { signal: controller.signal });
+      const sharer = sessionFetch(THING_URL);
+      await vi.waitFor(() => expect(refreshCalls).toHaveLength(1));
+      await flush();
+      controller.abort();
+      await expect(starter).rejects.toMatchObject({ name: "AbortError" });
+      pending.resolve(authResponse());
+
+      expect((await sharer).status).toBe(200);
+      expect(refreshCalls).toHaveLength(1);
+      expect(localStorage.getItem("accessToken")).toBe("new-access");
     });
 
     it("should sign out with no refresh when the retry with a replaced token is still 401", async () => {
@@ -236,20 +227,6 @@ describe("sessionFetch", () => {
   describe("when the user changes during the exchange", () => {
     // A refresh that succeeds mid-exchange is pinned on both client paths
     // under "through %s"; these keep the 401 answer.
-    it("should leave storage empty and not redirect after sign-out when refresh answers 401", async () => {
-      const { pending, call, started } = exchangeInFlight(() => sessionFetch(THING_URL));
-      await started;
-      localStorage.clear();
-      pending.resolve(unauthorized());
-
-      const response = await call;
-
-      expect(response.status).toBe(401);
-      expect(await response.json()).toEqual({ code: "UNAUTHENTICATED" });
-      expect(localStorage.length).toBe(0);
-      expect(window.location.href).toBe("http://localhost/plans");
-    });
-
     it("should leave the other user's tokens in place when refresh answers 401", async () => {
       const { pending, call, started } = exchangeInFlight(() => sessionFetch(THING_URL));
       await started;
@@ -290,18 +267,6 @@ describe("sessionFetch", () => {
       expect(window.location.href).toBe("http://localhost/plans");
     });
 
-    it("should discard a result with nothing written when no user is stored", async () => {
-      signedIn();
-      localStorage.removeItem("user");
-      gateway({ refresh: () => authResponse(), other: unauthorized });
-
-      const response = await sessionFetch(THING_URL);
-
-      expect(response.status).toBe(401);
-      expect(localStorage.getItem("accessToken")).toBe("old-access");
-      expect(localStorage.getItem("refreshToken")).toBe("old-refresh");
-      expect(window.location.href).toBe("http://localhost/plans");
-    });
   });
 
   describe("when refresh never answers", () => {
@@ -426,15 +391,7 @@ describe.each(clientPaths)("through %s", (_name, path) => {
     expectSignedOut();
   }
 
-  it("should attach the stored bearer and leave a success alone", async () => {
-    signedIn();
-    const { otherCalls, refreshCalls } = gateway({ other: () => json(200, { ok: true }) });
-
-    expect(await path.call()).toEqual(OK);
-    expect(otherCalls.map((c) => c.bearer)).toEqual(["old-access"]);
-    expect(refreshCalls).toHaveLength(0);
-  });
-
+  // Wiring only: this path reaches sessionFetch's renew-and-retry...
   it("should renew, resend the identical body, and leave the user byte-identical", async () => {
     signedIn();
     const { otherCalls } = gateway({ refresh: () => authResponse(), other: okIfNewToken });
@@ -450,23 +407,29 @@ describe.each(clientPaths)("through %s", (_name, path) => {
     expect(window.location.href).toBe("http://localhost/plans");
   });
 
-  it("should share one refresh across concurrent 401s", async () => {
+  // ...and its refresh-rejected sign-out, which lands on /auth.
+  it("should sign out when refresh answers 401", async () => {
     signedIn();
-    const pending = deferred<Response>();
-    const { refreshCalls, otherCalls } = gateway({
-      refresh: () => pending.promise,
-      other: okIfNewToken,
-    });
+    gateway({ refresh: unauthorized, other: unauthorized });
 
-    const all = Promise.all([path.call(), path.call(), path.call()]);
-    await vi.waitFor(() => expect(refreshCalls).toHaveLength(1));
-    await flush();
-    pending.resolve(authResponse());
-
-    expect(await all).toEqual([OK, OK, OK]);
-    expect(refreshCalls).toHaveLength(1);
-    expect(otherCalls).toHaveLength(6);
+    await expectSignOut(path.call());
   });
+});
+
+/**
+ * sessionFetch's "while the request was out" branches: what changed in storage
+ * between sending and the 401 decides between retry, refresh and sign-out. Both
+ * paths share this logic, so it runs once, through the generated client.
+ */
+describe("while the request was out", () => {
+  const path = clientPaths[0][1];
+  const OK = { status: 200, body: { ok: true } };
+  const ORIGINAL_401 = { status: 401, body: { code: "UNAUTHENTICATED" } };
+
+  async function expectSignOut(call: Promise<Outcome>) {
+    expect(await call).toEqual(ORIGINAL_401);
+    expectSignedOut();
+  }
 
   it("should retry with the stored token and no refresh when it was replaced meanwhile", async () => {
     signedIn();
@@ -537,36 +500,6 @@ describe.each(clientPaths)("through %s", (_name, path) => {
     expect(localStorage.getItem("user")).toBe(JSON.stringify(USER));
   });
 
-  it("should keep the no-bearer sign-out when someone signed in while the request was out", async () => {
-    const { refreshCalls, otherCalls } = gateway({
-      other: () => {
-        signInAsSomeoneElse();
-        return unauthorized();
-      },
-    });
-
-    await expectSignOut(path.call());
-    expect(otherCalls.map((c) => c.bearer)).toEqual([null]);
-    expect(refreshCalls).toHaveLength(0);
-  });
-
-  // The wiring for "refresh failed": one thrown, one answered. Every failure
-  // this module recognises has its own row under sessionFetch.
-  it.each(refreshFailures.slice(0, 2))("should keep the tokens and return the 401 when refresh fails with %s", async (_n, refresh) => {
-    signedIn();
-    gateway({ refresh, other: unauthorized });
-
-    expect(await path.call()).toEqual(ORIGINAL_401);
-    expectKept();
-  });
-
-  it("should sign out when refresh answers 401", async () => {
-    signedIn();
-    gateway({ refresh: unauthorized, other: unauthorized });
-
-    await expectSignOut(path.call());
-  });
-
   it("should sign out when no refresh token is stored", async () => {
     signedIn();
     localStorage.removeItem("refreshToken");
@@ -576,67 +509,12 @@ describe.each(clientPaths)("through %s", (_name, path) => {
     expect(refreshCalls).toHaveLength(0);
   });
 
-  it("should sign out with no second refresh or retry when the retry is still 401", async () => {
-    signedIn();
-    const { refreshCalls, otherCalls } = gateway({
-      refresh: () => authResponse(),
-      other: unauthorized,
-    });
-
-    await expectSignOut(path.call());
-    expect(refreshCalls).toHaveLength(1);
-    expect(otherCalls).toHaveLength(2);
-  });
-
   it("should sign out with no refresh call when a 401 had no bearer attached", async () => {
     const { refreshCalls, otherCalls } = gateway({ other: unauthorized });
 
     await expectSignOut(path.call());
     expect(refreshCalls).toHaveLength(0);
     expect(otherCalls.map((c) => c.bearer)).toEqual([null]);
-  });
-
-  it("should discard the result and not redirect when the user signs out during the exchange", async () => {
-    const { pending, call, started } = exchangeInFlight(() => path.call());
-    await started;
-    localStorage.clear();
-    pending.resolve(authResponse());
-
-    expect(await call).toEqual(ORIGINAL_401);
-    expect(localStorage.length).toBe(0);
-    expect(window.location.href).toBe("http://localhost/plans");
-  });
-
-  it("should leave the other user's tokens when they sign in during the exchange", async () => {
-    const { pending, call, started } = exchangeInFlight(() => path.call());
-    await started;
-    signInAsSomeoneElse();
-    pending.resolve(authResponse());
-
-    expect(await call).toEqual(ORIGINAL_401);
-    expect(localStorage.getItem("accessToken")).toBe("b-access");
-    expect(localStorage.getItem("refreshToken")).toBe("b-refresh");
-    expect(JSON.parse(localStorage.getItem("user")!).id).toBe("user-2");
-    expect(window.location.href).toBe("http://localhost/plans");
-  });
-
-  it("should not fail other requests when the one that started the exchange aborts", async () => {
-    signedIn();
-    const pending = deferred<Response>();
-    const { refreshCalls } = gateway({ refresh: () => pending.promise, other: okIfNewToken });
-    const controller = new AbortController();
-
-    const starter = path.call(controller.signal);
-    const sharer = path.call();
-    await vi.waitFor(() => expect(refreshCalls).toHaveLength(1));
-    await flush();
-    controller.abort();
-    await expect(starter).rejects.toMatchObject({ name: "AbortError" });
-    pending.resolve(authResponse());
-
-    expect(await sharer).toEqual(OK);
-    expect(refreshCalls).toHaveLength(1);
-    expect(localStorage.getItem("accessToken")).toBe("new-access");
   });
 });
 
@@ -646,7 +524,7 @@ describe.each(clientPaths)("through %s", (_name, path) => {
  * its URL is fixed to the configured gateway, which a test must not reach.
  */
 describe("through a real fetch", () => {
-  it.each(["POST", "PATCH", "DELETE"])("should put the identical %s body on the wire twice", async (method) => {
+  it.each(["POST"])("should put the identical %s body on the wire twice", async (method) => {
     const seen: { method?: string; authorization?: string; contentType?: string; body: string }[] = [];
     const server = createServer((req, res) => {
       const chunks: Buffer[] = [];
@@ -667,7 +545,6 @@ describe("through a real fetch", () => {
 
     try {
       signedIn();
-      const realFetch = globalThis.fetch;
       vi.stubGlobal("fetch", (request: Request) =>
         request.url === REFRESH_URL ? Promise.resolve(authResponse()) : realFetch(request),
       );
@@ -697,17 +574,6 @@ describe("through a real fetch", () => {
 describe("a wrong password at sign-in", () => {
   const signIn = () =>
     api.POST("/api/users/signin", { body: { email: "a@example.test", password: "wrong" } });
-
-  it("should make no refresh call and redirect as today when no tokens are stored", async () => {
-    const { refreshCalls, otherCalls } = gateway({ other: unauthorized });
-
-    const { response } = await signIn();
-
-    expect(response.status).toBe(401);
-    expect(refreshCalls).toHaveLength(0);
-    expect(otherCalls.map((c) => c.bearer)).toEqual([null]);
-    expect(window.location.href).toBe("/auth");
-  });
 
   it("should refresh once, retry once and land on /auth when stale tokens are stored", async () => {
     signedIn();

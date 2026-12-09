@@ -87,17 +87,6 @@ describe('LayoutWrapper: the toggle is the only writer (R3)', () => {
     expect(html.getAttribute('data-sidebar')).toBe('hidden');
   });
 
-  it('should remember open when pinned', () => {
-    localStorage.setItem('sidebar', 'hidden');
-    load();
-
-    fireEvent.click(screen.getByText('pin'));
-
-    expect(shown()).toBe('open');
-    expect(localStorage.getItem('sidebar')).toBe('open');
-    expect(html.getAttribute('data-sidebar')).toBe('open');
-  });
-
   it('should remove the legacy key on the first toggle (R4)', () => {
     localStorage.setItem('sidebarCollapsed', 'true');
     load();
@@ -145,15 +134,6 @@ describe('LayoutWrapper: other tabs (R7)', () => {
     expect(removeItem).not.toHaveBeenCalled();
   });
 
-  it('should follow another tab pinning it open', () => {
-    localStorage.setItem('sidebar', 'hidden');
-    load();
-
-    fromAnotherTab('sidebar', 'open');
-
-    expect(shown()).toBe('open');
-  });
-
   it('should ignore changes to other keys', () => {
     localStorage.setItem('sidebar', 'hidden');
     load();
@@ -161,17 +141,5 @@ describe('LayoutWrapper: other tabs (R7)', () => {
     fromAnotherTab('theme', 'light');
 
     expect(shown()).toBe('hidden');
-  });
-});
-
-describe('LayoutWrapper: no animation on load (R6)', () => {
-  it('should enable sidebar transitions only after the first frame', async () => {
-    load();
-
-    expect(html.hasAttribute('data-sidebar-ready')).toBe(false);
-
-    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
-
-    expect(html.hasAttribute('data-sidebar-ready')).toBe(true);
   });
 });

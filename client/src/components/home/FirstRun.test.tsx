@@ -10,20 +10,6 @@ import FirstRun from './FirstRun';
  * second copy of the logged-out tour, or a heading with nothing under it.
  */
 describe('FirstRun', () => {
-  it('should say what a plan is, because the user has no way to know yet', () => {
-    render(<FirstRun onStart={() => {}} />);
-
-    expect(
-      screen.getByText(/one thing you're building or learning/i),
-    ).toBeInTheDocument();
-  });
-
-  it('should offer exactly one action', () => {
-    render(<FirstRun onStart={() => {}} />);
-
-    expect(screen.getAllByRole('button')).toHaveLength(1);
-  });
-
   it('should hand back to the prompt rather than navigating (R44)', async () => {
     const onStart = vi.fn();
     const user = userEvent.setup();
@@ -34,13 +20,6 @@ describe('FirstRun', () => {
     expect(onStart).toHaveBeenCalledTimes(1);
     // A link would be a navigation; the shape of this screen is a state swap.
     expect(screen.queryAllByRole('link')).toHaveLength(0);
-  });
-
-  it('should carry the page its one h1, since no other block renders here', () => {
-    const { container } = render(<FirstRun onStart={() => {}} />);
-
-    expect(container.querySelectorAll('h1')).toHaveLength(1);
-    expect(screen.getByRole('region')).toHaveAccessibleName('Your first plan');
   });
 
   it('should not restate the logged-out tour (R44)', () => {

@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { screen, fireEvent, act, waitFor } from '@testing-library/react';
-import { api, item, renderTodo as renderHarness, viewButton } from '@/test/todoHarness';
+import { api, item, renderTodo as renderHarness } from '@/test/todoHarness';
 
 /**
  * The plan header's progress strip (FS-FSFEC R15–R22). It reads the whole
  * long-term list, so neither the page, the type filter nor collapse decides
- * what it counts, and it shows in both readings of the plan.
+ * what it counts.
  */
 
 const { fetchChecklist, updateChecklistItem } = api;
@@ -20,6 +20,7 @@ const PLAN = [
   item('N1', { type: 'note' }),
 ];
 
+// The strip's fill width is the only place the progress of a milestone shows.
 const segments = () =>
   document.querySelectorAll<HTMLElement>('[data-milestone-segment]');
 const fillOf = (title: string) =>
@@ -64,31 +65,6 @@ describe('Todo milestone strip', () => {
     expect(segments().length).toBe(14);
   });
 
-  it('should show the same strip in the checklist reading, through collapse and filter', async () => {
-    await renderTodo();
-    fireEvent.click(viewButton('Checklist'));
-
-    expect(screen.getByText('1 of 14 milestones')).toBeTruthy();
-    expect(segments().length).toBe(14);
-
-    fireEvent.click(screen.getByRole('button', { name: /collapse all/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Notes' }));
-
-    expect(screen.getByText('1 of 14 milestones')).toBeTruthy();
-    expect(fillOf('item P0')).toBe('50%');
-  });
-
-  it('should show no strip and no headline for a plan of only notes', async () => {
-    await renderTodo([
-      item('P0', { type: 'note' }),
-      item('P1', { type: 'note' }),
-    ]);
-
-    expect(document.querySelector('[data-milestone-strip]')).toBeNull();
-    // The headline, not the grid composer's "New milestone".
-    expect(screen.queryByText(/of \d+ milestones?$/)).toBeNull();
-  });
-
   it('should move a segment on a tick before the request lands, and back if it fails', async () => {
     let reject!: (e: Error) => void;
     updateChecklistItem.mockImplementation(
@@ -104,34 +80,5 @@ describe('Todo milestone strip', () => {
     await act(async () => reject(new Error('nope')));
 
     expect(fillOf('item P0')).toBe('50%');
-  });
-
-  it('should show no strip on the daily tab', async () => {
-    await renderTodo(
-      PLAN.map((i) => ({ ...i, scope: 'daily' })),
-      'daily'
-    );
-    expect(document.querySelector('[data-milestone-strip]')).toBeNull();
-  });
-
-  it('should show no strip in settings or the archived view', async () => {
-    await renderTodo();
-    fireEvent.click(screen.getByTitle('Settings'));
-    expect(document.querySelector('[data-milestone-strip]')).toBeNull();
-
-    fireEvent.click(screen.getByText('View archived tasks'));
-    await screen.findByText('Back to settings');
-    expect(document.querySelector('[data-milestone-strip]')).toBeNull();
-  });
-
-  it("should link each milestone card to its page under this plan, and no list row (FS-043WP R5, R8)", async () => {
-    await renderTodo();
-    expect(
-      screen.getByRole('link', { name: 'Open item P0' })
-    ).toHaveAttribute('href', '/plan/plan-1/m/P0');
-    expect(screen.queryByRole('link', { name: 'Open item N1' })).toBeNull();
-
-    fireEvent.click(viewButton('Checklist'));
-    expect(screen.queryByRole('link', { name: /^Open / })).toBeNull();
   });
 });

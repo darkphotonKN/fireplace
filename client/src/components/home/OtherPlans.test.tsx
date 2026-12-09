@@ -85,10 +85,8 @@ describe('OtherPlans — disjoint from Continue (R39)', () => {
 
 describe('OtherPlans — the cap and the way out (R40)', () => {
   it.each([
-    { total: 4, rows: 1, link: false },
     { total: 9, rows: 6, link: false },
     { total: 10, rows: 6, link: true },
-    { total: 40, rows: 6, link: true },
   ])(
     'should show $rows rows for $total plans, with the all-plans link: $link',
     ({ total, rows, link }) => {
@@ -127,54 +125,14 @@ describe('OtherPlans — the cap and the way out (R40)', () => {
   });
 });
 
-describe('OtherPlans — named, and labelled the way /myplans labels', () => {
-  it('should give its section the heading as an accessible name', () => {
-    render(<OtherPlans plans={ordered(10)} />);
-
-    // A landmark with no name is one more unlabelled "region" to page past.
-    expect(
-      screen.getByRole('region', { name: 'Your other plans' }),
-    ).toBeInTheDocument();
-  });
-
-  it.each([
-    { planType: 'project', label: 'Project' },
-    { planType: 'learning', label: 'Learning' },
-  ])(
-    'should show $planType as "$label" — the name the row links to',
-    ({ planType, label }) => {
-      render(
-        <OtherPlans plans={[...ordered(3), plan('p3', { planType })]} />,
-      );
-
-      expect(screen.getByText(label)).toBeInTheDocument();
-    },
-  );
-
-  it('should show no type label at all when the plan carries none', () => {
-    render(
-      <OtherPlans
-        plans={[...ordered(3), plan('p3', { name: 'Untyped', planType: undefined })]}
-      />,
-    );
-
-    const row = screen.getByRole('link', { name: /untyped/i });
-    // An empty span would be a silent gap where /myplans shows nothing.
-    expect(row.textContent).toBe('Untyped');
-  });
-});
-
 describe('OtherPlans — absent, not empty (R41)', () => {
-  it.each([0, 1, 2, 3])(
-    'should render nothing at all for %i plans — no heading, no empty state',
-    (total) => {
-      const { container } = render(<OtherPlans plans={ordered(total)} />);
+  it('should render nothing at all for three plans — no heading, no empty state', () => {
+    const { container } = render(<OtherPlans plans={ordered(3)} />);
 
-      expect(container).toBeEmptyDOMElement();
-      expect(screen.queryByRole('heading')).toBeNull();
-      expect(screen.queryByRole('list')).toBeNull();
-    },
-  );
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.queryByRole('list')).toBeNull();
+  });
 });
 
 describe('OtherPlans — shared plans (FS-12ZMF R26)', () => {

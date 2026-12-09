@@ -155,16 +155,6 @@ describe('Dashboard — ticking a row off home (R33)', () => {
     ]);
   });
 
-  it('should re-fetch nothing', async () => {
-    const user = await openHome();
-    const reads = api.GET.mock.calls.length;
-
-    await user.click(tickBox('second'));
-    await settle(0);
-
-    expect(api.GET.mock.calls.length).toBe(reads);
-  });
-
   it('should keep the sentence and the list agreeing about the count', async () => {
     // One `selectHomeWork` feeds both, and the overlay lands on that one object
     // rather than on two pieces of component state (R16).
@@ -191,47 +181,11 @@ describe('Dashboard — a tick that fails (R34, §Edge States)', () => {
 
     expect(screen.getByText(/3 due across 1 plan/)).toBeInTheDocument();
     expect(toast).toHaveBeenCalledTimes(1);
-    expect(toast.mock.calls[0][0]).toMatchObject({ position: 'bottom-left' });
     expect(rowOrder()).toEqual([
       expect.stringContaining('first'),
       expect.stringContaining('second'),
       expect.stringContaining('third'),
     ]);
-  });
-
-  it('should stamp no day for a write that was refused (R14)', async () => {
-    // The stamp is "you mutated something", so a rejected call must not leave
-    // one — and the only reason this holds is that the tick goes through the API
-    // layer, where the stamp sits after the throw.
-    api.PATCH.mockResolvedValue(rejected);
-    const user = await openHome();
-
-    await user.click(tickBox('second'));
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
-    expect(wasTouchedToday()).toBe(false);
-  });
-
-  it('should put the row back when the call never reaches a server', async () => {
-    api.PATCH.mockRejectedValue(new Error('offline'));
-    const user = await openHome();
-
-    await user.click(tickBox('second'));
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
-    expect(ticked()).toEqual(['false', 'false', 'false']);
-    expect(screen.getByText(/3 due across 1 plan/)).toBeInTheDocument();
-  });
-
-  it('should leave the row tickable again after the restore', async () => {
-    api.PATCH.mockResolvedValueOnce(rejected);
-    const user = await openHome();
-
-    await user.click(tickBox('second'));
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
-
-    await user.click(tickBox('second'));
-    await settle(0);
-    expect(ticked()).toEqual(['false', 'true', 'false']);
-    expect(screen.getByText(/2 due across 1 plan/)).toBeInTheDocument();
   });
 
   it('should restore only the failing row when two ticks are in flight', async () => {

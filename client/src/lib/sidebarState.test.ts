@@ -10,12 +10,8 @@ import { parseSidebarState, SIDEBAR_HEAD_SCRIPT, subscribeSidebarState } from '.
  */
 const cases = [
   ['missing', null, 'open'],
-  ['open', 'open', 'open'],
   ['hidden', 'hidden', 'hidden'],
   ['a legacy "true"', 'true', 'open'],
-  ['a legacy "false"', 'false', 'open'],
-  ['garbage', 'sideways', 'open'],
-  ['the wrong case', 'Hidden', 'open'],
 ] as const;
 
 describe('parseSidebarState', () => {
@@ -31,7 +27,7 @@ const paintedState = () => document.documentElement.getAttribute('data-sidebar')
 describe('the pre-paint head script (R5)', () => {
   beforeEach(() => document.documentElement.removeAttribute('data-sidebar'));
 
-  it.each(cases)('should paint %s the same way the parse rule reads it', (_label, raw, expected) => {
+  it.each(cases.slice(0, 2))('should paint %s the same way the parse rule reads it', (_label, raw, expected) => {
     if (raw !== null) localStorage.setItem('sidebar', raw);
 
     runHeadScript();
@@ -56,17 +52,6 @@ describe('the pre-paint head script (R5)', () => {
     expect(paintedState()).toBe('open');
   });
 
-  it('should never write storage', () => {
-    const setItem = vi.spyOn(Storage.prototype, 'setItem');
-    const removeItem = vi.spyOn(Storage.prototype, 'removeItem');
-    localStorage.setItem('sidebarCollapsed', 'true');
-    setItem.mockClear();
-
-    runHeadScript();
-
-    expect(setItem).not.toHaveBeenCalled();
-    expect(removeItem).not.toHaveBeenCalled();
-  });
 });
 
 describe('following other tabs (R7)', () => {

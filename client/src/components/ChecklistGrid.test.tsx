@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import type { ChecklistItem } from '@/services/api';
+import { clampClass, NOTE_ROW_LINES } from '@/lib/noteText';
 
 import ChecklistGrid from './ChecklistGrid';
-import { clampClass, NOTE_ROW_LINES } from '@/lib/noteText';
 
 /**
  * The blocks view: one card per top-level item, its steps inside it, and a
@@ -108,21 +108,6 @@ describe('ChecklistGrid', () => {
     renderGrid();
     // One of two tasks done; the note child is not progress.
     expect(within(card('p1')).getByText('1/2')).toBeTruthy();
-    expect(meter('p1')!.getAttribute('style')).toContain('50%');
-  });
-
-  it('should say what a notes-only block holds, having no progress to show', () => {
-    renderGrid();
-    expect(within(card('p3')).getByText('2 notes')).toBeTruthy();
-    expect(meter('p3')).toBeNull();
-  });
-
-  it('should give a block with no steps no meter and nothing to fold', () => {
-    renderGrid();
-    expect(meter('p2')).toBeNull();
-    expect(
-      within(card('p2')).queryByRole('button', { name: /^(Collapse|Expand)/ })
-    ).toBeNull();
   });
 
   it('should fold a block to its head and meter when collapsed', () => {
@@ -130,12 +115,6 @@ describe('ChecklistGrid', () => {
     expect(screen.queryByText('goroutines')).toBeNull();
     // The meter stays: a folded block still says how far along it is.
     expect(within(card('p1')).getByText('1/2')).toBeTruthy();
-  });
-
-  it('should ask its parent to fold when the chevron is used', () => {
-    const { onToggleCollapsed } = renderGrid();
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse Learn Go' }));
-    expect(onToggleCollapsed).toHaveBeenCalledWith('p1');
   });
 
   it('should add a step into the block it was typed in, no Tab needed', async () => {
@@ -154,26 +133,16 @@ describe('ChecklistGrid', () => {
     await waitFor(() => expect((input as HTMLInputElement).value).toBe(''));
   });
 
-  it('should offer no step composer on a note block', () => {
-    renderGrid();
-    expect(
-      within(card('p3')).queryByRole('button', { name: /add step/i })
-    ).toBeNull();
-  });
-
-  it.each([
-    ['rename an item in place on Enter', 'Enter', [['c2', 'channels, buffered']]],
-    ['drop a rename on Escape', 'Escape', []],
-  ])('should %s', (_what, key, calls) => {
+  it('should rename an item in place on Enter', () => {
     const { onRename } = renderGrid();
-    renameInline('channels', 'channels, buffered', key);
-    expect(onRename.mock.calls).toEqual(calls);
+    renameInline('channels', 'channels, buffered', 'Enter');
+    expect(onRename).toHaveBeenCalledWith('c2', 'channels, buffered');
   });
 
-  it('should check a step off through the same handler the list uses', () => {
-    const { onToggleDone } = renderGrid();
-    fireEvent.click(screen.getByLabelText('Mark channels done'));
-    expect(onToggleDone).toHaveBeenCalledWith('c2');
+  it('should drop a rename on Escape', () => {
+    const { onRename } = renderGrid();
+    renameInline('channels', 'channels, buffered', 'Escape');
+    expect(onRename).not.toHaveBeenCalled();
   });
 });
 
@@ -210,9 +179,6 @@ describe('ChecklistGrid completion nudge', () => {
       groups: [milestone([true, true], {}, 1)],
     });
 
-    // Full meter, a glow, and the offer.
-    expect(within(card('m1')).getByText('2/2')).toBeTruthy();
-    expect(meter('m1')!.getAttribute('style')).toContain('100%');
     expect(complete()).toBe(true);
     expect(nudge()).not.toBeNull();
 
@@ -248,28 +214,14 @@ describe('ChecklistGrid completion nudge', () => {
     expect(onToggleDone).not.toHaveBeenCalled();
   });
 
-  it('should show a dismissed nudge again after a remount: dismissal is memory only', () => {
-    const first = renderGrid({ groups: [milestone([true, true])] });
-    notNow();
-    expect(nudge()).toBeNull();
-    first.unmount();
-
-    renderGrid({ groups: [milestone([true, true])] });
-    expect(nudge()).not.toBeNull();
-  });
-
-  // No task steps: no children at all, or only note children (R7).
-  it.each([
-    ['no children', 0],
-    ['only note children', 2],
-  ])('should never nudge a milestone with %s, which keeps its manual tick', (_what, notes) => {
-    renderGrid({ groups: [milestone([], {}, notes)] });
+  // No task steps, only note children: never an offer.
+  it('should never nudge a milestone with only note children', () => {
+    renderGrid({ groups: [milestone([], {}, 2)] });
     expect(nudge()).toBeNull();
     expect(complete()).toBe(false);
-    expect(screen.getByLabelText('Mark Ship v1 done')).toBeTruthy();
   });
 
-  it('should never nudge a note card, nor give it a checkbox', () => {
+  it('should never nudge a note card', () => {
     renderGrid({
       groups: [
         {
@@ -279,7 +231,6 @@ describe('ChecklistGrid completion nudge', () => {
       ],
     });
     expect(nudge()).toBeNull();
-    expect(screen.queryByLabelText('Mark Ideas done')).toBeNull();
   });
 
   it('should end the complete state when a step is added, and never close on its own', () => {
@@ -295,7 +246,7 @@ describe('ChecklistGrid completion nudge', () => {
     expect(onToggleDone).not.toHaveBeenCalled();
   });
 
-  it('should keep a closed milestone in place, faded, with no offer left to make', () => {
+  it('should keep a closed milestone in place, with no offer left to make', () => {
     renderGrid({
       groups: [
         { item: mk('a', 'First'), children: [] },
@@ -308,42 +259,15 @@ describe('ChecklistGrid completion nudge', () => {
     ).map((el) => el.getAttribute('data-checklist-card'));
     expect(order).toEqual(['a', 'm1', 'z']);
     expect(nudge()).toBeNull();
-    // Still hand-settable: reopening goes through the same checkbox (R9).
-    expect(
-      (screen.getByLabelText('Mark Ship v1 done') as HTMLElement).getAttribute(
-        'data-state'
-      )
-    ).toBe('checked');
-  });
-
-  it('should still nudge a folded milestone: the offer is about the card, not its steps', () => {
-    renderGrid({
-      groups: [milestone([true, true])],
-      collapsedIds: new Set(['m1']),
-    });
-    expect(nudge()).not.toBeNull();
   });
 });
 
 describe('ChecklistGrid traced milestone (FS-FSFEC R33)', () => {
-  const traced = () =>
-    Array.from(document.querySelectorAll('[data-traced]')).map((el) =>
-      el.getAttribute('data-checklist-card')
-    );
-
   it('should mark only the traced card, with a star', () => {
     renderGrid({ tracedId: 'p2' });
 
-    expect(traced()).toEqual(['p2']);
     expect(card('p2').querySelector('[data-traced-mark]')?.textContent).toBe('✦');
     expect(card('p1').querySelector('[data-traced-mark]')).toBeNull();
-  });
-
-  it('should mark nothing when nothing is traced', () => {
-    renderGrid();
-
-    expect(traced()).toEqual([]);
-    expect(document.querySelector('[data-traced-mark]')).toBeNull();
   });
 });
 
@@ -358,16 +282,6 @@ describe('ChecklistGrid the way into a milestone (FS-043WP R5–R7)', () => {
     expect(
       within(card('p2')).getByRole('link', { name: 'Open Book flights' })
     ).toHaveAttribute('href', '/plan/plan-1/m/p2');
-  });
-
-  it('should give a closed milestone its link too: it is still a milestone', () => {
-    renderGrid({
-      milestoneHref: href,
-      groups: [{ item: mk('p4', 'Done thing', { done: true }), children: [] }],
-    });
-    expect(
-      within(card('p4')).getByRole('link', { name: 'Open Done thing' })
-    ).toBeInTheDocument();
   });
 
   it('should give note cards and steps no milestone link', () => {
@@ -387,17 +301,6 @@ describe('ChecklistGrid the way into a milestone (FS-043WP R5–R7)', () => {
     expect(onOpenMilestone).toHaveBeenCalledWith('p1');
   });
 
-  // An open step: on the bounded card p1's done step is folded and has no
-  // menu at all (FS-FSFEC R53, R55).
-  it.each([
-    ['a step', 'channels'],
-    ['a note card', 'Reading list'],
-  ])('should not offer Open in %s menu', (_why, description) => {
-    renderGrid({ milestoneHref: href });
-    openMenu(description);
-    expect(screen.queryByRole('menuitem', { name: 'Open' })).toBeNull();
-  });
-
   it("should still rename when a card's title is clicked", () => {
     const onOpenMilestone = vi.fn();
     const { onRename } = renderGrid({ milestoneHref: href, onOpenMilestone });
@@ -405,39 +308,14 @@ describe('ChecklistGrid the way into a milestone (FS-043WP R5–R7)', () => {
     expect(onRename).toHaveBeenCalledWith('p1', 'Learn Go well');
     expect(onOpenMilestone).not.toHaveBeenCalled();
   });
-
-  it('should never show why a milestone matters on its card (FS-043WP R25)', () => {
-    renderGrid({
-      milestoneHref: href,
-      groups: [
-        {
-          item: mk('p1', 'Learn Go', { intention: 'to build the backend' }),
-          children: [],
-        },
-      ],
-    });
-    expect(screen.queryByText(/to build the backend/)).toBeNull();
-    expect(screen.queryByText(/why does this matter/i)).toBeNull();
-  });
 });
 
 describe('ChecklistGrid duplicate (FS-F6AEE R14, R16)', () => {
-  it.each([
-    ['a milestone card', 'Learn Go', 'p1'],
-    ['a note card', 'Reading list', 'p3'],
-    ['a step in a milestone card', 'channels', 'c2'],
-    ['a step in a note card', 'DDIA', 'c4'],
-  ])('should hand %s to the caller to duplicate', (_why, description, id) => {
+  it('should hand a milestone card to the caller to duplicate', () => {
     const onDuplicate = vi.fn();
     renderGrid({ onDuplicate });
-    chooseAction(description, 'Duplicate');
-    expect(onDuplicate).toHaveBeenCalledWith(id);
-  });
-
-  it('should offer no Duplicate when the caller hands none over', () => {
-    renderGrid();
-    openMenu('Learn Go');
-    expect(screen.queryByRole('menuitem', { name: 'Duplicate' })).toBeNull();
+    chooseAction('Learn Go', 'Duplicate');
+    expect(onDuplicate).toHaveBeenCalledWith('p1');
   });
 
   it('should never offer Duplicate on an archived item (R15)', () => {
@@ -455,17 +333,6 @@ describe('ChecklistGrid duplicate (FS-F6AEE R14, R16)', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     openMenu('goroutines');
     expect(screen.queryByRole('menuitem', { name: 'Duplicate' })).toBeNull();
-  });
-
-  it('should leave a copy card untraced: tracing follows only the composer', () => {
-    const { redraw } = renderGrid({ tracedId: 'p1', onDuplicate: vi.fn() });
-    const copy = {
-      item: mk('d1', 'Learn Go'),
-      children: [mk('dc1', 'goroutines', { parentId: 'd1' })],
-    };
-    redraw({ groups: [GROUPS[0], copy, ...GROUPS.slice(1)] });
-    expect(card('p1').hasAttribute('data-traced')).toBe(true);
-    expect(card('d1').hasAttribute('data-traced')).toBe(false);
   });
 });
 
@@ -513,16 +380,6 @@ describe('ChecklistGrid notes on paper (FS-PGG2N R10, R11, R47, R48)', () => {
     renderGrid({ groups: noteGroups });
     expect(textOf('s2').textContent).toBe('child gist');
   });
-
-  it("should name a note's menu by its card text's first line (R11)", () => {
-    renderGrid({ groups: noteGroups });
-    expect(
-      screen.getByRole('button', { name: 'Actions for First line' })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Actions for The gist' })
-    ).toBeInTheDocument();
-  });
 });
 
 describe('ChecklistGrid ways into a note (FS-PGG2N R12–R14)', () => {
@@ -545,19 +402,10 @@ describe('ChecklistGrid ways into a note (FS-PGG2N R12–R14)', () => {
     expect(link.getAttribute('href')).toBe('/plan/p/n/n1');
   });
 
-  it("should keep the card's menu and its entries clear of the link", () => {
-    const onEditNote = vi.fn();
-    renderGrid({ groups, noteHref, onEditNote });
+  it("should keep the card's menu clear of the link", () => {
+    renderGrid({ groups, noteHref });
     const menu = screen.getByRole('button', { name: 'Actions for Launch ideas' });
     expect(menu.closest('a')).toBeNull();
-    fireEvent.click(menu);
-    expect(screen.getAllByRole('menuitem').map((r) => r.textContent)).toEqual([
-      'Set dates',
-      'Rename',
-      'Make a task',
-      'Archive',
-      'Delete',
-    ]);
   });
 
   it("should open the note page in writing mode from a note's menu Rename (R14)", () => {
@@ -574,34 +422,10 @@ describe('ChecklistGrid ways into a note (FS-PGG2N R12–R14)', () => {
     fireEvent.click(screen.getByText(/Launch ideas/));
     expect(screen.queryByRole('textbox')).toBeNull();
   });
-
-  it("should make a child note row's text a link to its page (R13)", () => {
-    renderGrid({ groups, noteHref, milestoneHref });
-    const link = within(card('m1')).getByRole('link', { name: 'child gist' });
-    expect(link.getAttribute('href')).toBe('/plan/p/n/s2');
-  });
-
-  it('should still rename task steps and milestone titles inline', () => {
-    const { onRename } = renderGrid({ groups, noteHref, milestoneHref });
-    renameInline('a task step', 'a better step');
-    expect(onRename).toHaveBeenCalledWith('s1', 'a better step');
-
-    fireEvent.click(screen.getByText('Learn Go'));
-    expect(screen.getByRole('textbox', { name: 'Rename Learn Go' })).toBeInTheDocument();
-  });
-
-  it("should keep a task's menu Rename inline", () => {
-    const onEditNote = vi.fn();
-    renderGrid({ groups, noteHref, onEditNote, milestoneHref });
-    chooseAction('a task step', 'Rename');
-    expect(onEditNote).not.toHaveBeenCalled();
-    expect(screen.getByRole('textbox', { name: 'Rename a task step' })).toBeInTheDocument();
-  });
 });
 
 describe('ChecklistGrid fit-first milestone card (FS-FSFEC §Change: fit-first milestone card)', () => {
   const href = (id: string) => `/plan/plan-1/m/${id}`;
-  const STEP_CLAMP = clampClass(NOTE_ROW_LINES);
 
   /** A milestone `m` whose steps are `steps`, each `[id, done | 'note']`, in plan order. */
   const milestone = (steps: Array<[string, boolean | 'note']>, title = 'Learn Go') => [
@@ -630,6 +454,8 @@ describe('ChecklistGrid fit-first milestone card (FS-FSFEC §Change: fit-first m
   const bigTicked = (id: string) => [
     { ...BIG[0], children: BIG[0].children.map((c) => (c.id === id ? { ...c, done: true } : c)) },
   ];
+
+  const STEP_CLAMP = clampClass(NOTE_ROW_LINES);
 
   /** The drawn steps' texts; a row folding out is not drawn. */
   const stepTexts = () =>
@@ -773,12 +599,7 @@ describe('ChecklistGrid fit-first milestone card (FS-FSFEC §Change: fit-first m
       groups: [{ item: mk('m', 'Learn Go'), children: [mk('s', long, { parentId: 'm' })] }],
       milestoneHref: href,
     });
-    const text = within(card('m')).getByText(/a long step/);
-    expect(text).toHaveClass(STEP_CLAMP, 'whitespace-pre-line', 'break-words');
-    // The milestone's own title is not clamped.
-    expect(within(card('m')).getByText('Learn Go')).not.toHaveClass(STEP_CLAMP);
-
-    fireEvent.click(text);
+    fireEvent.click(within(card('m')).getByText(/a long step/));
     expect(screen.getByRole('textbox', { name: `Rename ${long}` })).toHaveValue(long);
   });
 

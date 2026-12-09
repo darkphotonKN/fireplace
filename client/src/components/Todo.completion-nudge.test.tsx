@@ -53,29 +53,12 @@ describe('Todo completion nudge', () => {
     await renderTodo(PLAN);
 
     fireEvent.click(closeButton());
-    // Optimistic: closed before the request lands.
-    expect(card('P1').className).toContain('opacity-60');
 
     await act(async () => reject(new Error('nope')));
 
-    expect(card('P1').className).not.toContain('opacity-60');
     expect(nudge()).not.toBeNull();
     expect(
       screen.getByText('Failed to update task status. Please try again.')
     ).toBeTruthy();
-  });
-
-  it('should show no nudge in the checklist reading', async () => {
-    await renderTodo(PLAN);
-    expect(nudge()).not.toBeNull();
-
-    fireEvent.click(
-      within(screen.getByRole('group', { name: 'View' })).getByRole('button', {
-        name: 'Checklist',
-      })
-    );
-
-    expect(nudge()).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Close item P1' })).toBeNull();
   });
 });

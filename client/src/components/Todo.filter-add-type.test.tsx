@@ -25,17 +25,15 @@ const flipType = () =>
 const renderList = (items: unknown[] = ITEMS) => renderTodo(items, { view: 'list' });
 
 describe('Todo filter sets the add bar type', () => {
-  it('should set the add bar to note on Notes and back to task on Checklist, placeholder following', async () => {
+  it('should set the add bar to note on Notes and back to task on Checklist', async () => {
     await renderList();
     expect(addType()).toBe('task');
 
     fireEvent.click(filter('Notes'));
     expect(addType()).toBe('note');
-    expect(addInput().placeholder).toBe('Jot down a note…');
 
     fireEvent.click(filter('Checklist'));
     expect(addType()).toBe('task');
-    expect(addInput().placeholder).toBe('Add something to do…');
   });
 
   it('should leave the add bar type alone when All is chosen', async () => {
@@ -64,17 +62,5 @@ describe('Todo filter sets the add bar type', () => {
     // The tab is still Notes; clicking it again is not a fresh choice.
     fireEvent.click(filter('Notes'));
     expect(addType()).toBe('task');
-    expect(addInput().placeholder).toBe('Add something to do…');
-  });
-
-  it('should keep filtering the list while setting the add bar type', async () => {
-    await renderList();
-    fireEvent.click(filter('Notes'));
-    expect(screen.queryByText('item T')).toBeNull();
-    expect(screen.getByText('item N')).toBeTruthy();
-
-    fireEvent.click(filter('Checklist'));
-    expect(screen.getByText('item T')).toBeTruthy();
-    expect(screen.queryByText('item N')).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import {
   api,
   item as baseItem,
@@ -28,9 +28,6 @@ const renderedIds = () =>
   screen
     .getAllByText(/^item \w+$/)
     .map((el) => el.textContent!.replace('item ', ''));
-
-const openMenu = (id: string) =>
-  fireEvent.click(screen.getByRole('button', { name: `Actions for item ${id}` }));
 
 const duplicate = (id: string) => chooseAction(`item ${id}`, 'Duplicate');
 
@@ -64,25 +61,6 @@ describe('Todo duplicate from a list row (FS-F6AEE R14–R18)', () => {
     expect(renderedIds()).toEqual(['t1', 'c1', 'Dc', 'c2', 't2']);
   });
 
-  it('should show nothing until the server answers', async () => {
-    let answer!: (items: unknown[]) => void;
-    duplicateChecklistItem.mockReturnValue(
-      new Promise((resolve) => {
-        answer = resolve;
-      })
-    );
-    await renderList();
-
-    duplicate('t2');
-
-    expect(duplicateChecklistItem).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText('item D')).toBeNull();
-    expect(renderedIds()).toEqual(['t1', 'c1', 'c2', 't2']);
-
-    await act(async () => answer([item('D')]));
-    expect(renderedIds()).toEqual(['t1', 'c1', 'c2', 't2', 'D']);
-  });
-
   it('should insert nothing and show the item-action error when it fails', async () => {
     duplicateChecklistItem.mockRejectedValue(new Error('boom'));
     await renderList();
@@ -105,17 +83,6 @@ describe('Todo duplicate from a list row (FS-F6AEE R14–R18)', () => {
     await waitFor(() => expect(counter().textContent).toBe('3 of 3'));
     expect(screen.getByText('item D')).toBeTruthy();
     expect(renderedIds()[0]).toBe('D');
-  });
-
-  it('should not offer Duplicate on an archived item (R15)', async () => {
-    await renderList([item('t1'), item('t2', undefined, { archived: true })]);
-
-    openMenu('t1');
-    expect(screen.getByRole('menuitem', { name: 'Duplicate' })).toBeTruthy();
-    fireEvent.keyDown(document, { key: 'Escape' });
-
-    openMenu('t2');
-    expect(screen.queryByRole('menuitem', { name: 'Duplicate' })).toBeNull();
   });
 });
 

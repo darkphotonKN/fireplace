@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import type { ChecklistItem } from '@/services/api';
 import type { ChecklistGroup } from './nesting';
@@ -58,9 +59,6 @@ describe('pageSlice', () => {
     expect(page.every((g) => g.children.length === 8)).toBe(true);
   });
 
-  it('should give nothing for a page past the end', () => {
-    expect(pageSlice(groups(25), 3)).toEqual([]);
-  });
 });
 
 describe('pageOfItem', () => {

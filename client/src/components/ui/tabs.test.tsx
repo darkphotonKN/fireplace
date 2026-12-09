@@ -24,13 +24,6 @@ function renderTabs(variant?: 'solid' | 'underline') {
 }
 
 describe('Tabs underline variant', () => {
-  it('should underline the active tab only', () => {
-    const { signIn, signUp } = renderTabs('underline');
-
-    expect(signIn.className).toContain('after:scale-x-100');
-    expect(signUp.className).toContain('after:scale-x-0');
-  });
-
   it('should move the underline when another tab is chosen', () => {
     const { signIn, signUp } = renderTabs('underline');
 

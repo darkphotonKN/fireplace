@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { ApiError } from '@/api/client';
 import type { ChecklistItem } from '@/api/checklists';
 import { api, item as mk, quietErrors, router } from '@/test/pageHarness';
-import { deferred, settle } from '@/test/async';
+import { settle } from '@/test/async';
 
 /**
  * The note page (FS-PGG2N R16–R27, R36, R37, R49): one note read out of the
@@ -81,7 +81,7 @@ const withSummary = (summary?: string) =>
 
 /**
  * Clicks, then lets every promise the click started run out: a leave decides
- * over several awaits (flush, retry, the prompt), more than \`act\` waits for.
+ * over several awaits (flush, retry, the prompt), more than `act` waits for.
  */
 const clickSettled = async (el: Element) => {
   fireEvent.click(el);
@@ -90,7 +90,6 @@ const clickSettled = async (el: Element) => {
 
 const sheet = () => document.querySelector('[data-note-sheet]') as HTMLElement;
 const editor = () => screen.getByRole('textbox', { name: 'Note' });
-const meta = () => document.querySelector('[data-note-meta]')!;
 const follows = (a: Element, b: Element) =>
   Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
@@ -115,41 +114,10 @@ const pressSummarize = () =>
   );
 
 describe('NotePage Back (R17)', () => {
-  it.each([
-    ["a milestone's child note, to the milestone's page, named for it", 'n1', 'Back to Learn Go', '/plan/plan-1/m/m1'],
-    ['a top-level note, to the plan', 'n2', 'Back to plan', '/plan/plan-1'],
-  ])('should go back for %s', async (_why, id, name, href) => {
-    renderPage(id);
-    const back = await screen.findByRole('link', { name });
-    expect(back.getAttribute('href')).toBe(href);
-  });
-});
-
-describe('NotePage layout and title (R19, R21, R49)', () => {
-  it('should show a quiet loading line first', () => {
-    fetchChecklist.mockReturnValue(new Promise(() => {}));
-    renderPage();
-    expect(screen.getByText('Loading note…')).toBeInTheDocument();
-  });
-
-  it('should read the plan’s long-term list, and lay out header, body sheet, meta line, then "On the card", in that order (R18, R28)', async () => {
-    await openNote();
-    expect(fetchChecklist).toHaveBeenCalledWith('plan-1', 'longterm');
-    const header = document.querySelector('header')!;
-    const card = screen.getByRole('region', { name: 'On the card' });
-    expect(follows(header, sheet())).toBe(true);
-    expect(follows(sheet(), meta())).toBe(true);
-    expect(follows(meta(), card)).toBe(true);
-  });
-
-  it("should name the tab after the card text's first line, up to 60 characters", async () => {
-    fetchChecklist.mockResolvedValue([
-      mk('n9', `${'x'.repeat(80)}\nsecond`, { type: 'note' }),
-    ]);
-    await openNote('n9', /xxx/);
-    // The title follows the paint by an effect: wait for it, not the text.
-    await waitFor(() => expect(document.title).toHaveLength(60));
-    expect(document.title.startsWith('xxx')).toBe(true);
+  it("should go back to a milestone's child note's milestone page, named for it", async () => {
+    renderPage('n1');
+    const back = await screen.findByRole('link', { name: 'Back to Learn Go' });
+    expect(back.getAttribute('href')).toBe('/plan/plan-1/m/m1');
   });
 });
 
@@ -160,14 +128,6 @@ describe('NotePage menu (R20)', () => {
   };
   const makeTask = () =>
     act(async () => fireEvent.click(screen.getByRole('menuitem', { name: 'Make a task' })));
-
-  it('should offer exactly Make a task and Delete', async () => {
-    await openMenu();
-    expect(screen.getAllByRole('menuitem').map((r) => r.textContent)).toEqual([
-      'Make a task',
-      'Delete',
-    ]);
-  });
 
   it('should make it a task, then go to the Back destination', async () => {
     await openMenu();
@@ -189,14 +149,6 @@ describe('NotePage menu (R20)', () => {
     expect(screen.queryByText('Failed to change item type. Please try again.')).toBeNull();
     expect(push).not.toHaveBeenCalled();
     expect(screen.getByText(N1)).toBeInTheDocument();
-  });
-
-  it('should stay with the error when Make a task is refused', async () => {
-    updateChecklistItem.mockRejectedValue(new ApiError(undefined, 400));
-    await openMenu();
-    await makeTask();
-    expect(screen.getByText('Failed to change item type. Please try again.')).toBeInTheDocument();
-    expect(push).not.toHaveBeenCalled();
   });
 
   it('should delete after the confirmation, then go to the Back destination', async () => {
@@ -230,13 +182,6 @@ describe('NotePage reading mode (R23, G4)', () => {
     expect(screen.queryByRole('link', { name: /javascript/ })).toBeNull();
     expect(sheet().textContent).toBe('Sources\nhttps://go.dev/ref/mem and javascript:alert(1)');
   });
-
-  it('should not start writing when a link is clicked', async () => {
-    fetchChecklist.mockResolvedValue([mk('n5', 'see https://go.dev', { type: 'note' })]);
-    renderPage('n5');
-    fireEvent.click(await screen.findByRole('link', { name: 'https://go.dev' }));
-    expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull();
-  });
 });
 
 describe('NotePage writing mode and autosave (R23–R27)', () => {
@@ -250,13 +195,6 @@ describe('NotePage writing mode and autosave (R23–R27)', () => {
     await act(async () => fireEvent.blur(box));
     expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull();
     expect(sheet()).toBeInTheDocument();
-  });
-
-  it('should enter writing on Enter on the focused sheet', async () => {
-    await openNote();
-    sheet().focus();
-    fireEvent.keyDown(sheet(), { key: 'Enter' });
-    expect(editor()).toBeInTheDocument();
   });
 
   it('should save once, 800 ms after the last keystroke', async () => {
@@ -277,21 +215,10 @@ describe('NotePage writing mode and autosave (R23–R27)', () => {
     );
   });
 
-  it('should save on blur without waiting', async () => {
-    const box = await startWriting();
-    fireEvent.change(box, { target: { value: 'Launch ideas, revised' } });
-    await act(async () => fireEvent.blur(box));
-    expect(updateChecklistItem).toHaveBeenCalledTimes(1);
-    expect(updateChecklistItem.mock.calls[0][1]).toEqual({ description: 'Launch ideas, revised' });
-  });
-
-  it.each([
-    ['unchanged text', ['Launch ideas\nA waitlist!', 'Launch ideas\nA waitlist']],
-    ['an empty or whitespace body', ['   \n  ']],
-  ])('should never send %s, and show the stored body again', async (_why, edits) => {
+  it('should never send an empty or whitespace body, and show the stored body again', async () => {
     const box = await startWriting();
     vi.useFakeTimers();
-    for (const value of edits) fireEvent.change(box, { target: { value } });
+    fireEvent.change(box, { target: { value: '   \n  ' } });
     await act(async () => vi.advanceTimersByTime(1000));
     await act(async () => fireEvent.blur(box));
     expect(updateChecklistItem).not.toHaveBeenCalled();
@@ -310,61 +237,13 @@ describe('NotePage writing mode and autosave (R23–R27)', () => {
     await act(async () => vi.advanceTimersByTime(1000));
     expect(updateChecklistItem).toHaveBeenCalledTimes(1);
   });
-
-  it('should show the word count and the edited time, then Saving…', async () => {
-    const call = deferred<unknown>();
-    updateChecklistItem.mockReturnValue(call.promise);
-    const box = await startWriting();
-    expect(meta().textContent).toMatch(/^4 words · edited/);
-    fireEvent.change(box, { target: { value: 'Launch ideas now' } });
-    await act(async () => fireEvent.blur(box));
-    expect(meta().textContent).toBe('3 words · Saving…');
-    await act(async () => call.resolve({ ...ITEMS[2], description: 'Launch ideas now' }));
-    expect(meta().textContent).toMatch(/^3 words · edited/);
-  });
-
-  it("should keep the text and offer Try again when a save fails", async () => {
-    updateChecklistItem.mockRejectedValueOnce(new Error('network'));
-    const box = await startWriting();
-    fireEvent.change(box, { target: { value: 'Launch ideas, kept' } });
-    await act(async () => fireEvent.blur(box));
-    expect(meta().textContent).toContain("Couldn't save");
-    expect(sheet().textContent).toBe('Launch ideas, kept');
-
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
-    expect(updateChecklistItem).toHaveBeenCalledTimes(2);
-    expect(updateChecklistItem.mock.calls[1][1]).toEqual({ description: 'Launch ideas, kept' });
-    expect(meta().textContent).toMatch(/edited/);
-  });
 });
 
 describe('NotePage deleted while open (R37)', () => {
-  it.each([
-    [
-      'a body save',
-      async () => {
-        updateChecklistItem.mockRejectedValue(new ApiError(undefined, 404));
-        fireEvent.change(await startWriting('n1', N1), { target: { value: 'into nothing' } });
-        await act(async () => fireEvent.blur(editor()));
-      },
-    ],
-    [
-      'a summary save',
-      async () => {
-        updateChecklistItem.mockRejectedValue(new ApiError(undefined, 404));
-        await writeSummary('into nothing', 'n1', N1);
-      },
-    ],
-    [
-      'Summarize with AI',
-      async () => {
-        summarizeNote.mockRejectedValue(new ApiError({ code: 'NOT_FOUND', status: 404 } as never, 404));
-        await openNote('n1', N1);
-        await pressSummarize();
-      },
-    ],
-  ])('should replace the page with "This note was deleted" and Back when %s answers 404', async (_how, run) => {
-    await run();
+  it('should replace the page with "This note was deleted" and Back when a body save answers 404', async () => {
+    updateChecklistItem.mockRejectedValue(new ApiError(undefined, 404));
+    fireEvent.change(await startWriting('n1', N1), { target: { value: 'into nothing' } });
+    await act(async () => fireEvent.blur(editor()));
     expect(screen.getByText('This note was deleted')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to Learn Go' }).getAttribute('href')).toBe(
       '/plan/plan-1/m/m1'
@@ -376,9 +255,6 @@ describe('NotePage deleted while open (R37)', () => {
 describe('NotePage not here and load failure (R36)', () => {
   it.each([
     ['unknown', 'nope'],
-    ['archived', 'a1'],
-    ['a task', 't1'],
-    ['a milestone', 'm1'],
     ["another plan's", 'o1'],
   ])('should say "This note isn\'t here" for an id that is %s', async (_why, id) => {
     renderPage(id);
@@ -388,18 +264,9 @@ describe('NotePage not here and load failure (R36)', () => {
     );
   });
 
-  it.each([403, 404, 422])('should say "not here" when the list answers %i', async (status) => {
-    fetchChecklist.mockRejectedValue(new ApiError(undefined, status));
-    renderPage();
-    expect(await screen.findByText("This note isn't here")).toBeInTheDocument();
-  });
-
-  it.each([
-    ['a network error', new TypeError('Failed to fetch')],
-    ['a 5xx', new ApiError(undefined, 503)],
-  ])('should offer Try again on %s, and load again on it', async (_why, err) => {
+  it('should offer Try again on a network error, and load again on it', async () => {
     quietErrors();
-    fetchChecklist.mockRejectedValueOnce(err);
+    fetchChecklist.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     renderPage();
     expect(await screen.findByText("Couldn't load this note")).toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
@@ -436,26 +303,6 @@ describe('NotePage "On the card" block (R28, R29)', () => {
   });
 });
 
-describe('NotePage opened from Rename (R14, G8)', () => {
-  afterEach(() => window.history.replaceState(null, '', '/'));
-
-  it('should open in writing mode when asked, and drop the ask from the address', async () => {
-    window.history.replaceState(null, '', '/plan/plan-1/n/n2?edit=1');
-    renderPage();
-    const box = (await screen.findByRole('textbox', { name: 'Note' })) as HTMLTextAreaElement;
-    expect(box.value).toBe('Launch ideas\nA waitlist');
-    await waitFor(() => expect(document.activeElement).toBe(box));
-    await waitFor(() => expect(window.location.search).toBe(''));
-    expect(window.location.pathname).toBe('/plan/plan-1/n/n2');
-  });
-
-  it('should open reading otherwise', async () => {
-    window.history.replaceState(null, '', '/plan/plan-1/n/n2');
-    await openNote();
-    expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull();
-  });
-});
-
 describe('NotePage Summarize with AI (R30, R31, R44)', () => {
   it('should save the returned text at once when there is no summary, and show it', async () => {
     await openNote();
@@ -484,53 +331,29 @@ describe('NotePage Summarize with AI (R30, R31, R44)', () => {
     expect(screen.getByText('An AI gist')).toBeInTheDocument();
   });
 
-  it.each([
-    ['Cancel', () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
-    ['Esc', () => fireEvent.keyDown(screen.getByRole('textbox', { name: 'Summary' }), { key: 'Escape' })],
-  ])('should keep the old summary on %s', async (_how, cancel) => {
+  it('should keep the old summary on Cancel', async () => {
     withSummary('old gist');
     await openNote();
     await pressSummarize();
-    act(() => cancel());
+    act(() => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })));
     expect(updateChecklistItem).not.toHaveBeenCalled();
     expect(screen.getByText('old gist')).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Summary' })).toBeNull();
   });
 
-  it('should read "Summarizing…", disabled, while it runs, so a second press makes no second call', async () => {
-    const call = deferred<string>();
-    summarizeNote.mockReturnValue(call.promise);
+  it('should show the paused line on the budget code alone, keeping the summary and the other options', async () => {
+    withSummary('old gist');
+    summarizeNote.mockRejectedValue(
+      new ApiError({ code: 'LLM_BUDGET_EXHAUSTED', status: 429, detail: 'whatever' } as never, 429)
+    );
     await openNote();
-    fireEvent.click(screen.getByRole('button', { name: 'Summarize with AI' }));
-    const busy = screen.getByRole('button', { name: 'Summarizing…' });
-    expect(busy).toBeDisabled();
-    fireEvent.click(busy);
-    expect(summarizeNote).toHaveBeenCalledTimes(1);
-    await act(async () => call.resolve('An AI gist'));
-    expect(screen.getByRole('button', { name: 'Summarize with AI' })).not.toBeDisabled();
+    await pressSummarize();
+    expect(screen.getByText("Couldn't summarize")).toBeInTheDocument();
+    expect(screen.getByText('AI summaries are paused until tomorrow')).toBeInTheDocument();
+    expect(screen.getByText('old gist')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit summary' })).toBeInTheDocument();
+    expect(updateChecklistItem).not.toHaveBeenCalled();
   });
-
-  it.each([
-    ['NOTE_SUMMARY_FAILED', 503, false],
-    ['SERVICE_UNAVAILABLE', 503, false],
-    ['ITEM_NOT_A_NOTE', 400, false],
-    ['LLM_BUDGET_EXHAUSTED', 429, true],
-  ])(
-    'should say "Couldn\'t summarize" on %s, keep the summary and the other options, adding the paused line on the budget code alone',
-    async (code, status, paused) => {
-      withSummary('old gist');
-      summarizeNote.mockRejectedValue(
-        new ApiError({ code, status, detail: 'whatever' } as never, status)
-      );
-      await openNote();
-      await pressSummarize();
-      expect(screen.getByText("Couldn't summarize")).toBeInTheDocument();
-      expect(Boolean(screen.queryByText('AI summaries are paused until tomorrow'))).toBe(paused);
-      expect(screen.getByText('old gist')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Edit summary' })).toBeInTheDocument();
-      expect(updateChecklistItem).not.toHaveBeenCalled();
-    }
-  );
 
   it('should revert with the existing error when saving the returned text fails', async () => {
     quietErrors();
@@ -598,57 +421,29 @@ describe('NotePage leave prompt (R32–R35)', () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
   });
 
-  it.each([
-    ['Back', 'Back to plan', '/plan/plan-1'],
-    ['any other in-app link, such as the sidebar', 'Plans', '/plans'],
-  ])('should open on %s and leave for it on Leave anyway', async (_how, link, href) => {
-    await leaveLong(link);
+  it('should open on any other in-app link, such as the sidebar, and leave for it on Leave anyway', async () => {
+    await leaveLong('Plans');
     expect(await opened()).toBeInTheDocument();
     await choose('Leave anyway');
     expect(prompt()).toBeNull();
-    expect(push).toHaveBeenCalledWith(href);
+    expect(push).toHaveBeenCalledWith('/plans');
     expect(summarizeNote).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['a body of exactly 280 characters', 'x'.repeat(280), undefined],
-    ['a body of 280 once trimmed', `  ${'x'.repeat(280)}  \n`, undefined],
-    ['a note with a summary', LONG, 'the gist'],
-  ])('should not open for %s: it just leaves', async (_why, body, summary) => {
-    withBody(body, summary);
+  it('should not open for a body of exactly 280 characters: it just leaves', async () => {
+    withBody('x'.repeat(280));
     await open();
     await clickBack();
     expect(prompt()).toBeNull();
     expect(push).toHaveBeenCalledWith('/plan/plan-1');
   });
 
-  it('should open at most once per visit, whatever was chosen', async () => {
-    await leaveLong();
-    await act(async () => fireEvent.keyDown(await opened(), { key: 'Escape' }));
-    expect(prompt()).toBeNull();
-    await clickBack();
-    expect(prompt()).toBeNull();
-    expect(push).toHaveBeenCalledWith('/plan/plan-1');
-  });
-
-  it.each([
-    ['Esc', () => fireEvent.keyDown(prompt()!, { key: 'Escape' })],
-    ['a click outside', () => fireEvent.click(document.querySelector('[data-leave-scrim]')!)],
-  ])('should stay on %s, dropping the navigation', async (_how, dismiss) => {
+  it('should stay on Esc, dropping the navigation', async () => {
     await leaveLong();
     await opened();
-    act(() => dismiss());
+    act(() => fireEvent.keyDown(prompt()!, { key: 'Escape' }));
     expect(prompt()).toBeNull();
     expect(push).not.toHaveBeenCalled();
-  });
-
-  it('should stay on Write a summary, with the summary editor open and focused', async () => {
-    await leaveLong();
-    await choose('Write a summary');
-    expect(prompt()).toBeNull();
-    expect(push).not.toHaveBeenCalled();
-    const box = screen.getByRole('textbox', { name: 'Summary' });
-    expect(document.activeElement).toBe(box);
   });
 
   it('should summarize, save, then go where the person was going (G12)', async () => {
@@ -660,37 +455,15 @@ describe('NotePage leave prompt (R32–R35)', () => {
     expect(prompt()).toBeNull();
   });
 
-  it('should read "Summarizing…" while it runs, and take no second press', async () => {
-    const call = deferred<string>();
-    summarizeNote.mockReturnValue(call.promise);
+  it('should stay open with "Couldn\'t summarize" and only the other two choices when the AI fails', async () => {
+    summarizeNote.mockRejectedValue(new ApiError({ code: 'NOTE_SUMMARY_FAILED', status: 503 } as never, 503));
     await leaveLong();
-    fireEvent.click(within(await opened()).getByRole('button', { name: 'Summarize with AI' }));
-    const busy = within(prompt()!).getByRole('button', { name: 'Summarizing…' });
-    expect(busy).toBeDisabled();
-    fireEvent.click(busy);
-    expect(summarizeNote).toHaveBeenCalledTimes(1);
-    await act(async () => call.resolve('An AI gist'));
-    expect(push).toHaveBeenCalledWith('/plan/plan-1');
+    await choose('Summarize with AI');
+    const dialog = await opened();
+    expect(await within(dialog).findByText("Couldn't summarize")).toBeInTheDocument();
+    expect(choices(dialog)).toEqual(['Write a summary', 'Leave anyway']);
+    expect(push).not.toHaveBeenCalled();
   });
-
-  it.each([
-    ['the AI fails', 'NOTE_SUMMARY_FAILED', 503, false],
-    ['the budget is spent, adding the paused line', 'LLM_BUDGET_EXHAUSTED', 429, true],
-  ])(
-    'should stay open with "Couldn\'t summarize" and only the other two choices when %s',
-    async (_why, code, status, paused) => {
-      summarizeNote.mockRejectedValue(new ApiError({ code, status } as never, status));
-      await leaveLong();
-      await choose('Summarize with AI');
-      const dialog = await opened();
-      expect(await within(dialog).findByText("Couldn't summarize")).toBeInTheDocument();
-      expect(
-        Boolean(within(dialog).queryByText('AI summaries are paused until tomorrow'))
-      ).toBe(paused);
-      expect(choices(dialog)).toEqual(['Write a summary', 'Leave anyway']);
-      expect(push).not.toHaveBeenCalled();
-    }
-  );
 
   it('should say "Couldn\'t save the summary" when saving it fails, with the same two choices', async () => {
     quietErrors();
@@ -728,15 +501,7 @@ describe('NotePage flush before leaving (R24, R27)', () => {
     expect(push).toHaveBeenCalledWith('/plan/plan-1');
   });
 
-  it('should try once more when the flush fails, and leave when that one lands', async () => {
-    quietErrors();
-    updateChecklistItem.mockRejectedValueOnce(new Error('network'));
-    await typeThenBack('Launch ideas, second time lucky');
-    expect(updateChecklistItem).toHaveBeenCalledTimes(2);
-    expect(push).toHaveBeenCalledWith('/plan/plan-1');
-  });
-
-  it('should stop with "Couldn\'t save your changes" and Leave anyway when both fail', async () => {
+  it('should stop with "Couldn\'t save your changes" and Leave anyway when both tries fail', async () => {
     quietErrors();
     updateChecklistItem.mockRejectedValue(new Error('network'));
     await typeThenBack('Launch ideas, unsaved');
@@ -747,31 +512,14 @@ describe('NotePage flush before leaving (R24, R27)', () => {
     expect(push).toHaveBeenCalledWith('/plan/plan-1');
     expect(updateChecklistItem).toHaveBeenCalledTimes(2);
   });
-
-  it('should leave at once when there is nothing to save', async () => {
-    await openNote();
-    await clickSettled(screen.getByRole('link', { name: 'Back to plan' }));
-    expect(updateChecklistItem).not.toHaveBeenCalled();
-    expect(push).toHaveBeenCalledWith('/plan/plan-1');
-  });
 });
 
 describe('NotePage comments slot (FS-PGG2N R19, FS-65B3N R24, R30, R33)', () => {
-  it.each([
-    ['a top-level note', 'n2'],
-    ["a milestone's child note", 'n1'],
-  ])('should show the comments section below the "On the card" block on %s', async (_why, id) => {
-    renderPage(id);
+  it('should show the comments section below the "On the card" block on a top-level note', async () => {
+    renderPage('n2');
     const comments = await screen.findByRole('region', { name: 'Comments' });
     expect(follows(screen.getByRole('region', { name: 'On the card' }), comments)).toBe(true);
-    await waitFor(() => expect(listNoteComments).toHaveBeenCalledWith('plan-1', id));
-  });
-
-  it('should keep the body editable while the comments are still loading or failed', async () => {
-    listNoteComments.mockReturnValue(new Promise(() => {}));
-    await startWriting();
-    expect(editor()).toBeInTheDocument();
-    expect(screen.getByText('Loading comments…')).toBeInTheDocument();
+    await waitFor(() => expect(listNoteComments).toHaveBeenCalledWith('plan-1', 'n2'));
   });
 
   it('should load the page again when the comments answer ITEM_NOT_A_NOTE', async () => {

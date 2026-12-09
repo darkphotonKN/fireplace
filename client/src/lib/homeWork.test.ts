@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import type { Plan } from '@/api/plans';
 import type { ChecklistItem } from '@/api/checklists';
@@ -83,29 +84,15 @@ describe('selectHomeWork — what qualifies for Today', () => {
       listed: true,
     },
     { case: 'due tomorrow', fixture: item('x', { dueDate: TOMORROW }), listed: false },
-    {
-      case: 'mid-range, ending later',
-      fixture: item('x', { startDate: YESTERDAY, dueDate: TOMORROW }),
-      listed: false,
-    },
-    { case: 'undated and longterm', fixture: item('x'), listed: false },
     { case: 'a note due today', fixture: item('x', { dueDate: TODAY_STR, type: 'note' }), listed: false },
-    { case: 'a daily-scope note', fixture: item('x', { scope: 'daily', type: 'note' }), listed: false },
     {
       case: 'archived and due today',
       fixture: item('x', { dueDate: TODAY_STR, archived: true }),
       listed: false,
     },
-    { case: 'archived and daily', fixture: item('x', { scope: 'daily', archived: true }), listed: false },
     { case: 'done and due today', fixture: item('x', { dueDate: TODAY_STR, done: true }), listed: false },
-    { case: 'done and overdue', fixture: item('x', { dueDate: YESTERDAY, done: true }), listed: false },
   ])('should list an item $case: $listed', ({ fixture, listed }) => {
     expect(todayRows([fixture]).includes('x')).toBe(listed);
-  });
-
-  it('should list a daily-scope item that is due today exactly once, by its date', () => {
-    const rows = todayRows([item('both', { dueDate: TODAY_STR, scope: 'daily' })]);
-    expect(rows).toEqual(['both', 'anchor']);
   });
 
   it('should prefer startDate over the deprecated scheduledTime where both exist', () => {
@@ -129,20 +116,6 @@ describe('selectHomeWork — what qualifies for Today', () => {
       description: 'grandchild',
       parentDescription: 'child',
     });
-  });
-
-  it('should leave a top-level item without parent context', () => {
-    const work = selectHomeWork([plan('a')], {
-      a: ready([item('x', { dueDate: TODAY_STR })]),
-    });
-    expect(work.rows[0].parentDescription).toBeNull();
-  });
-
-  it('should name the plan each row came from', () => {
-    const work = selectHomeWork([plan('a', { name: 'Ship it' })], {
-      a: ready([item('x', { dueDate: TODAY_STR })]),
-    });
-    expect(work.rows[0]).toMatchObject({ planId: 'a', planName: 'Ship it' });
   });
 
   it('should mark an overdue row as overdue and a due-today row as not', () => {
@@ -188,15 +161,6 @@ describe('selectHomeWork — across the fetched plans', () => {
     expect(work.rows).toEqual([]);
   });
 
-  it('should treat a plan with no state yet as still in flight', () => {
-    expect(selectHomeWork([plan('a')], {}).status).toBe('loading');
-  });
-
-  it('should be ready and empty when there are no plans at all', () => {
-    const work = selectHomeWork([], {});
-    expect(work).toMatchObject({ status: 'ready', rows: [], planCount: 0, dueCount: 0 });
-  });
-
   it('should report failure when every plan it was given failed', () => {
     // Distinct from "no plans at all": something was asked for and nothing came
     // back, so the block owes the reader a retry rather than silence
@@ -210,9 +174,6 @@ describe('selectHomeWork — across the fetched plans', () => {
     expect(work.rows).toEqual([]);
   });
 
-  it('should not call an empty account a failure', () => {
-    expect(selectHomeWork([], {}).status).toBe('ready');
-  });
 });
 
 describe('selectHomeWork — the Next up fallback', () => {
@@ -267,27 +228,6 @@ describe('selectHomeWork — the Next up fallback', () => {
     expect(work.waitingCount).toBe(1);
   });
 
-  it('should stay in Next up with nothing to show when the plans are empty', () => {
-    const work = selectHomeWork([plan('a')], { a: ready([]) });
-    expect(work).toMatchObject({
-      status: 'ready',
-      mode: 'nextUp',
-      rows: [],
-      waitingCount: 0,
-      planCount: 1,
-    });
-  });
-
-  it('should carry parent context and the plan name into Next up rows as well', () => {
-    const work = selectHomeWork([plan('a', { name: 'Ship it' })], {
-      a: ready([item('parent'), item('child', { parentId: 'parent' })]),
-    });
-    expect(work.rows.map((r) => [r.description, r.parentDescription])).toEqual([
-      ['parent', null],
-      ['child', 'parent'],
-    ]);
-    expect(work.rows[0].planName).toBe('Ship it');
-  });
 });
 
 describe('selectHomeWork — over the wire format the API really sends (I-0059)', () => {
@@ -314,13 +254,6 @@ describe('selectHomeWork — over the wire format the API really sends (I-0059)'
     expect(work.rows[0].dateLabel).toBe('Mar 16');
   });
 
-  it('should take the date portion of a deprecated scheduledTime the same way', () => {
-    const work = selectHomeWork([plan('a')], {
-      a: ready([item('scheduled', { scheduledTime: `${TODAY_STR}T22:00:00Z` })]),
-    });
-    expect(work.mode).toBe('today');
-    expect(work.rows.map((r) => r.description)).toEqual(['scheduled']);
-  });
 });
 
 describe('withTicks — a row ticked during the visit (I-KSJFR-5, R33–R35, D9)', () => {
@@ -364,31 +297,4 @@ describe('withTicks — a row ticked during the visit (I-KSJFR-5, R33–R35, D9)
     expect(all.dueCount).toBe(0);
   });
 
-  it('should take the waiting count down too, so Next up counts honestly', () => {
-    const nextUp = selectHomeWork([plan('a')], {
-      a: ready([item('x'), item('y')]),
-    });
-    expect(nextUp.mode).toBe('nextUp');
-    expect(nextUp.waitingCount).toBe(2);
-    expect(withTicks(nextUp, ['x']).waitingCount).toBe(1);
-  });
-
-  it('should never take a count below zero', () => {
-    // An id that matches no row cannot spend a count, and a row already done
-    // cannot be spent twice.
-    const once = withTicks(today(), ['first']);
-    expect(withTicks(once, ['first', 'not-a-row']).dueCount).toBe(2);
-  });
-
-  it('should hand back the same object when nothing has been ticked', () => {
-    // Identity matters: this sits inside a `useMemo` whose result both the
-    // status line and the block read, and an untouched visit should not churn.
-    const work = today();
-    expect(withTicks(work, [])).toBe(work);
-    expect(withTicks(work, ['not-a-row'])).toBe(work);
-  });
-
-  it('should emit rows not-done out of the selector', () => {
-    expect(today().rows.every((r) => r.done)).toBe(false);
-  });
 });

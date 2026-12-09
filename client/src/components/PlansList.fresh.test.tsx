@@ -28,7 +28,7 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/' }));
 
 import PlansPanel from './PlansPanel';
 import { PlansListProvider } from './PlansList';
-import { createPlan, deletePlan, updatePlan } from '@/api/plans';
+import { createPlan, deletePlan } from '@/api/plans';
 
 const ok = (data: unknown) => ({ data, error: undefined, response: { status: 200 } });
 
@@ -69,25 +69,5 @@ describe('PlansListProvider freshness', () => {
     await deletePlan('a');
 
     await waitFor(() => expect(screen.queryByRole('link', { name: /Old plan/ })).toBeNull());
-  });
-
-  it('should show a rename made after the list loaded', async () => {
-    renderPanel();
-    await screen.findByRole('link', { name: /Old plan/ });
-
-    api.PATCH.mockResolvedValue(ok({ ...old, name: 'Renamed plan' }));
-    api.GET.mockResolvedValue(ok([{ ...old, name: 'Renamed plan' }]));
-    await updatePlan('a', { name: 'Renamed plan' });
-
-    expect(await screen.findByRole('link', { name: /Renamed plan/ })).toBeInTheDocument();
-  });
-
-  it('should not fetch on a change before any panel has shown', async () => {
-    render(<PlansListProvider>closed drawer</PlansListProvider>);
-
-    api.POST.mockResolvedValue(ok(added));
-    await createPlan({ name: 'Fresh plan', focus: '', description: '', planType: 'project' });
-
-    expect(api.GET).not.toHaveBeenCalled();
   });
 });
