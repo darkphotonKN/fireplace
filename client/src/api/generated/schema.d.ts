@@ -192,6 +192,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/insights/day-plan/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save the daily reset for a plan
+         * @description Saves the caller's daily reset for the plan and returns the caller's whole day plan setting. Per user on a shared plan, and shared by the caller's generated and custom day plans. enabled true starts both day plans fresh each day at hour, a whole local hour from 0 (12am) to 12 (12pm); enabled false carries the latest stored day forward to a day with nothing stored. hour is kept while enabled is false. A later save replaces an earlier one. Saving never plans and never carries: no model call, no draw, no copy, the stored day plans, refreshesRemaining and asked unchanged; the setting applies from the next read. A plan the caller cannot access is 404.
+         */
+        put: operations["setDayPlanReset"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/insights/day-plan/settings": {
         parameters: {
             query?: never;
@@ -1112,13 +1132,20 @@ export interface components {
             status: "planned" | "not_planned";
         };
         DayPlanSettingsResponse: {
-            /** @description true once the caller has saved a setting for this plan, a null dailyMinutes included; false until then */
+            /** @description true once the caller has saved a setting for this plan, a null dailyMinutes included; false until then. Saving the daily reset never changes it */
             asked: boolean;
             /**
              * Format: int64
              * @description The caller's daily time on this plan, in whole minutes; absent when unset, and the day plan is sized for a typical day
              */
             dailyMinutes?: number;
+            /** @description The caller's daily reset for this plan, shared by the generated and the custom day plan: true, the day plans start fresh each day at resetHour; false, a day with nothing stored carries the latest stored day forward. true when the caller never saved one */
+            resetEnabled: boolean;
+            /**
+             * Format: int64
+             * @description The local hour the new day starts at while resetEnabled is true, 0 (12am) to 12 (12pm); 0 when the caller never saved one, and kept, unused, while resetEnabled is false
+             */
+            resetHour: number;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -1317,6 +1344,20 @@ export interface components {
              * @description Relevance score for the query term
              */
             similarity: number;
+        };
+        SetDayPlanResetRequest: {
+            /** @description true: the day plans start fresh each day at hour. false: a day with nothing stored carries the latest stored day forward, entries and ticks */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description The local hour the new day starts at, 0 (12am) to 12 (12pm); kept while enabled is false
+             */
+            hour: number;
+            /**
+             * Format: uuid
+             * @description Plan id
+             */
+            planId: string;
         };
         SetDayPlanSettingsRequest: {
             /**
@@ -2376,6 +2417,84 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setDayPlanReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDayPlanResetRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayPlanSettingsResponse"];
+                };
             };
             /** @description Unauthorized */
             401: {

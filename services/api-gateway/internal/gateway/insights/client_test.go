@@ -88,18 +88,22 @@ func TestToDayPlanEntry_CarriesTheRevisionsSwitchOnlyWhenSet(t *testing.T) {
 }
 
 // FS-02JBZ R101: settings are always present on the day plan; unset minutes
-// stay absent.
+// stay absent. FS-KK5FT R28: the reset is mapped as sent, and settings never
+// sent read as the default reset, on at 12am, never as off.
 func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 	minutes := int32(150)
 	for name, tc := range map[string]struct {
 		in          *pb.DayPlanSettings
 		wantAsked   bool
 		wantMinutes *int
+		wantReset   bool
+		wantHour    int
 	}{
-		"none sent":        {nil, false, nil},
-		"never asked":      {&pb.DayPlanSettings{}, false, nil},
-		"asked, no budget": {&pb.DayPlanSettings{Asked: true}, true, nil},
-		"asked, 2½ hours":  {&pb.DayPlanSettings{Asked: true, DailyMinutes: &minutes}, true, ptr(150)},
+		"none sent":        {nil, false, nil, true, 0},
+		"never asked":      {&pb.DayPlanSettings{ResetEnabled: true}, false, nil, true, 0},
+		"asked, no budget": {&pb.DayPlanSettings{Asked: true, ResetEnabled: true}, true, nil, true, 0},
+		"asked, 2½ hours":  {&pb.DayPlanSettings{Asked: true, DailyMinutes: &minutes, ResetEnabled: true}, true, ptr(150), true, 0},
+		"reset off at 4am": {&pb.DayPlanSettings{ResetEnabled: false, ResetHour: 4}, false, nil, false, 4},
 	} {
 		got, err := toDayPlan(&pb.DayPlan{PlanId: uuid.NewString(), Status: "not_planned", Settings: tc.in})
 		if err != nil {
@@ -107,8 +111,9 @@ func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 		}
 		s := got.Settings
 		if s.Asked != tc.wantAsked || (s.DailyMinutes == nil) != (tc.wantMinutes == nil) ||
-			(s.DailyMinutes != nil && *s.DailyMinutes != *tc.wantMinutes) {
-			t.Fatalf("%s: settings = %+v, want asked %v minutes %v", name, s, tc.wantAsked, tc.wantMinutes)
+			(s.DailyMinutes != nil && *s.DailyMinutes != *tc.wantMinutes) ||
+			s.ResetEnabled != tc.wantReset || s.ResetHour != tc.wantHour {
+			t.Fatalf("%s: settings = %+v, want asked %v minutes %v reset %v at %d", name, s, tc.wantAsked, tc.wantMinutes, tc.wantReset, tc.wantHour)
 		}
 	}
 }

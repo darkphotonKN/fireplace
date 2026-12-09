@@ -402,6 +402,41 @@ func TestMount_DuplicateChecklistRefusesAtTheEdge(t *testing.T) {
 	}
 }
 
+// FS-KK5FT R27: every shape failure of setDayPlanReset is 422
+// VALIDATION_FAILED from the mounted gateway, decided before the handler. The
+// full table is TestSetDayPlanReset_ShapeFailuresAre422AtTheBoundary; this
+// proves the code on a representative of each kind.
+func TestMount_SetDayPlanResetShapeFailuresAreValidationFailed(t *testing.T) {
+	t.Setenv("JWT_SECRET", testSecret)
+	plan := uuid.NewString()
+	for name, body := range map[string]string{
+		"hour 13":          `{"planId":"` + plan + `","enabled":true,"hour":13}`,
+		"hour 4.5":         `{"planId":"` + plan + `","enabled":true,"hour":4.5}`,
+		"missing enabled":  `{"planId":"` + plan + `","hour":4}`,
+		"malformed planId": `{"planId":"nope","enabled":true,"hour":4}`,
+		"unknown member":   `{"planId":"` + plan + `","enabled":true,"hour":4,"minute":30}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPut, "/api/insights/day-plan/reset", strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+token(t))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			buildEngine(fakeProfileClient{user: sampleUser()}).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422: %s", rec.Code, rec.Body.String())
+			}
+			var p problemBody
+			if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+				t.Fatalf("decode problem: %v — %s", err, rec.Body.String())
+			}
+			if p.Code != string(errcode.ValidationFailed) {
+				t.Errorf("code = %q, want %s", p.Code, errcode.ValidationFailed)
+			}
+		})
+	}
+}
+
 // FS-02JBZ §Change: Hours a day, R104, R105: every shape failure of
 // setDayPlanSettings is 422 VALIDATION_FAILED from the mounted gateway, decided
 // before the handler (which, with no plan-access seam here, would answer 403).

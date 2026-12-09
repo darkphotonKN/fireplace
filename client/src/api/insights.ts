@@ -179,6 +179,32 @@ export const setDayPlanSettings = async (
 };
 
 /**
+ * Saves the caller's daily reset for a plan (FS-KK5FT R25, R44), shared by
+ * the generated and the custom day plan: `enabled` starts both fresh each day
+ * at `hour`, a whole local hour 0 (12am) to 12 (12pm); off, a day with nothing
+ * stored carries the latest stored day forward. `hour` is kept while off.
+ * Resolves to the caller's whole `DayPlanSettings`, `asked` unchanged. Saving
+ * NEVER plans or carries (R26): the setting applies from the next read.
+ *
+ * THROWS an `ApiError`. Callers switch on its `code` (ADR-0004):
+ * `NOT_FOUND` (404) means the plan is not the caller's to see;
+ * `VALIDATION_FAILED` (422) means an hour off the range was sent;
+ * anything else, 503 included, is worth retrying.
+ */
+export const setDayPlanReset = async (
+  planId: string,
+  enabled: boolean,
+  hour: number,
+): Promise<DayPlanSettings> => {
+  const { data, error, response } = await api.PUT(
+    "/api/insights/day-plan/reset",
+    { body: { planId, enabled, hour } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+  return data!;
+};
+
+/**
  * The caller's custom day plan for a plan and a browser-local date (FS-QVWTD
  * R14): the entries they added by hand, in add order, or `status: not_planned`
  * with no entries when nothing was added for the date. A read never generates.
