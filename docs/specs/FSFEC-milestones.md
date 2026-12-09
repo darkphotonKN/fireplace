@@ -402,3 +402,193 @@ requirements below, marked *(charter default)*.
 - **AI breakdown of a milestone** ("suggest steps" in the filling state). Belongs to the
   fireplace-ai work on `feat/ai`.
 - **Product tour and landing copy** rewritten around milestones.
+
+## Change: bounded milestone card
+Status: work-order
+Date: 2026-12-10
+
+A milestone card draws every one of its steps, and a step's text is never clamped (only note text
+is, `NOTE_CARD_LINES` in `lib/noteText.ts`). So a card grows without bound as steps pile up, and
+since the grid sizes each row to its tallest card (`grid-cols-cards`, `items-start`), one 30-step
+card leaves holes beside its short neighbours. Most of that growth is done steps. FS-0008 already
+bounds the board (12 cards a page, one `min(80vh,60rem)` cap); this change bounds each card. The
+card becomes a summary of the milestone: its done steps fold into one line, at most five open rows
+show, and the rest is one link away on the milestone's page (FS-043WP), the full workspace. The
+user likes today's card too, so one client flag brings it back unchanged.
+
+Client only: `ChecklistGrid.tsx` and a small pure helper in `client/src/lib`. No API, data model,
+route, paging (FS-0008) or milestone page (FS-043WP) change. R1–R47 stand unchanged; R48–R63 add
+to the grid's card. Decisions marked *(charter default N)* were settled by the owner's charter for
+this run (2026-12-10), each with its reason; where the charter was silent this section chose,
+marked *(spec default)* with its reason. None was run through challenge-me (not challenged); the
+change is cheap to reverse (R49).
+
+### Requirements
+
+#### Which cards, and the flag
+
+- **R48.** A **bounded card** is a milestone card (R1, as `readMilestones` reads it) in grid view
+  that has a milestone page link (`milestoneHref`). Note cards, any top-level item that is not a
+  milestone, and a milestone card given no page link draw as today. *(charter default 1. Reason:
+  the overflow points at the milestone page, and only milestones have one. The no-link case is a
+  spec default: with nothing to point at, folding would hide steps for good. The app always
+  passes the link.)*
+- **R49.** One client **flag**, on by default, turns bounding on. It is a single exported constant
+  in the helper module, and the grid takes an optional override so tests can set either state.
+  With it **off**, every card renders exactly as before this change: every step drawn, no done
+  line, no overflow link, no step clamp. A test pins the off state. *(charter default 11. Reason:
+  keeps today's card one flip away.)*
+
+#### What a bounded card draws
+
+- **R50.** A card's **rows** are the steps it draws today: its children in the grid's input (task
+  and note steps, after the type filter), in plan order. An **open row** is a task step not done,
+  or any note step. *(charter default 3. Reason: notes are never done, so uncounted they would
+  stay unbounded.)*
+- **R51.** The **window** is the first **5** open rows in plan order that are not kept steps
+  (R56). A kept step, open or done, is drawn beside the window and takes no slot in it, so keeping
+  a step can only add a row to the card, never push one off. The window is never re-sorted, by
+  date, done state or recency. *(charter defaults 3 and 4. Reason: drag and Move up/down keep
+  their meaning. Kept steps taking no slot is an amendment found in build: if a kept open step
+  held a slot, unticking it took its slot back and the row its tick had let in left the card, and
+  a Duplicate landing inside the window pushed the window's last row off, both against R57 and
+  charter default 7.)*
+- **R52.** A bounded card draws, in order: the **done line**, then its drawn rows (R55), then the
+  **overflow link**, then the add-step composer as today.
+- **R53.** Done task steps fold into the **done line**, "✓ N done", where N counts the done steps
+  the card does not draw. A done step kept on the card by R56 is drawn, not counted. With N = 0
+  there is no done line. The line is a link to the milestone's page, named "N done steps: open
+  ‹title›" for assistive tech, singular at N = 1 ("1 done step: open ‹title›"). *(charter default 2. Reason: most growth over time is done steps.
+  What N counts is a spec default: a kept step is already visible, struck through, and counting
+  it again would count it twice.)*
+- **R54.** Open rows past the window that are not drawn give the **overflow link**, "+N more →",
+  where N counts them. It links to the milestone's page, named "N more steps: open ‹title›"
+  ("1 more step: open ‹title›" at N = 1). With
+  N = 0 there is no overflow link. It never expands the card inline. *(charter default 5, the
+  user's pick (a). Reason: the card's height limit stays absolute.)*
+- **R55.** The **drawn rows** are the window plus any kept steps (R56), in plan order. A row
+  outside them is not rendered at all, so on the card it has no checkbox, menu or grip.
+- **R56.** A **kept step** is a step ticked, unticked or added on this grid during the visit: by
+  its checkbox, by the card's add-step composer, by the new-milestone composer's filling (R32), or
+  by Duplicate. It stays drawn on its card, struck through when done as today, until the grid
+  unmounts (leaving the plan page, switching to list view, reloading). Paging does not forget it.
+  The memory is in the component only: no storage, no server state. *(charter default 7.
+  Reason: a row vanishing under the cursor reads as a bug and can't be un-clicked. "Until the grid
+  unmounts" is the spec default reading of "until leave or reload".)*
+- **R57.** Because the window counts only open rows that are not kept (R51), ticking a step in
+  the window keeps it (R56) and lets the next hidden open row in, if any: the overflow count drops
+  by one and the card grows by at most one row per tick until it is left. Unticking a kept step
+  leaves it drawn and kept: no row leaves the card, and the overflow count does not go back up. A
+  failed tick reverts as today and the step stays drawn.
+- **R58.** On a bounded card a task step's text **clamps to 2 lines**, line breaks kept and long
+  words wrapping, as the note row does (`NOTE_ROW_LINES`, `clampClass`). Renaming opens today's
+  input holding the full text; after saving, the text clamps again. Note steps keep their existing
+  2-line chip. The milestone's own title is not clamped. *(charter default 6. Reason: the same
+  approach as the note clamp. That it applies to small cards too (R59) is a spec default: the
+  clamp is what bounds one long step, and a step under two lines looks the same either way.)*
+- **R59.** A **small card**, with at most 5 open rows and no done task steps, draws every step with
+  no done line and no overflow link: exactly as today, save a step longer than two lines, which
+  clamps (R58). *(charter default 9.)*
+
+#### Drag and move
+
+- **R60.** On a bounded card only drawn rows can be dragged, and only drawn rows are drop
+  targets: the steps' sortable set is the drawn ids. A drop reorders the whole set as today
+  (FS-0009): the step lands beside its drop target, and hidden steps keep their places relative
+  to each other. Reordering among hidden steps happens on the milestone page. Dragging cards among
+  cards is unchanged. *(charter default 8.)*
+- **R61.** Move up and Move down keep their meaning over the whole set of siblings (`moveProps`,
+  unchanged). Moving a step past the window's edge can move it into the hidden part; moving is not
+  a touch under R56, so it goes. *(Scoping edge, accepted. Reason: consistent with charter
+  default 4.)*
+
+#### Unchanged, and bounds
+
+- **R62.** Unchanged on a bounded card: chevron collapse (a collapsed card draws no steps, no done
+  line and no overflow link, as today), the meter (done/total over **all** task steps, folded and
+  hidden ones included), the completion nudge (R10–R14), the add-step composer (R45), the trace
+  (R33), the card's menu and its Open link. A card whose task steps are all done draws the done
+  line, any note rows, a full meter and the nudge. *(charter default 10.)*
+- **R63.** The change is client only, in `ChecklistGrid.tsx` and a pure helper in `client/src/lib`
+  that, given a card's rows and its kept ids, returns the folded done count, the drawn rows and the
+  overflow count. The list view, the archived view, the day plan, the milestone page, board paging
+  (FS-0008 R25–R32) and every request are unchanged.
+
+### Acceptance Criteria
+
+- [ ] With the flag on, a milestone with 14 done and 8 open task steps draws "✓ 14 done", the
+      first 5 open steps in plan order, and "+3 more →", above the add-step composer.
+- [ ] The done line and the overflow link both go to `/plan/‹planId›/m/‹milestoneId›`, with
+      accessible names "14 done steps: open ‹title›" and "3 more steps: open ‹title›".
+- [ ] Note steps count as open rows: a milestone with 3 open tasks and 4 notes, interleaved,
+      draws the first 5 of those 7 rows in plan order and "+2 more →".
+- [ ] A small card (≤5 open rows, nothing done) draws every step, with no done line and no
+      overflow link.
+- [ ] A milestone with done steps and ≤5 open rows draws the done line and no overflow link; with
+      >5 open rows and nothing done, the overflow link and no done line.
+- [ ] Note cards, and a milestone card without `milestoneHref`, draw every step as today.
+- [ ] Ticking a step in the window leaves it drawn, struck through; the next open row appears and
+      "+N more" drops by one. Unticking it leaves it drawn, the row that joined stays, and
+      "+N more" does not go back up.
+- [ ] A step duplicated inside the window is drawn after its source and no drawn row leaves the
+      card; "+N more" is unchanged.
+- [ ] At N = 1 the accessible names are singular: "1 done step: open ‹title›" and
+      "1 more step: open ‹title›".
+- [ ] A step added by the card's "+ add step" to a card with 5 open rows already is drawn, and the
+      overflow count does not include it. The same holds for a step added by the new-milestone
+      composer's filling and for a duplicated step.
+- [ ] Kept steps stay drawn after paging away and back; after the grid remounts (reload, or list
+      view and back) they fold or hide again by R51–R54.
+- [ ] Hidden steps render no checkbox, menu or grip; the card's step sortable set holds only the
+      drawn ids.
+- [ ] A step's text longer than two lines is clamped on the card; Rename shows the full text in
+      the input.
+- [ ] The meter still counts every task step, folded and hidden ones included.
+- [ ] A collapsed card draws no done line and no overflow link.
+- [ ] A milestone whose task steps are all done draws the done line, a full meter and the nudge.
+- [ ] With the flag off, a 14-done/8-open milestone draws all 22 steps, no done line, no overflow
+      link and no step clamp: the card's markup matches today's (pinned by a test).
+- [ ] The helper is pure and unit-tested: open rows, window, kept ids, folded count, overflow
+      count.
+- [ ] No request, route or other view changes; the list view is unchanged.
+- [ ] Client test suite, lint and build pass.
+
+### Edge States
+
+| Situation | Behavior |
+| --- | --- |
+| No steps | As today: date chip, add-step composer (R59). |
+| ≤5 open rows, nothing done | As today, step clamp aside (R59). |
+| All task steps done, no notes | Done line, no rows, full meter, nudge (R62). |
+| All task steps done, 7 notes | Done line, first 5 notes, "+2 more →", nudge. |
+| Only note steps, 8 of them | No meter (as today, "8 notes"), first 5 notes, "+3 more →". |
+| Closed milestone (R8) with open steps | Bounded as any other, faded as today. |
+| Step ticked in the window | Kept, struck through; next open row joins; overflow drops by one (R57). |
+| Kept step unticked again | Stays drawn and kept; no row leaves, overflow stays (R51, R57). |
+| Duplicate lands inside the window | Copy kept and drawn; no row leaves; overflow unchanged (R51). |
+| Tick fails | Reverts as today; the step stays drawn (R57). |
+| Step added to a full card | Kept and drawn; not in the overflow count (R56). |
+| Add fails | No step, nothing kept; today's error. |
+| Drawn step deleted or archived | It goes; the next hidden open row joins the window. |
+| Drawn step converted to a note, or a note to a task | Still an open row; no jump. |
+| Drawn step outdented | It leaves the card as today; the next open row joins. |
+| Move down from the window's last row | Swaps with a hidden step and leaves the card (R61). |
+| Drag onto a drawn step | Reorders the whole set; hidden steps keep their relative order (R60). |
+| Checklist filter on | Note steps are not in the input, so not rows; tasks bound as above. |
+| Traced milestone filling past 5 open rows | Each new step is kept and drawn (R56). |
+| Paging away and back | Kept steps still drawn (R56). |
+| Reload, or list view and back | Kept steps forgotten; done ones fold, extra open ones hide. |
+| Step with a date chip and long text | Text clamps to 2 lines, chip beside it as today. |
+| Flag off | Today's card, unchanged in every row (R49). |
+
+### Out of Scope
+
+- The list view, the archived view, the day plan and the dashboard.
+- The milestone page (FS-043WP): it already shows every step and is where hidden steps are worked.
+- Board paging and height (FS-0008 R25–R32).
+- Expanding a card inline, a per-card pager or scroll, masonry and virtualization (rejected in
+  scoping: scroll inside scroll, controls on every card, reading order and drag).
+- Remembering kept steps across reloads, or any stored per-card state.
+- Clamping the milestone's own title.
+- A per-user setting for the cap or the flag; the flag is a code constant.
+- Any API, gRPC, data or route change.
