@@ -9,12 +9,13 @@ import {
   type ResolvedEntry,
 } from '@/lib/dayPlan';
 import { cn } from '@/lib/utils';
+import { HoursSettings, type HoursAnswer } from '@/components/DayPlanHours';
 import {
-  HoursSettings,
   QUIET_CARD,
   SettingsCog,
-  type HoursAnswer,
-} from '@/components/DayPlanHours';
+  SettingsView,
+} from '@/components/DayPlanSettings';
+import { DailyResetSettings } from '@/components/DayPlanReset';
 import { DayProgress, EntryRow, GROUP_CARD } from '@/components/DayPlanRows';
 import DayPlanPicker from '@/components/DayPlanPicker';
 import { FireIntelligence } from '@/components/FireIntelligence';
@@ -43,8 +44,9 @@ import { usePlanSwitch } from '@/components/usePlanSwitch';
  * offers that separately (R77) and goes away on its own.
  *
  * Hours a day (§Change: Hours a day) is split out into `DayPlanHours`: the
- * one save the first ask and the cog share, the cog's queue, and its view.
- * The first ask's view stays here.
+ * one save the first ask and the cog share, and the cog's row. The cog, its
+ * view and the save queue are `DayPlanSettings`'; the Daily reset block is
+ * `DayPlanReset`'. The first ask's view stays here.
  */
 
 /** The key Today's moves used, so a hidden section stays hidden (R72). */
@@ -67,8 +69,12 @@ export default function DayPlanSection({ planId }: { planId: string }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   // Cook up my day was pressed on a plan never asked its hours (S4).
   const [asking, setAsking] = useState(false);
-  // The cog's settings view, in place of the body (R116).
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // The cog's settings view, in place of the body (R116), and the view it
+  // was opened from: My day's holds only the Daily reset block (FS-KK5FT
+  // R39). Kept from the open, so a save that moves the day doesn't swap it.
+  const [settingsFrom, setSettingsFrom] = useState<DayPlanView | null>(null);
+  const settingsOpen = settingsFrom !== null;
+  const closeSettings = () => setSettingsFrom(null);
   const planSwitch = usePlanSwitch();
   const plans = useDayPlans(planId, {
     // A new day (or plan) starts from its own default view.
@@ -101,7 +107,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
 
   const toggleShown = () => {
     plans.dropAsk();
-    setSettingsOpen(false);
+    closeSettings();
     setPickerOpen(false);
     const next = !shown;
     setShown(next);
@@ -194,14 +200,16 @@ export default function DayPlanSection({ planId }: { planId: string }) {
           {extras && view && (isPlanned || hasMyDay) && (
             <PlanSwitch view={view} onPick={pick} />
           )}
-          {/* Hours belong to FireIntelligence: not on My day (R29). */}
-          {extras && view !== 'myDay' && (
+          {/* In every view (FS-KK5FT R38); what it holds depends on the
+              view (R39). */}
+          {extras && (
             <SettingsCog
               onOpen={() => {
                 plans.dropAsk();
                 setPickerOpen(false);
                 plans.hours.clearFailed();
-                setSettingsOpen(true);
+                plans.dailyReset.clearFailed();
+                setSettingsFrom(view ?? 'fireIntelligence');
               }}
             />
           )}
@@ -216,12 +224,21 @@ export default function DayPlanSection({ planId }: { planId: string }) {
       </div>
 
       {inSettings && dayPlan ? (
-        <HoursSettings
-          minutes={plans.hours.readout(dayPlan.settings)}
-          failed={plans.hours.failed}
-          onChange={plans.hours.save}
-          onBack={() => setSettingsOpen(false)}
-        />
+        <SettingsView onBack={closeSettings}>
+          {/* Hours belong to FireIntelligence: not on My day (FS-QVWTD R29). */}
+          {settingsFrom !== 'myDay' && (
+            <HoursSettings
+              minutes={plans.hours.readout(dayPlan.settings)}
+              failed={plans.hours.failed}
+              onChange={plans.hours.save}
+            />
+          )}
+          <DailyResetSettings
+            reset={plans.dailyReset.readout(dayPlan.settings)}
+            failed={plans.dailyReset.failed}
+            onChange={plans.dailyReset.save}
+          />
+        </SettingsView>
       ) : shown && (
         <div className="space-y-4">
           {error && (
@@ -237,7 +254,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
               Couldn&apos;t load the day plan.
               <button
                 type="button"
-                onClick={plans.load}
+                onClick={plans.reload}
                 className="underline-offset-4 hover:underline hover:text-foreground"
               >
                 Try again

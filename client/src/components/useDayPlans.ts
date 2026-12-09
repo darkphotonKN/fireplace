@@ -24,19 +24,24 @@ import {
 import { readMilestones } from '@/lib/milestones';
 import {
   mergeAddedEntries,
+  planDate,
+  resetOf,
   resolveDayPlan,
   resolveMyDay,
   restoreEntry,
+  sameReset,
   toggled,
+  type DailyReset,
   type ResolvedEntry,
 } from '@/lib/dayPlan';
 import { announcePlanItemsChanged } from '@/lib/planItemsChanged';
-import { toDateOnly } from '@/lib/itemDates';
 import {
   saveHours,
   useHoursSaver,
   type HoursAnswer,
 } from '@/components/DayPlanHours';
+import { useResetSaver } from '@/components/DayPlanReset';
+import { useDailyReset } from '@/components/useDailyReset';
 import type { DoneAsk } from '@/components/DayPlanRows';
 
 /**
@@ -58,9 +63,13 @@ import type { DoneAsk } from '@/components/DayPlanRows';
  * both plans' rows for one item move and wait together (R32). Every response
  * that can land late is guarded: a read or draw yields to a newer one, and an
  * add to My day yields to the day moving on and to what this tab did since.
+ *
+ * The day both plans belong to is the plan date under the plan's daily reset
+ * (FS-KK5FT R33–R36), held by `useDailyReset`: cached per plan so the first
+ * read picks it, taken from every read, draw and save, and rolled over by
+ * its timer at the next boundary as well as on focus, a tab switch and
+ * before a draw. The Daily reset block's saves land here too (R41, R42).
  */
-
-const localDay = (): string => toDateOnly(new Date())!;
 
 /** `gone` is a 404 (R70): the page's own "not here" state applies. */
 export type DayPlansStatus = 'loading' | 'ready' | 'failed' | 'gone';
@@ -136,7 +145,7 @@ export function useDayPlans(
 
   // The date the day plan on screen belongs to, and a counter so a read that
   // lost a race never writes over a newer one.
-  const dayRef = useRef<string>(localDay());
+  const dayRef = useRef<string>('');
   const readRef = useRef(0);
   // My day's entries removed this day: an add's response read before the
   // remove reached the server must not bring one back (FS-QVWTD R35).
@@ -144,55 +153,171 @@ export function useDayPlans(
   // The items as they stand, for a callback that outlives its render.
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  // Both plans as they stand, likewise.
+  const plansRef = useRef([dayPlan, customPlan] as const);
+  plansRef.current = [dayPlan, customPlan];
   const onNewDayRef = useRef(onNewDay);
   onNewDayRef.current = onNewDay;
   // The plan the card shows now: an add for one it showed before is dropped.
   const planRef = useRef(planId);
   planRef.current = planId;
 
-  // Both plans and the items together: an entry can't be judged without the
-  // items, and the two plans share ticks, so one failure fails the whole card
-  // (FS-QVWTD R24, S10).
-  const load = useCallback(async () => {
-    const read = ++readRef.current;
-    const day = localDay();
-    dayRef.current = day;
-    setStatus('loading');
-    try {
-      const [nextPlan, nextCustom, nextItems] = await Promise.all([
+  // The daily reset the card picks its day by (FS-KK5FT R33–R36). At its
+  // boundary a visible page starts the new day; on a hidden one the
+  // visibility check below does, when the user comes back. The callback only
+  // runs when the timer fires, after this render has defined `startDay`.
+  const daily = useDailyReset(planId, {
+    onBoundary: () => {
+      if (
+        document.visibilityState !== 'hidden' &&
+        daily.today() !== dayRef.current
+      ) {
+        startDay();
+      }
+    },
+  });
+
+  // The one way settings reach the card, from a read, a draw or a save: the
+  // day plan on screen carries them and the daily reset follows them, so the
+  // two never disagree (FS-KK5FT R35, R42; R114). With `plan`, that plan is
+  // shown carrying them. Returns the reset they hold.
+  const adoptSettings = useCallback(
+    (settings: DayPlanSettings, plan?: DayPlan): DailyReset => {
+      setDayPlan((prev) => {
+        const shown = plan ?? prev;
+        return shown && { ...shown, settings };
+      });
+      return daily.adopt(settings);
+    },
+    [daily]
+  );
+
+  // The settings this tab saved last, and how many saves there have been. A
+  // read or a draw takes the settings when it starts, so one that a save
+  // overtook would bring the older ones back: the newer save wins when it
+  // lands (R114; FS-KK5FT R35, R42).
+  const savedRef = useRef<{ count: number; settings: DayPlanSettings | null }>(
+    { count: 0, settings: null }
+  );
+  // What a read or draw that started after `savesBefore` saves brought back,
+  // unless a save landed meanwhile: then what that save stored.
+  const latest = useCallback(
+    (served: DayPlanSettings, savesBefore: number): DayPlanSettings => {
+      const saved = savedRef.current;
+      return saved.count !== savesBefore && saved.settings
+        ? saved.settings
+        : served;
+    },
+    []
+  );
+
+  // Both plans and the items for one date, together: an entry can't be
+  // judged without the items, and the two plans share ticks, so one failure
+  // fails the whole card (FS-QVWTD R24, S10).
+  const readPlans = useCallback(
+    (day: string) =>
+      Promise.all([
         getDayPlan(planId, day),
         getCustomDayPlan(planId, day),
         fetchChecklist(planId, 'longterm'),
-      ]);
-      if (read !== readRef.current) return;
-      setDayPlan(nextPlan);
-      setCustomPlan(nextCustom);
-      setItems(nextItems);
-      setStatus('ready');
-    } catch (err) {
-      if (read !== readRef.current) return;
-      if (err instanceof ApiError && err.status === 404) {
-        setStatus('gone');
-        return;
-      }
-      // Quiet by design (R71): out-of-range dates and 503s land here too.
-      console.error('Failed to load the day plan:', err);
-      setStatus('failed');
-    }
-  }, [planId]);
+      ]),
+    [planId]
+  );
 
-  // A fresh read without the skeleton, for when the day plan on screen turned
-  // out stale (R79). It yields to any read or draw started meanwhile.
+  // The day under the reset the card holds, read with the skeleton or
+  // without it (a save's re-read keeps the card, and its settings view, in
+  // place). When the read's setting gives another date, that date is read at
+  // once instead, once: the second read's setting is only adopted (R35).
+  const readDay = useCallback(
+    async (skeleton: boolean) => {
+      const read = ++readRef.current;
+      const savesBefore = savedRef.current.count;
+      const held = daily.current();
+      let day = planDate(held, new Date());
+      dayRef.current = day;
+      if (skeleton) setStatus('loading');
+      try {
+        let next = await readPlans(day);
+        if (read !== readRef.current) return;
+        let settings = latest(next[0].settings, savesBefore);
+        const served = adoptSettings(settings);
+        const servedDay = planDate(served, new Date());
+        if (!sameReset(served, held) && servedDay !== day) {
+          day = servedDay;
+          dayRef.current = day;
+          next = await readPlans(day);
+          if (read !== readRef.current) return;
+          settings = latest(next[0].settings, savesBefore);
+        }
+        const [nextPlan, nextCustom, nextItems] = next;
+        adoptSettings(settings, nextPlan);
+        setCustomPlan(nextCustom);
+        setItems(nextItems);
+        setStatus('ready');
+      } catch (err) {
+        if (read !== readRef.current) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setStatus('gone');
+          return;
+        }
+        // Quiet by design (R71): out-of-range dates and 503s land here too.
+        console.error('Failed to load the day plan:', err);
+        setStatus('failed');
+      }
+    },
+    [daily, readPlans, latest, adoptSettings]
+  );
+
+  // "Also mark done?" goes away on its own (S12).
+  useEffect(() => {
+    if (!ask) return;
+    const timer = setTimeout(() => setAsk(null), ASK_MS);
+    return () => clearTimeout(timer);
+  }, [ask]);
+
+  // A new day (or plan) starts clean: what was dismissed, added or removed
+  // belonged to the day plan it was done to. `startDayQuietly` reads it
+  // without the skeleton.
+  const beginDay = useCallback(
+    (skeleton: boolean) => {
+      removedRef.current = new Set();
+      setDismissed(new Set());
+      setAdded(new Map());
+      setRemoveFailed(false);
+      setAsk(null);
+      setNotice(null);
+      setError(null);
+      onNewDayRef.current();
+      readDay(skeleton);
+    },
+    [readDay]
+  );
+  const startDay = useCallback(() => beginDay(true), [beginDay]);
+  const startDayQuietly = useCallback(() => beginDay(false), [beginDay]);
+
+  // A plan's first read takes its day from the plan's cached reset (R34).
+  useEffect(() => {
+    startDay();
+  }, [startDay]);
+
+  // A fresh read of the same day without the skeleton, for when the day plan
+  // on screen turned out stale (R79). It yields to any read or draw started
+  // meanwhile, and to the day moving on. A setting that gives another date
+  // (changed on another device) starts that day instead (R35).
   const refresh = useCallback(async () => {
     const read = readRef.current;
+    const day = dayRef.current;
+    const savesBefore = savedRef.current.count;
     try {
-      const [nextPlan, nextCustom, nextItems] = await Promise.all([
-        getDayPlan(planId, dayRef.current),
-        getCustomDayPlan(planId, dayRef.current),
-        fetchChecklist(planId, 'longterm'),
-      ]);
-      if (read !== readRef.current) return;
-      setDayPlan(nextPlan);
+      const [nextPlan, nextCustom, nextItems] = await readPlans(day);
+      if (read !== readRef.current || day !== dayRef.current) return;
+      const settings = latest(nextPlan.settings, savesBefore);
+      if (planDate(resetOf(settings), new Date()) !== day) {
+        adoptSettings(settings);
+        startDayQuietly();
+        return;
+      }
+      adoptSettings(settings, nextPlan);
       // A Remove made while this read was in flight stays (R35).
       setCustomPlan({
         ...nextCustom,
@@ -203,42 +328,17 @@ export function useDayPlans(
       // Keep what is on screen; the next return to the page reads again.
       console.error('Failed to re-read the day plan:', err);
     }
-  }, [planId]);
+  }, [readPlans, latest, adoptSettings, startDayQuietly]);
 
-  // "Also mark done?" goes away on its own (S12).
-  useEffect(() => {
-    if (!ask) return;
-    const timer = setTimeout(() => setAsk(null), ASK_MS);
-    return () => clearTimeout(timer);
-  }, [ask]);
-
-  // A new day (or plan) starts clean: what was dismissed, added or removed
-  // belonged to the day plan it was done to.
-  const startDay = useCallback(() => {
-    removedRef.current = new Set();
-    setDismissed(new Set());
-    setAdded(new Map());
-    setRemoveFailed(false);
-    setAsk(null);
-    setNotice(null);
-    setError(null);
-    onNewDayRef.current();
-    load();
-  }, [load]);
-
-  useEffect(() => {
-    startDay();
-  }, [startDay]);
-
-  // Coming back to the page: a new local day reads that day's plan (R64); the
-  // same day re-reads the items only, so an item finished elsewhere renders
-  // done. Focus and visibilitychange both fire on a tab switch; one read
-  // covers both.
+  // Coming back to the page: a new plan date (the daily reset's, FS-KK5FT
+  // R36) reads that day's plan (R64); the same day re-reads the items only,
+  // so an item finished elsewhere renders done. Focus and visibilitychange
+  // both fire on a tab switch; one read covers both.
   useEffect(() => {
     let inFlight = false;
     const reread = async () => {
       if (document.visibilityState === 'hidden' || inFlight) return;
-      if (localDay() !== dayRef.current) {
+      if (daily.today() !== dayRef.current) {
         startDay();
         return;
       }
@@ -259,7 +359,7 @@ export function useDayPlans(
       window.removeEventListener('focus', reread);
       document.removeEventListener('visibilitychange', reread);
     };
-  }, [planId, startDay]);
+  }, [planId, startDay, daily]);
 
   const groups = useMemo(
     () =>
@@ -489,8 +589,8 @@ export function useDayPlans(
   };
 
   // The picker added a to-do: the plan it returned is My day now (R35), as
-  // of when the server took the add. A response for a day (past local
-  // midnight) or a plan the card has left is dropped. Otherwise what this
+  // of when the server took the add. A response for a day (past the
+  // day's turn, FS-KK5FT R36) or a plan the card has left is dropped. Otherwise what this
   // tab did to My day since wins: a remove or a tick made while the add was
   // in flight stays. A to-do made in the middle card since the last read
   // isn't among the items yet, and an entry with no item would read as
@@ -541,23 +641,19 @@ export function useDayPlans(
     }
   };
 
-  // The settings this tab saved last, and how many saves there have been. A
-  // draw reads the settings when it starts, so one that a save overtook would
-  // bring the older ones back: the newer save wins when it lands (R114).
-  const savedRef = useRef<{ count: number; settings: DayPlanSettings | null }>(
-    { count: 0, settings: null }
-  );
-  const settingsSaved = (settings: DayPlanSettings) => {
+  // A save landed, from the first ask, the hours or the daily reset: what it
+  // stored is the card's, and newer than any read or draw in flight.
+  const settingsSaved = (settings: DayPlanSettings): DailyReset => {
     savedRef.current = { count: savedRef.current.count + 1, settings };
-    setDayPlan((prev) => prev && { ...prev, settings });
+    return adoptSettings(settings);
   };
 
   // Takes the planning state if a draw can start now, and returns the read
-  // it owns; null if not. Past local midnight the plan on screen is
+  // it owns; null if not. Past the day's turn (FS-KK5FT R36) the plan on screen is
   // yesterday's, and today's is a read, not a redraw of the old one.
   const startPlanning = (): number | null => {
     if (!dayPlan || planning || dayPlan.refreshesRemaining <= 0) return null;
-    if (localDay() !== dayRef.current) {
+    if (daily.today() !== dayRef.current) {
       startDay();
       return null;
     }
@@ -593,12 +689,7 @@ export function useDayPlans(
         setAdded((prev) => keepOnlyKeys(prev, kept));
         setDismissed((prev) => keepOnly(prev, kept));
       }
-      const saved = savedRef.current;
-      setDayPlan(
-        saved.count !== savesBefore && saved.settings
-          ? { ...next, settings: saved.settings }
-          : next
-      );
+      adoptSettings(latest(next.settings, savesBefore), next);
       return true;
     } catch (err) {
       if (read !== readRef.current) return false;
@@ -665,6 +756,29 @@ export function useDayPlans(
     onGone: () => setStatus('gone'), // R70
   });
 
+  // A saved daily reset (FS-KK5FT R42): the card's settings, the cache and
+  // the timer follow it. A new plan date is read at once. Turning the reset
+  // off while a plan on screen is `not_planned` reads the same date again,
+  // so the carry shows now; otherwise the plans on screen stay (D7).
+  const resetSaved = (settings: DayPlanSettings) => {
+    const wasOn = daily.current().enabled;
+    const reset = settingsSaved(settings);
+    if (planDate(reset, new Date()) !== dayRef.current) {
+      startDayQuietly();
+    } else if (
+      wasOn &&
+      !reset.enabled &&
+      plansRef.current.some((p) => p?.status === 'not_planned')
+    ) {
+      refresh();
+    }
+  };
+  const dailyReset = useResetSaver({
+    planId,
+    onSaved: resetSaved,
+    onGone: () => setStatus('gone'), // R41, R70
+  });
+
   return {
     status,
     dayPlan,
@@ -682,8 +796,11 @@ export function useDayPlans(
     ask,
     removeFailed,
     hours,
+    /** The Daily reset block's saves, from either cog (FS-KK5FT R41). */
+    dailyReset,
     rowState,
-    load,
+    /** Reads the day again, with the skeleton: the failed read's Try again. */
+    reload: startDay,
     plan,
     answerAndPlan,
     retryAnswer,
