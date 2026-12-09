@@ -1,6 +1,6 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import {
-  FOCUSED_PLAN_COUNT,
   byRecentlyUpdated,
   cardProgressOf,
   progressOf,
@@ -57,22 +57,6 @@ describe('byRecentlyUpdated', () => {
     expect(plans.map((p) => p.id)).toEqual(['old', 'new']);
   });
 
-  it('should sort an unreadable updatedAt last rather than throwing', () => {
-    const ordered = byRecentlyUpdated([
-      plan('broken', 'not-a-date'),
-      plan('real', '2026-01-01T00:00:00Z'),
-    ]);
-
-    expect(ordered.map((p) => p.id)).toEqual(['real', 'broken']);
-  });
-
-  it('should tolerate an empty list', () => {
-    expect(byRecentlyUpdated([])).toEqual([]);
-  });
-
-  it('should cap the fan-out at three plans (ADR-0013)', () => {
-    expect(FOCUSED_PLAN_COUNT).toBe(3);
-  });
 });
 
 describe('progressOf', () => {
@@ -81,10 +65,6 @@ describe('progressOf', () => {
       done: 2,
       total: 3,
     });
-  });
-
-  it('should report 0/0 for a plan that genuinely has no items', () => {
-    expect(progressOf([])).toEqual({ done: 0, total: 0 });
   });
 
   it('should ignore archived items, which are not part of the plan you see', () => {

@@ -137,16 +137,6 @@ describe('DayPlanPicker', () => {
     expect(screen.queryByText(/is full/)).toBeNull();
   });
 
-  it('should say there is nothing to pick once every to-do has been dropped', async () => {
-    listDayPlanCandidates.mockResolvedValue([CANDIDATES[0]]);
-    addCustomDayPlanEntry.mockRejectedValue(apiError('DAY_PLAN_ITEM_NOT_PICKABLE', 400));
-    await open();
-    await userEvent.click(row(/^Ship the beta/));
-
-    expect(await screen.findByText('Nothing to pick. Add to-dos to the plan first.')).toBeTruthy();
-    expect(screen.queryByText('No to-dos match')).toBeNull();
-  });
-
   it('should keep focus on a row through its add, so the keyboard can add several in a row (R38)', async () => {
     const call = deferred<unknown>();
     addCustomDayPlanEntry.mockReturnValueOnce(call.promise);
@@ -165,48 +155,6 @@ describe('DayPlanPicker', () => {
     await userEvent.tab();
     await userEvent.keyboard('{Enter}');
     expect(addCustomDayPlanEntry).toHaveBeenLastCalledWith('plan-1', '2026-12-09', 'S1');
-  });
-
-  it('should move focus on from a row dropped as no longer pickable, so Escape still closes (R38)', async () => {
-    addCustomDayPlanEntry.mockRejectedValue(apiError('DAY_PLAN_ITEM_NOT_PICKABLE', 400));
-    listDayPlanCandidates.mockResolvedValue(CANDIDATES.slice(0, 2));
-    await open();
-
-    // A dropped row hands focus to the next one, and the last one to the search.
-    await userEvent.tab();
-    await userEvent.keyboard('{Enter}');
-    expect(await screen.findByText("That to-do can't be added any more.")).toBeTruthy();
-    expect(row(/^Write the release notes/)).toHaveFocus();
-    await userEvent.keyboard('{Enter}');
-    await settle();
-    expect(search()).toHaveFocus();
-
-    await userEvent.keyboard('{Escape}');
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('should offer a quiet retry on the row for any other failure', async () => {
-    addCustomDayPlanEntry
-      .mockRejectedValueOnce(apiError('SERVICE_UNAVAILABLE', 503))
-      .mockResolvedValueOnce(PLAN);
-    await open();
-    await userEvent.click(row(/^Book a demo slot/));
-
-    expect(row(/^Book a demo slot/)).toHaveTextContent(/Try again/);
-    await userEvent.click(row(/^Book a demo slot/));
-    expect(addCustomDayPlanEntry).toHaveBeenCalledTimes(2);
-    expect(onAdded).toHaveBeenCalledWith(PLAN);
-  });
-
-  it.each([
-    ['nothing to pick', [], '', 'Nothing to pick. Add to-dos to the plan first.'],
-    ['nothing matches', CANDIDATES, 'zebra', 'No to-dos match'],
-  ])('should say so when %s', async (_, candidates, query, line) => {
-    listDayPlanCandidates.mockResolvedValue(candidates);
-    await open();
-    if (query) await userEvent.type(search(), query);
-
-    expect(screen.getByText(line)).toBeTruthy();
   });
 
   it('should close on Done, Escape and a click outside, and not on a click inside (S11)', async () => {

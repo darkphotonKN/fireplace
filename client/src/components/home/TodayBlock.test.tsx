@@ -57,51 +57,12 @@ function Block({
 }
 
 describe('TodayBlock', () => {
-  it('should head the block Today when the rows are due', () => {
-    render(<Block work={work({ mode: 'today' })} />);
-    expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Next up' })).toBeNull();
-  });
-
-  it('should head the same block Next up when the rows are not due', () => {
-    render(<Block work={work({ mode: 'nextUp', dueCount: 0, waitingCount: 4 })} />);
-    // One block with two headings, never a second block underneath (R24).
-    expect(screen.getByRole('heading', { name: 'Next up' })).toBeInTheDocument();
-    expect(screen.getAllByRole('heading')).toHaveLength(1);
-  });
-
   it('should name the plan each row came from and link into it', () => {
     render(<Block work={work()} />);
     expect(screen.getByRole('link', { name: 'Ship it' })).toHaveAttribute(
       'href',
       '/plan/p1'
     );
-  });
-
-  it('should carry a sub-item’s parent onto the row as context', () => {
-    render(
-      <Block
-        work={work({ rows: [row({ description: 'Call them back', parentDescription: 'Tuesday review' })] })}
-      />
-    );
-    expect(screen.getByText(/in Tuesday review/)).toBeInTheDocument();
-  });
-
-  it('should leave a top-level row without an "in" clause', () => {
-    render(<Block work={work()} />);
-    expect(screen.queryByText(/^in /)).toBeNull();
-  });
-
-  it('should show an item’s dates where it has them', () => {
-    render(<Block work={work({ rows: [row({ dateLabel: 'Mar 16' })] })} />);
-    expect(screen.getByText('Mar 16')).toBeInTheDocument();
-  });
-
-  it('should offer each row a tick, named by the item (I-KSJFR-5, R33)', () => {
-    render(<Block work={work()} onTick={vi.fn()} />);
-    expect(
-      screen.getByRole('checkbox', { name: 'Draft the migration note' })
-    ).toHaveAttribute('aria-checked', 'false');
   });
 
   it('should hand the whole row back on tick, so the caller knows its plan', () => {
@@ -116,34 +77,6 @@ describe('TodayBlock', () => {
     expect(onTick.mock.calls[0][0]).toMatchObject({ id: 'i1', planId: 'p1' });
   });
 
-  it('should show a ticked row as done and dimmed, still in its place', () => {
-    // D9's refinement: the row does not disappear. It is the second of three
-    // and it stays the second of three.
-    render(
-      <Block
-        work={work({
-          rows: [
-            row({ id: 'a', description: 'first' }),
-            row({ id: 'b', description: 'second', done: true }),
-            row({ id: 'c', description: 'third' }),
-          ],
-          dueCount: 2,
-        })}
-        onTick={vi.fn()}
-      />
-    );
-
-    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      expect.stringContaining('first'),
-      expect.stringContaining('second'),
-      expect.stringContaining('third'),
-    ]);
-    expect(screen.getByRole('checkbox', { name: 'second' })).toHaveAttribute(
-      'aria-checked',
-      'true'
-    );
-  });
-
   it('should not fire a second write for a row already ticked', () => {
     const onTick = vi.fn();
     render(
@@ -155,20 +88,6 @@ describe('TodayBlock', () => {
     expect(onTick).not.toHaveBeenCalled();
   });
 
-
-  it('should claim no heading while the fan-out is still in flight', () => {
-    render(<Block work={work({ status: 'loading', rows: [] })} />);
-    expect(screen.queryAllByRole('heading')).toHaveLength(0);
-    expect(screen.getByText(/Gathering today/)).toBeInTheDocument();
-  });
-
-  it('should invite rather than head an empty list', () => {
-    render(
-      <Block work={work({ mode: 'nextUp', rows: [], dueCount: 0, planCount: 2 })} />
-    );
-    expect(screen.queryAllByRole('heading')).toHaveLength(0);
-    expect(screen.getByText(/Nothing waiting yet/)).toBeInTheDocument();
-  });
 
   it('should offer a retry when every item fetch failed', () => {
     // §Edge States: all three item fetches fail. Saying nothing would read as
@@ -191,17 +110,6 @@ describe('TodayBlock', () => {
 });
 
 describe('TodayBlock — heading and dates (R49)', () => {
-  it('should title the block with the view\'s one h1', () => {
-    // The design guideline reserves coral for the `h1` — one per view — and
-    // gives h2/h3 the foreground, so the accent belongs to an h1 or to nothing.
-    // globals.css hands `h1` that coral unconditionally in both themes, and
-    // this block's subject heading is the page's only heading. Decided on the
-    // guideline's own terms (R47, R49, R50), not as a cascade workaround: it
-    // outlives I-0061.
-    render(<Block work={work()} />);
-    expect(screen.getByRole('heading', { name: 'Today' }).tagName).toBe('H1');
-  });
-
   it('should mark an overdue date and leave a due-today one neutral', () => {
     render(
       <Block

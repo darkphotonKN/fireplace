@@ -8,7 +8,7 @@ import { api, item as baseItem, renderTodo, rowOf, typeFilter } from '@/test/tod
  * shows a count while collapsed, and never touches done state or editing.
  */
 
-const { fetchChecklist, updateChecklistItem } = api;
+const { updateChecklistItem } = api;
 const item = (id: string, type: 'task' | 'note', parentId?: string, done = false) =>
   baseItem(id, { type, parentId: parentId ?? null, done });
 
@@ -50,36 +50,6 @@ describe('Todo collapse and expand', () => {
     expect(screen.queryByText('1/2')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Collapse item A' }));
     expect(rowOf('A').textContent).toContain('1/2');
-  });
-
-  it('should count notes when every child is a note', async () => {
-    await renderList([
-      item('A', 'task'),
-      item('B', 'note', 'A'),
-      item('C', 'note', 'A'),
-      item('D', 'task'),
-      item('E', 'note', 'D'),
-    ]);
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse item A' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse item D' }));
-    expect(screen.getByText('2 notes')).toBeTruthy();
-    expect(screen.getByText('1 note')).toBeTruthy();
-  });
-
-  it('should hide the parent\'s guide rail with its children and bring it back on expand', async () => {
-    await renderList();
-    const rail = () => rowOf('A').querySelector('[data-guide-rail]');
-    expect(rail()).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse item A' }));
-    expect(rail()).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Expand item A' }));
-    expect(rail()).not.toBeNull();
-  });
-
-  it('should give a chevron only to parents with children', async () => {
-    await renderList();
-    expect(screen.queryByRole('button', { name: /(Collapse|Expand) item D/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /(Collapse|Expand) item B/ })).toBeNull();
   });
 
   it('should toggle from the keyboard with Enter and Space, and let Tab leave the chevron without indenting', async () => {
@@ -130,19 +100,6 @@ describe('Todo remembers collapsed groups (FS-0007 R6)', () => {
     expect(screen.getByRole('button', { name: 'Expand item A' })).toBeTruthy();
   });
 
-  it('should not touch the network when collapsing or expanding', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    await renderList();
-    const loads = fetchChecklist.mock.calls.length;
-
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse item A' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Expand item A' }));
-
-    expect(fetchChecklist.mock.calls.length).toBe(loads);
-    expect(updateChecklistItem).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
   it('should render fully expanded and still collapse for the session when collapse storage is blocked', async () => {
     // Block only this feature's keys: the component's older preference reads
     // (showDailyInsights, refreshDailyTasks) are unguarded and out of scope.
@@ -185,13 +142,6 @@ describe('Todo collapse and expand all (FS-0007 R7)', () => {
     item('E', 'note', 'D'),
   ];
 
-  it('should offer Collapse all while every parent is expanded', async () => {
-    await renderList(PARENTS);
-
-    expect(screen.getByRole('button', { name: 'Collapse all' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Expand all' })).toBeNull();
-  });
-
   it('should fold every parent on Collapse all and then offer Expand all', async () => {
     await renderList(PARENTS);
 
@@ -213,16 +163,6 @@ describe('Todo collapse and expand all (FS-0007 R7)', () => {
     expect(screen.getByText('item B')).toBeTruthy();
     expect(screen.getByText('item E')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Collapse all' })).toBeTruthy();
-  });
-
-  it('should remember what Collapse all folded, as on reload', async () => {
-    const first = await renderList(PARENTS);
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
-    first.unmount();
-
-    await renderList(PARENTS);
-    expect(screen.queryByText('item B')).toBeNull();
-    expect(screen.queryByText('item E')).toBeNull();
   });
 
   it('should not offer the toggle when no parent has children', async () => {

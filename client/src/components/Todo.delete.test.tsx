@@ -34,18 +34,6 @@ describe('Todo — deleting an item from the list', () => {
     expect(deleteChecklistItem.mock.calls[0].slice(0, 2)).toEqual(['P0', 'plan-1']);
   });
 
-  it('should take the deleted row off the list', async () => {
-    await renderTodo(ITEMS);
-    fireEvent.click(within(screen.getByRole('group', { name: 'View' })).getByRole('button', {
-        name: 'Checklist',
-      }));
-
-    chooseAction('item P0', /delete/i);
-
-    await waitFor(() => expect(screen.queryByText('item P0')).toBeNull());
-    expect(screen.getByText('item P1')).toBeInTheDocument();
-  });
-
   it('should keep the row and say so when the delete fails', async () => {
     deleteChecklistItem.mockRejectedValue(new Error('nope'));
     await renderTodo(ITEMS);

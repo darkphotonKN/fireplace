@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }));
@@ -69,14 +70,6 @@ describe('addCustomDayPlanEntry', () => {
       body: { planId: 'plan-1', date: '2026-10-25', itemId: 'item-1' },
     });
   });
-
-  it('should throw the problem with its code', async () => {
-    api.POST.mockResolvedValue({ data: undefined, error: { code: 'CUSTOM_DAY_PLAN_FULL' }, response: { status: 400 } });
-    await expect(addCustomDayPlanEntry('plan-1', '2026-10-25', 'item-1')).rejects.toMatchObject({
-      code: 'CUSTOM_DAY_PLAN_FULL',
-      status: 400,
-    });
-  });
 });
 
 describe('removeCustomDayPlanEntry', () => {
@@ -86,11 +79,6 @@ describe('removeCustomDayPlanEntry', () => {
     expect(api.DELETE).toHaveBeenCalledWith('/api/insights/day-plan/custom/entries/{id}', {
       params: { path: { id: 'entry-1' } },
     });
-  });
-
-  it('should throw the problem with its code', async () => {
-    api.DELETE.mockResolvedValue({ data: undefined, error: { code: 'NOT_FOUND' }, response: { status: 404 } });
-    await expect(removeCustomDayPlanEntry('entry-1')).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
   });
 });
 

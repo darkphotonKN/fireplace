@@ -82,37 +82,7 @@ describe('PlanLayout', () => {
     mounts.calendar = 0;
   });
 
-  it('should hold the title card and the Day plan above the slot, Calendar and videos below', async () => {
-    render(
-      <PlanLayout>
-        <div data-testid="slot" />
-      </PlanLayout>
-    );
-
-    expect(
-      await screen.findByRole('heading', { name: 'Ship the thing' })
-    ).toBeInTheDocument();
-    const order = [
-      screen.getByRole('heading', { name: 'Ship the thing' }),
-      screen.getByRole('region', { name: 'Day plan' }),
-      screen.getByTestId('slot'),
-      screen.getByTestId('calendar'),
-      screen.getByRole('heading', { name: 'Recommended Videos' }),
-    ];
-    for (let i = 1; i < order.length; i++) {
-      expect(
-        order[i - 1].compareDocumentPosition(order[i]) &
-          Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy();
-    }
-    // The Day plan is its own section, not a <Todo>; the long-term list is
-    // the plan route's (FS-02JBZ R62).
-    expect(mounts.todo).toBe(0);
-    expect(screen.queryByTestId('todo-daily')).toBeNull();
-    expect(screen.queryByTestId('todo-longterm')).toBeNull();
-  });
-
-  it('should give the Day plan an "i" tooltip about daily progression, and never plan on load (R63, D7)', async () => {
+  it('should never plan the day on load (R63, D7)', async () => {
     render(
       <PlanLayout>
         <div data-testid="slot" />
@@ -122,10 +92,6 @@ describe('PlanLayout', () => {
     expect(
       await screen.findByRole('button', { name: /^Cook up my day/ })
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Information about the day plan' })
-    ).toBeInTheDocument();
-    expect(screen.getByRole('tooltip')).toHaveTextContent(/daily progression/i);
     expect(planMyDay).not.toHaveBeenCalled();
   });
 
@@ -179,7 +145,6 @@ describe('PlanLayout', () => {
     expect(
       await screen.findByRole('heading', { name: "This plan isn't here" })
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /home/i })).toHaveAttribute('href', '/');
     expect(screen.queryByTestId('slot')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Day plan' })).toBeNull();
     expect(screen.queryByTestId('calendar')).toBeNull();

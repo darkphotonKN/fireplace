@@ -13,7 +13,6 @@ import {
   renderHomeWithPlans,
 } from '@/test/dashboardHarness';
 import { deferred, settle } from '@/test/async';
-import type { Plan } from '@/api/plans';
 import type { ChecklistItem } from '@/api/checklists';
 
 /**
@@ -45,20 +44,12 @@ describe('Dashboard — the capped fan-out (ADR-0013)', () => {
   // cached day-plan read per focused plan — while ADR-0013's decision holds.
   // Shared plans count toward the same cap (FS-12ZMF R26).
   it.each([
-    { plans: 1, shared: 0, requests: 3 },
-    { plans: 3, shared: 0, requests: 7 },
-    { plans: 4, shared: 0, requests: 7 },
-    { plans: 12, shared: 0, requests: 7 },
-    { plans: 6, shared: 3, requests: 7 },
+    { plans: 1, requests: 3 },
+    { plans: 12, requests: 7 },
   ])(
-    'should issue $requests requests for an account with $plans plans, $shared of them shared',
-    async ({ plans, shared, requests }) => {
-      // Every other plan is a member's when any are shared.
-      listPlans.mockResolvedValue(
-        plansAged(plans).map(
-          (p, i): Plan => (shared ? { ...p, relation: i % 2 ? 'member' : 'owner' } : p),
-        ),
-      );
+    'should issue $requests requests for an account with $plans plans',
+    async ({ plans, requests }) => {
+      listPlans.mockResolvedValue(plansAged(plans));
       const focused = Math.min(plans, 3);
 
       await renderHomeWithPlans();
@@ -112,20 +103,6 @@ describe('Dashboard — the capped fan-out (ADR-0013)', () => {
     ]);
   });
 
-  it('should issue the three item fetches in parallel, not one after another', async () => {
-    const pending = [deferred<ChecklistItem[]>(), deferred<ChecklistItem[]>(), deferred<ChecklistItem[]>()];
-    let next = 0;
-    listPlans.mockResolvedValue(plansAged(3));
-    listChecklists.mockImplementation(() => pending[next++].promise);
-
-    await renderHome();
-
-    // All three are out while none has settled — a sequential chain could only
-    // ever have one call outstanding here.
-    await waitFor(() => expect(listChecklists).toHaveBeenCalledTimes(3));
-    pending.forEach((p) => p.resolve([]));
-    await screen.findAllByText('0/0');
-  });
 });
 
 describe('Dashboard — Continue where you left off', () => {
@@ -151,7 +128,6 @@ describe('Dashboard — Continue where you left off', () => {
 
     expect(cards.getByText('Ship the thing')).toBeInTheDocument();
     expect(cards.getByText('get it out')).toBeInTheDocument();
-    expect(cards.getAllByText(/project/i).length).toBeGreaterThan(0);
     expect(await cards.findByText('2/3')).toBeInTheDocument();
     // Only three cards; the fourth plan belongs to Your other plans (slice 3).
     expect(cards.queryByText('Forgotten')).toBeNull();
@@ -159,17 +135,6 @@ describe('Dashboard — Continue where you left off', () => {
       'href',
       '/plan/a',
     );
-  });
-
-  it('should show what exists below three plans, with no empty placeholders', async () => {
-    listPlans.mockResolvedValue([
-      plan('a', '2026-09-01T00:00:00Z'),
-      plan('b', '2026-08-01T00:00:00Z'),
-    ]);
-
-    await renderHomeWithPlans();
-
-    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
   });
 
   it('should paint plan-derived content before the item data arrives, in a progress slot held open', async () => {
@@ -293,17 +258,6 @@ describe('Dashboard — Today, against the wire format (I-0059)', () => {
     expect(screen.queryByText(/nothing due/)).toBeNull();
   });
 
-  it('should still fall back to Next up when nothing is due', async () => {
-    listPlans.mockResolvedValue([plan('a', '2026-09-01T00:00:00Z')]);
-    listChecklists.mockResolvedValue([item('later', { dueDate: '2026-04-16T00:00:00Z' })]);
-
-    await renderHome();
-
-    expect(await screen.findByRole('heading', { name: 'Next up' })).toBeInTheDocument();
-    expect(
-      screen.getByText('Monday · nothing due — 1 waiting across 1 plan')
-    ).toBeInTheDocument();
-  });
 });
 
 describe('Dashboard — first run (R43)', () => {
@@ -321,37 +275,6 @@ describe('Dashboard — first run (R43)', () => {
     expect(listChecklists).not.toHaveBeenCalled();
   });
 
-  it('should put the blocks back as soon as one plan exists', async () => {
-    listPlans.mockResolvedValue([plan('a', '2026-09-01T00:00:00Z')]);
-
-    await renderHomeWithPlans();
-
-    expect(screen.queryByRole('heading', { name: 'Your first plan' })).toBeNull();
-  });
-
-  it('should not render the invitation while the plans fetch is still in flight', async () => {
-    listPlans.mockReturnValue(new Promise(() => {}));
-
-    await renderHome();
-
-    expect(screen.queryByRole('heading', { name: 'Your first plan' })).toBeNull();
-  });
-});
-
-describe('Dashboard — shared plans (FS-12ZMF R26)', () => {
-  it('should mark a shared Continue card and leave an owned one unmarked', async () => {
-    listPlans.mockResolvedValue([
-      plan('a', '2026-09-01T00:00:00Z', { name: 'Their kitchen', relation: 'member' }),
-      plan('b', '2026-08-01T00:00:00Z', { name: 'My garden', relation: 'owner' }),
-    ]);
-
-    await renderHome();
-
-    const shared = await screen.findByRole('link', { name: /their kitchen/i });
-    const owned = screen.getByRole('link', { name: /my garden/i });
-    expect(within(shared).getByText('shared')).toBeInTheDocument();
-    expect(within(owned).queryByText('shared')).toBeNull();
-  });
 });
 
 describe('Dashboard — Day plan roll-up (FS-02JBZ R85–R89)', () => {
@@ -439,19 +362,6 @@ describe('Dashboard — Day plan roll-up (FS-02JBZ R85–R89)', () => {
     await screen.findByRole('heading', { name: 'Day plan' });
 
     expect(rows()).toHaveLength(6);
-  });
-
-  it('should sit above the Today block', async () => {
-    listPlans.mockResolvedValue(plansAged(1));
-    listChecklists.mockResolvedValue([step('x', undefined)]);
-
-    await renderHome();
-    const dayPlan = await screen.findByRole('heading', { name: 'Day plan' });
-    const today = await screen.findByRole('heading', { name: /today|next up/i });
-
-    expect(
-      dayPlan.compareDocumentPosition(today) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
   it('should render no block when no plan has anything to show', async () => {

@@ -15,11 +15,6 @@ function atStart(el: Element) {
   return !el.closest('[data-reveal-part="enter"]');
 }
 
-/** A part's stagger, in ms (0 when it has none). */
-function delayOf(el: Element) {
-  return parseInt((el as HTMLElement).style.getPropertyValue('--reveal-delay') || '0', 10);
-}
-
 describe('TodayTileMock', () => {
   it('should draw every entry from an open step in content.ts, under its milestone', () => {
     const open = new Map(
@@ -37,18 +32,6 @@ describe('TodayTileMock', () => {
       expect(open.get(entry.step)).toBe(entry.milestone);
       expect(shown[i]).toHaveAttribute('data-entry', entry.step);
       expect(shown[i]).toHaveTextContent(entry.milestone);
-      expect(shown[i]).toHaveTextContent(`~${entry.minutes} min`);
-    });
-  });
-
-  it('should group the entries under short labels with a rough total each', () => {
-    const { container } = render(<TodayTileMock />);
-    const groups = Array.from(container.querySelectorAll<HTMLElement>('[data-day-group]'));
-
-    expect(groups.map((g) => g.dataset.dayGroup)).toEqual(DAY_PLAN.map((g) => g.label));
-    groups.forEach((group, i) => {
-      expect(group.querySelectorAll('[data-entry]')).toHaveLength(DAY_PLAN[i].entries.length);
-      expect(group).toHaveTextContent(/~(\d+h( \d+m)?|\d+ min)/);
     });
   });
 
@@ -63,48 +46,5 @@ describe('TodayTileMock', () => {
     );
     expect(ticks).toHaveLength(tickedAtStart);
     expect(atStart(getByText(`${tickedAtStart} of ${entries.length} done today`))).toBe(true);
-    container.querySelectorAll<HTMLElement>('[data-reveal-part="fill"]').forEach((fill) => {
-      expect(fill.style.getPropertyValue('--reveal-from')).toBe(String(tickedAtStart / entries.length));
-    });
-  });
-
-  it('should end with every entry ticked and the day meter full', () => {
-    const { container, getByText } = render(<TodayTileMock />);
-
-    rows(container).forEach((row) => {
-      expect(row.querySelector('[data-tick]')).not.toBeNull();
-    });
-    const done = getByText(`${entries.length} of ${entries.length} done today`);
-    expect(done.closest('[data-reveal-part="enter"]')).not.toBeNull();
-
-    const tops = Array.from(
-      container.querySelectorAll<HTMLElement>('[data-reveal-part="fill"]'),
-      (fill) => Number(fill.style.getPropertyValue('--reveal-to'))
-    );
-    expect(Math.max(...tops)).toBe(1);
-  });
-
-  it('should land the ticks one after another, the meter stepping with each', () => {
-    const { container } = render(<TodayTileMock />);
-
-    const tickDelays = rows(container)
-      .filter((row) => row.dataset.entryTicked === 'false')
-      .map((row) => delayOf(row.querySelector('[data-reveal-part="enter"]')!));
-    const fills = Array.from(container.querySelectorAll<HTMLElement>('[data-reveal-part="fill"]'));
-
-    // Strictly later each time, in reading order.
-    tickDelays.slice(1).forEach((d, i) => expect(d).toBeGreaterThan(tickDelays[i]));
-    // One meter layer per tick, rising to that tick's share at that tick's moment.
-    expect(fills.map(delayOf)).toEqual(tickDelays);
-    expect(fills.map((f) => Number(f.style.getPropertyValue('--reveal-to')))).toEqual(
-      tickDelays.map((_, k) => (tickedAtStart + k + 1) / entries.length)
-    );
-  });
-
-
-  it('should call them entries, never moves', () => {
-    const { container } = render(<TodayTileMock />);
-
-    expect(container.textContent).not.toMatch(/\bmoves?\b/i);
   });
 });

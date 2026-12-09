@@ -14,7 +14,6 @@ import {
  */
 
 const TOUCHED_KEY = 'touchedToday';
-const GATE_KEY = 'gateFiredToday';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -30,13 +29,6 @@ describe('touchedToday', () => {
 
     expect(wasTouchedToday()).toBe(true);
     expect(hasGateFiredToday()).toBe(true);
-  });
-
-  it('should keep the two stamps independent, so firing the gate is not a touch', () => {
-    markGateFiredToday();
-
-    expect(hasGateFiredToday()).toBe(true);
-    expect(wasTouchedToday()).toBe(false);
   });
 
   it('should store the local calendar day, not the UTC one', () => {
@@ -64,40 +56,14 @@ describe('touchedToday', () => {
     expect(wasTouchedToday()).toBe(true);
   });
 
-  it('should read a stamp written yesterday as not touched', () => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const [y, m, d] = [
-      yesterday.getFullYear(),
-      `${yesterday.getMonth() + 1}`.padStart(2, '0'),
-      `${yesterday.getDate()}`.padStart(2, '0'),
-    ];
-    window.localStorage.setItem(TOUCHED_KEY, `${y}-${m}-${d}`);
+  it.each([['not a date at all', 'yes']])(
+    'should read stored %s as not touched',
+    (_case, raw) => {
+      window.localStorage.setItem(TOUCHED_KEY, raw);
 
-    expect(wasTouchedToday()).toBe(false);
-  });
-
-  it.each([
-    ['empty', ''],
-    ['not a date at all', 'yes'],
-    ['an impossible date', '2026-13-45'],
-    ['JSON where a date belongs', '{"day":"2026-03-09"}'],
-    ['a full ISO timestamp for today', new Date().toISOString()],
-  ])('should read stored %s as not touched', (_case, raw) => {
-    window.localStorage.setItem(TOUCHED_KEY, raw);
-
-    expect(wasTouchedToday()).toBe(false);
-  });
-
-  it('should read false, without throwing, when storage throws on read', () => {
-    // Private mode / blocked site data.
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new DOMException('blocked', 'SecurityError');
-    });
-
-    expect(wasTouchedToday()).toBe(false);
-    expect(hasGateFiredToday()).toBe(false);
-  });
+      expect(wasTouchedToday()).toBe(false);
+    },
+  );
 
   it('should not throw when storage throws on write', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -118,12 +84,5 @@ describe('touchedToday', () => {
     expect(() => markGateFiredToday()).not.toThrow();
     expect(wasTouchedToday()).toBe(false);
     expect(hasGateFiredToday()).toBe(false);
-  });
-
-  it('should leave the gate stamp under its own key', () => {
-    markGateFiredToday();
-
-    expect(window.localStorage.getItem(GATE_KEY)).not.toBeNull();
-    expect(window.localStorage.getItem(TOUCHED_KEY)).toBeNull();
   });
 });

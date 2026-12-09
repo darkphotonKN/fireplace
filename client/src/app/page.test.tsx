@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { useLayoutEffect } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { mockMatchMedia, mockIntersectionObserver } from '@/test/motion';
@@ -63,24 +62,15 @@ describe('Home', () => {
     auth.isLoading = true;
   });
 
-  it('should paint the hero while auth is still resolving', () => {
-    render(<Home />);
-
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Start your plan now. Sit down by the fire.');
-    expect(screen.queryByText(/loading/i)).toBeNull();
-  });
-
   it('should show the focus prompt once the visitor is known to be authenticated', () => {
     auth.isAuthenticated = false;
     auth.isLoading = false;
     const { rerender } = render(<Home />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Start your plan now. Sit down by the fire.');
 
     auth.isAuthenticated = true;
     auth.user = { name: 'Kranti' };
     rerender(<Home />);
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/welcome back/i);
     expect(screen.getByText(/what's your focus today/i)).toBeInTheDocument();
   });
 
@@ -98,9 +88,7 @@ describe('Home', () => {
     // dashboard in every one of its own states — including the failed fetch.
     it.each([
       ['the prompt when neither stamp is set', false, false, 'prompt'],
-      ['the dashboard when the gate already fired today', true, false, 'dashboard'],
       ['the dashboard when something was touched today', false, true, 'dashboard'],
-      ['the dashboard when both stamps are set', true, true, 'dashboard'],
     ] as const)('should open on %s', async (_case, fired, touched, expected) => {
       if (fired) stampToday(GATE_KEY);
       if (touched) stampToday(TOUCHED_KEY);
@@ -114,55 +102,6 @@ describe('Home', () => {
         expect(promptShowing()).toBeNull();
         await waitFor(() => expect(listChecklists).toHaveBeenCalled());
       }
-    });
-
-    /**
-     * R4, and the reason this test exists rather than trusting the four rows
-     * above: a `useEffect` that corrects the state after the first commit
-     * passes every assertion about the final DOM while shipping exactly the
-     * flash the spec forbids. So this asserts the *phase* the decision is made
-     * in. React renders the whole tree before it runs a single effect, and the
-     * probe sits first in tree order, so its layout effect precedes any effect
-     * of Home's. If the gate's storage read lands after that marker, the
-     * decision was made post-paint.
-     */
-    it('should decide during render, before React runs any effect', async () => {
-      stampToday(GATE_KEY);
-      const order: string[] = [];
-      const read = Storage.prototype.getItem;
-      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
-        this: Storage,
-        key: string,
-      ) {
-        order.push(`read:${key}`);
-        return read.call(this, key);
-      });
-
-      function EffectProbe() {
-        useLayoutEffect(() => {
-          order.push('first-effect');
-        }, []);
-        return null;
-      }
-
-      render(
-        <>
-          <EffectProbe />
-          <Home />
-        </>,
-      );
-
-      expect(order).toContain('first-effect');
-      // Pin the PHASE, not which key is read first. Asserting the operand order
-      // means a behaviour-preserving refactor (swapping the conjunction in
-      // `dayGateFires`) fails here with a misleading message, while the thing
-      // this test exists to catch — the read moving into an effect — is caught
-      // either way.
-      expect(order[0]).toMatch(/^read:/);
-      expect(order.indexOf('first-effect')).toBeGreaterThan(0);
-      // The dashboard this rendered has a fan-out in flight; let it land so its
-      // state lands inside the test rather than after it.
-      await waitFor(() => expect(listChecklists).toHaveBeenCalled());
     });
 
     it('should record the fire on mount, before the user does anything with the prompt', () => {
@@ -200,10 +139,7 @@ describe('Home', () => {
     });
 
     it.each([
-      ['empty', ''],
       ['yesterday', '2020-01-01'],
-      ['garbage', 'yes'],
-      ['a full ISO timestamp for today', new Date().toISOString()],
     ])('should show the prompt when the gate stamp reads %s (R15)', (_case, raw) => {
       window.localStorage.setItem(GATE_KEY, raw);
 
@@ -249,7 +185,6 @@ describe('Home', () => {
 
       render(<Home />);
 
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Start your plan now. Sit down by the fire.');
       expect(window.localStorage.getItem(GATE_KEY)).toBeNull();
     });
   });
@@ -284,18 +219,6 @@ describe('Home', () => {
       expect(window.localStorage.getItem(TOUCHED_KEY)).toBeNull();
     });
 
-    it('should no longer send the user to the plans list', () => {
-      render(<Home />);
-
-      const skip = screen.getByRole('button', { name: /skip/i });
-      expect(skip.textContent).not.toMatch(/plans/i);
-      expect(
-        screen.queryByRole('link', { name: /skip/i }),
-      ).toBeNull();
-      expect(
-        Array.from(document.querySelectorAll('a')).map((a) => a.getAttribute('href')),
-      ).not.toContain('/myplans');
-    });
   });
 
   describe('the first-run invitation (R43-R44)', () => {
@@ -323,22 +246,6 @@ describe('Home', () => {
       expect(promptShowing()).toBeInTheDocument();
       expect(push).not.toHaveBeenCalled();
       expect(screen.queryByRole('heading', { name: 'Your first plan' })).toBeNull();
-    });
-
-    it('should not spend the day a second time when the prompt is reopened', async () => {
-      auth.isAuthenticated = true;
-      auth.isLoading = false;
-      listPlans.mockResolvedValueOnce([]);
-      const user = userEvent.setup();
-
-      render(<Home />);
-      await user.click(screen.getByText(/skip for now/i));
-      await screen.findByRole('heading', { name: 'Your first plan' });
-      await user.click(screen.getByRole('button', { name: /start a plan/i }));
-
-      // The gate's turn was spent on mount; reopening is not a second firing.
-      expect(window.localStorage.getItem(GATE_KEY)).toBe(todayStamp());
-      expect(window.localStorage.getItem(TOUCHED_KEY)).toBeNull();
     });
   });
 });

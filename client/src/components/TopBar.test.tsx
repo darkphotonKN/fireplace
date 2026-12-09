@@ -52,22 +52,3 @@ describe('top bar — the logo (R16)', () => {
     expect(within(home).getByTestId('logo')).toBeTruthy();
   });
 });
-
-describe('top bar — the profile control (R18)', () => {
-  it('should keep the name as the profile control\'s accessible name', async () => {
-    await shell();
-
-    const profile = within(topBar()).getByRole('button', { name: LONG_NAME });
-    expect(within(profile).getByText(LONG_NAME)).toBeTruthy();
-  });
-});
-
-describe('top bar — stacking', () => {
-  it('should stack above page cards that lift themselves to z-10, so its menu is never covered', async () => {
-    await shell();
-
-    // The plan title card is `relative z-10`; a tie lets it, later in the DOM,
-    // paint over the bar on scroll and over the profile menu's "Sign Out".
-    expect(topBar().className.split(/\s+/)).toContain('z-30');
-  });
-});

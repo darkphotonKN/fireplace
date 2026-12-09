@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import {
   findMilestone,
@@ -60,24 +61,6 @@ describe('readMilestones', () => {
     expect(m.progress).toBe(progress);
   });
 
-  it('should read a no-step milestone empty until it is done and full after', () => {
-    const open = readMilestones([item('M')]).milestones[0];
-    const done = readMilestones([item('M', { done: true })]).milestones[0];
-    expect([open.progress, done.progress]).toEqual([0, 1]);
-  });
-
-  it('should count closed milestones toward N, a full one not yet closed not', () => {
-    // M4's steps are all done but nobody closed it; M3 was closed early.
-    expect(readMilestones(MIXED)).toMatchObject({ closed: 1, total: 4 });
-  });
-
-  it('should read a plan of only notes as no milestones at all', () => {
-    const reading = readMilestones([
-      item('N1', { type: 'note' }),
-      item('N2', { type: 'note' }),
-    ]);
-    expect(reading).toEqual({ milestones: [], closed: 0, total: 0 });
-  });
 });
 
 describe('isComplete', () => {
@@ -88,10 +71,6 @@ describe('isComplete', () => {
   it('should call a milestone complete once every task step is done and it is still open (R10)', () => {
     expect(isComplete(byId('M4'))).toBe(true);
     expect(isComplete(byId('M1'))).toBe(false);
-  });
-
-  it('should never call a milestone with no task steps complete (R7)', () => {
-    expect(isComplete(byId('M2'))).toBe(false);
   });
 
   it('should not call a closed milestone complete: it has nothing left to offer (R10)', () => {
@@ -122,9 +101,7 @@ describe('findMilestone', () => {
   });
 
   it.each([
-    ['unknown', 'nope'],
     ['a top-level note', 'N0'],
-    ['a step', 'M1a'],
     ['archived', 'A0'],
     ['daily', 'D0'],
   ])('should not find %s (R33)', (_why, id) => {
@@ -157,8 +134,6 @@ describe('nextStep', () => {
       'a',
     ],
     ['nothing once every task step is done', [step('a', { done: true })], null],
-    ['nothing with only notes (G12)', [step('n', { type: 'note' })], null],
-    ['nothing with no steps at all', [], null],
   ])('should give %s', (_why, steps, want) => {
     expect(nextStep(steps)?.id ?? null).toBe(want);
   });

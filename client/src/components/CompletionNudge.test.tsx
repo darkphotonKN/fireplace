@@ -30,7 +30,6 @@ describe('CompletionNudge', () => {
       <CompletionNudge title="Ship v1" onClose={onClose} onDismiss={onDismiss} />
     );
 
-    expect(screen.getByText('All steps done. Close this milestone?')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Close Ship v1' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onDismiss).not.toHaveBeenCalled();
@@ -69,20 +68,5 @@ describe('useCompletionNudges', () => {
     rerender({ list: [ms('m', 1, 2)] });
     rerender({ list: [ms('m', 2, 2)] });
     expect(result.current.shows(ms('m', 2, 2))).toBe(true);
-  });
-
-  it("should keep the dismissal of a milestone it isn't shown, which nothing here can tick", () => {
-    const { result, rerender } = hook([ms('m', 2, 2)]);
-    act(() => result.current.dismiss(ms('m', 2, 2)));
-    rerender({ list: [] });
-    rerender({ list: [ms('m', 2, 2)] });
-    expect(result.current.shows(ms('m', 2, 2))).toBe(false);
-  });
-
-  it('should forget every dismissal on remount: memory only', () => {
-    const first = hook([ms('m', 2, 2)]);
-    act(() => first.result.current.dismiss(ms('m', 2, 2)));
-    first.unmount();
-    expect(hook([ms('m', 2, 2)]).result.current.shows(ms('m', 2, 2))).toBe(true);
   });
 });

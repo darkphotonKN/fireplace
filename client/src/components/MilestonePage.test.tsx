@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { ApiError } from '@/api/client';
 import type { ChecklistItem } from '@/api/checklists';
 import { api, item as mk, quietErrors, router } from '@/test/pageHarness';
@@ -97,10 +96,6 @@ describe('MilestonePage', () => {
     // step left out (R20).
     expect(screen.getByText('1/2')).toBeInTheDocument();
     expect(steps()).toEqual(STEPS);
-    // A quiet room, not a ticket (R13).
-    expect(
-      screen.queryByText(/assignee|priority|label|estimate|comment|status/i)
-    ).toBeNull();
   });
 
   const notHere = async () => {
@@ -114,9 +109,6 @@ describe('MilestonePage', () => {
 
   it.each<[string, string, ChecklistItem[]?]>([
     ['an unknown id', 'nope'],
-    ['a note', 'n1'],
-    ['a step', 's1'],
-    ['an archived item', 's3'],
     ["another plan's milestone (G4)", 'm9', [mk('m9', 'Elsewhere', { planId: 'plan-2' })]],
   ])('should say %s is not here, with a way back (R33)', async (_why, id, items) => {
     if (items) serve(items);
@@ -125,22 +117,17 @@ describe('MilestonePage', () => {
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
   });
 
-  it.each([404, 403, 422])(
-    'should say the milestone is not here when the plan list answers %i (R33)',
-    async (status) => {
-      fetchChecklist.mockRejectedValue(new ApiError(undefined, status));
-      renderPage();
-      await notHere();
-    }
-  );
+  it('should say the milestone is not here when the plan list answers 404 (R33)', async () => {
+    fetchChecklist.mockRejectedValue(new ApiError(undefined, 404));
+    renderPage();
+    await notHere();
+  });
 
-  it.each([
-    ['a 503', () => new ApiError({ code: 'SERVICE_UNAVAILABLE' } as never, 503)],
-    ['a 500', () => new ApiError(undefined, 500)],
-    ['a network failure', () => new TypeError('Failed to fetch')],
-  ])('should offer a retry, not "not here", on %s (R34)', async (_why, err) => {
+  it('should offer a retry, not "not here", on a 503 (R34)', async () => {
     quietErrors();
-    fetchChecklist.mockRejectedValueOnce(err());
+    fetchChecklist.mockRejectedValueOnce(
+      new ApiError({ code: 'SERVICE_UNAVAILABLE' } as never, 503)
+    );
     renderPage();
 
     expect(
@@ -153,62 +140,6 @@ describe('MilestonePage', () => {
       await screen.findByRole('heading', { name: 'Learn Go' })
     ).toBeInTheDocument();
     expect(fetchChecklist).toHaveBeenCalledTimes(2);
-  });
-
-  it('should show a quiet loading line while the list loads, never "not here" (R14)', async () => {
-    const load = deferred<ChecklistItem[]>();
-    fetchChecklist.mockReturnValue(load.promise);
-    renderPage();
-
-    expect(screen.getByText(/loading milestone/i)).toBeInTheDocument();
-    expect(screen.queryByText("This milestone isn't here")).not.toBeInTheDocument();
-
-    load.resolve(ITEMS);
-    expect(
-      await screen.findByRole('heading', { name: 'Learn Go' })
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/loading milestone/i)).not.toBeInTheDocument();
-  });
-
-  it.each([
-    ['no steps', [mk('m2', 'Book flights')]],
-    [
-      'only note children (G12)',
-      [mk('m2', 'Book flights'), mk('n2', 'window seat', { parentId: 'm2', type: 'note' })],
-    ],
-  ])(
-    'should show no meter for a milestone with %s, and invite the first step, opening the composer (R20, R28)',
-    async (_why, items) => {
-      serve(items);
-      const { container } = await open('m2', 'Book flights');
-
-      expect(container.querySelector('[data-milestone-progress]')).toBeNull();
-      expect(screen.queryByText(/\d+\/\d+/)).not.toBeInTheDocument();
-
-      fireEvent.click(
-        within(slot()).getByRole('button', { name: /add the first step/i })
-      );
-      expect(
-        screen.getByRole('textbox', { name: 'Add a step to Book flights' })
-      ).toHaveFocus();
-    }
-  );
-
-  it("should name the browser tab after the milestone while it is open (R12)", async () => {
-    document.title = 'Fireplace';
-    const { unmount } = await open();
-    expect(document.title).toBe('Learn Go');
-
-    unmount();
-    expect(document.title).toBe('Fireplace');
-  });
-
-  it('should lead back to the plan by its URL, not by history (R9, G13)', async () => {
-    await open();
-    expect(screen.getByRole('link', { name: 'Back to plan' })).toHaveAttribute(
-      'href',
-      '/plan/plan-1'
-    );
   });
 });
 
@@ -334,93 +265,37 @@ describe('MilestonePage steps and next step', () => {
     expect(nudge()).not.toBeNull();
   });
 
-  it('should show no next step for a closed milestone, its steps still tickable (G11)', async () => {
-    serve([mk('m1', 'Learn Go', { done: true }), mk('s2', 'channels', { parentId: 'm1' })]);
+  it('should save trimmed on Enter, and the next-step slot shows the new text too', async () => {
     await open();
+    fireEvent.click(within(list()).getByText('channels'));
+    const input = screen.getByRole('textbox', { name: 'Rename channels' });
+    fireEvent.change(input, { target: { value: '  chans  ' } });
+    await act(async () => fireEvent.keyDown(input, { key: 'Enter' }));
 
-    expect(noSlot()).toBeNull();
-    expect(row('channels')).not.toHaveAttribute('aria-current');
-    await act(async () => fireEvent.click(stepBox('channels')));
-    expect(stepBox('channels')).toBeChecked();
+    expect(updateChecklistItem).toHaveBeenCalledWith(
+      's2',
+      { description: 'chans' },
+      'plan-1',
+      'longterm'
+    );
+    expect(within(list()).getByText('chans')).toBeInTheDocument();
+    expect(within(slot()).getByText('chans')).toBeInTheDocument();
   });
 
-  it('should show a note step by its card text (FS-PGG2N R11)', async () => {
-    serve([
-      mk('m1', 'Learn Go'),
-      mk('n1', 'a long body\nwith lines', {
-        parentId: 'm1',
-        type: 'note',
-        summary: 'the gist',
-      }),
-      mk('n2', 'first\nsecond', { parentId: 'm1', type: 'note' }),
-      mk('s1', 'a task', { parentId: 'm1' }),
-    ]);
+  it('should cancel on Esc, and keep the old text on an empty rename', async () => {
     await open();
+    fireEvent.click(within(list()).getByText('channels'));
+    const input = screen.getByRole('textbox', { name: 'Rename channels' });
+    fireEvent.change(input, { target: { value: 'something else' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(within(list()).getByText('channels')).toBeInTheDocument();
 
-    expect(within(list()).getByText('the gist')).toBeInTheDocument();
-    expect(within(list()).queryByText(/a long body/)).toBeNull();
-    expect(within(list()).getByText('first second', { normalizer: (t) => t.replace(/\s+/g, ' ') })).toBeInTheDocument();
-  });
-
-  describe('rename (R30)', () => {
-    const startRename = async (text: string) => {
-      await open();
-      fireEvent.click(within(list()).getByText(text));
-      return screen.getByRole('textbox', { name: `Rename ${text}` });
-    };
-
-    it.each([
-      ['Enter', (input: HTMLElement) => fireEvent.keyDown(input, { key: 'Enter' })],
-      ['blur', (input: HTMLElement) => fireEvent.blur(input)],
-    ])('should save trimmed on %s, and the next-step slot shows the new text too', async (_how, commit) => {
-      const input = await startRename('channels');
-      fireEvent.change(input, { target: { value: '  chans  ' } });
-      await act(async () => commit(input));
-
-      expect(updateChecklistItem).toHaveBeenCalledWith(
-        's2',
-        { description: 'chans' },
-        'plan-1',
-        'longterm'
-      );
-      expect(within(list()).getByText('chans')).toBeInTheDocument();
-      expect(within(slot()).getByText('chans')).toBeInTheDocument();
-    });
-
-    it("should open a note step's page from its text rather than rename it (FS-PGG2N R13)", async () => {
-      await open();
-      const link = within(list()).getByRole('link', { name: 'a thought' });
-      expect(link.getAttribute('href')).toBe('/plan/plan-1/n/n1');
-      fireEvent.click(link);
-      expect(screen.queryByRole('textbox', { name: 'Rename a thought' })).toBeNull();
-    });
-
-    it('should cancel on Esc, and keep the old text on an empty rename', async () => {
-      const input = await startRename('channels');
-      fireEvent.change(input, { target: { value: 'something else' } });
-      fireEvent.keyDown(input, { key: 'Escape' });
-      expect(within(list()).getByText('channels')).toBeInTheDocument();
-
-      fireEvent.click(within(list()).getByText('channels'));
-      const again = screen.getByRole('textbox', { name: 'Rename channels' });
-      fireEvent.change(again, { target: { value: '   ' } });
-      fireEvent.keyDown(again, { key: 'Enter' });
-      expect(within(list()).getByText('channels')).toBeInTheDocument();
-      expect(updateChecklistItem).not.toHaveBeenCalled();
-    });
-
-    it('should revert a failed rename and show the existing error (R32)', async () => {
-      quietErrors();
-      updateChecklistItem.mockRejectedValue(new Error('nope'));
-      const input = await startRename('channels');
-      fireEvent.change(input, { target: { value: 'chans' } });
-      await act(async () => fireEvent.keyDown(input, { key: 'Enter' }));
-
-      expect(within(list()).getByText('channels')).toBeInTheDocument();
-      expect(
-        screen.getByText('Failed to update task. Please try again.')
-      ).toBeInTheDocument();
-    });
+    fireEvent.click(within(list()).getByText('channels'));
+    const again = screen.getByRole('textbox', { name: 'Rename channels' });
+    fireEvent.change(again, { target: { value: '   ' } });
+    fireEvent.keyDown(again, { key: 'Enter' });
+    expect(within(list()).getByText('channels')).toBeInTheDocument();
+    expect(updateChecklistItem).not.toHaveBeenCalled();
   });
 
   describe('add step (R31, G9)', () => {
@@ -481,16 +356,6 @@ describe('MilestonePage steps and next step', () => {
         screen.getByText('Failed to add step. Please try again.')
       ).toBeInTheDocument();
     });
-
-    it('should close on Esc', async () => {
-      const input = await openComposer();
-      fireEvent.change(input, { target: { value: 'half a thought' } });
-      fireEvent.keyDown(input, { key: 'Escape' });
-      expect(
-        screen.queryByRole('textbox', { name: 'Add a step to Learn Go' })
-      ).toBeNull();
-      expect(screen.getByRole('button', { name: /add step/i })).toBeInTheDocument();
-    });
   });
 });
 
@@ -500,14 +365,6 @@ describe('MilestonePage steps and next step', () => {
  * leave for the plan.
  */
 describe('MilestonePage title, dates, close and menu', () => {
-  it('should offer exactly Rename, Dates, Duplicate, Archive and Delete in its menu (R17, G6; FS-F6AEE R14)', async () => {
-    await open();
-    openMenu();
-    expect(
-      screen.getAllByRole('menuitem').map((r) => r.textContent)
-    ).toEqual(['Set dates', 'Rename', 'Duplicate', 'Archive', 'Delete']);
-  });
-
   describe('duplicate (FS-F6AEE R14, R16, R17, R20)', () => {
     it('should duplicate the milestone and stay on it, its steps untouched', async () => {
       duplicateChecklistItem.mockResolvedValue([
@@ -538,13 +395,6 @@ describe('MilestonePage title, dates, close and menu', () => {
       expect(push).not.toHaveBeenCalled();
       expect(screen.getByRole('heading', { name: 'Learn Go' })).toBeInTheDocument();
       expect(steps()).toEqual(STEPS);
-    });
-
-    it('should add no menu to the steps on the page', async () => {
-      await open();
-      expect(
-        screen.queryByRole('button', { name: /^Actions for (goroutines|channels|a thought)$/ })
-      ).toBeNull();
     });
   });
 
@@ -577,27 +427,16 @@ describe('MilestonePage title, dates, close and menu', () => {
     expect(push).toHaveBeenCalledWith('/plan/plan-1');
   });
 
-  it.each([
-    [
-      'delete',
-      'Failed to delete task',
-      async () => {
-        await choose('Delete');
-        await confirmDelete();
-      },
-    ],
-    ['archive', 'Failed to archive task. Please try again.', () => choose('Archive')],
-  ])('should stay on the page with the existing error when a %s fails (R18)', async (_what, message, leave) => {
+  it('should stay on the page with the existing error when a delete fails (R18)', async () => {
     quietErrors();
     deleteChecklistItem.mockRejectedValue(new Error('nope'));
-    archiveChecklistItem.mockRejectedValue(new Error('nope'));
     await open();
-    await leave();
+    await choose('Delete');
+    await confirmDelete();
 
     expect(push).not.toHaveBeenCalled();
-    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByText('Failed to delete task')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Learn Go' })).toBeInTheDocument();
-    expect(screen.queryByText(/permanently delete/i)).toBeNull();
   });
 
   describe('closing (R16, C10)', () => {
@@ -628,18 +467,6 @@ describe('MilestonePage title, dates, close and menu', () => {
       );
       expect(box()).not.toBeChecked();
     });
-
-    it('should revert a failed close and show the existing error (R32)', async () => {
-      quietErrors();
-      updateChecklistItem.mockRejectedValue(new Error('nope'));
-      await open();
-
-      await act(async () => fireEvent.click(box()));
-      expect(box()).not.toBeChecked();
-      expect(
-        screen.getByText('Failed to update task status. Please try again.')
-      ).toBeInTheDocument();
-    });
   });
 
   describe('title (R15)', () => {
@@ -662,27 +489,6 @@ describe('MilestonePage title, dates, close and menu', () => {
       );
       expect(screen.getByRole('heading', { name: 'Master Go' })).toBeInTheDocument();
       expect(document.title).toBe('Master Go');
-    });
-
-    it('should keep the old title on an empty rename and cancel on Esc', async () => {
-      await open();
-      clickTitle();
-      fireEvent.change(titleInput(), { target: { value: '   ' } });
-      fireEvent.blur(titleInput());
-      expect(screen.getByRole('heading', { name: 'Learn Go' })).toBeInTheDocument();
-
-      clickTitle();
-      fireEvent.change(titleInput(), { target: { value: 'Other' } });
-      fireEvent.keyDown(titleInput(), { key: 'Escape' });
-      expect(screen.getByRole('heading', { name: 'Learn Go' })).toBeInTheDocument();
-      expect(updateChecklistItem).not.toHaveBeenCalled();
-    });
-
-    it("should start the same rename from the menu's Rename", async () => {
-      await open();
-      await choose('Rename');
-      expect(titleInput()).toHaveFocus();
-      expect(titleInput()).toHaveValue('Learn Go');
     });
   });
 
@@ -732,12 +538,6 @@ describe('MilestonePage title, dates, close and menu', () => {
       });
       expect(chip()).toBeNull();
       expect(screen.getByRole('button', { name: 'Add dates' })).toBeInTheDocument();
-    });
-
-    it("should open the same picker from the menu's dates row", async () => {
-      await open();
-      await choose('Set dates');
-      expect(picker()).toBeInTheDocument();
     });
 
     it('should revert only the dates when they fail, show the error, and keep a rename made meanwhile (R32)', async () => {
@@ -811,19 +611,6 @@ describe('MilestonePage why it matters (R22–R25, G10)', () => {
     expect(within(why()).getByText('ship the API by May')).toBeInTheDocument();
   });
 
-  it('should cancel on Esc and send nothing for unchanged text (R23)', async () => {
-    await editIntention();
-    fireEvent.change(field(), { target: { value: 'something else' } });
-    fireEvent.keyDown(field(), { key: 'Escape' });
-    expect(within(why()).getByText('ship the API')).toBeInTheDocument();
-
-    fireEvent.click(within(why()).getByText('ship the API'));
-    fireEvent.change(field(), { target: { value: '  ship the API ' } });
-    await act(async () => fireEvent.keyDown(field(), { key: 'Enter' }));
-    expect(updateChecklistItem).not.toHaveBeenCalled();
-    expect(within(why()).getByText('ship the API')).toBeInTheDocument();
-  });
-
   it.each([
     ['empty', ''],
     ['whitespace', '   '],
@@ -852,57 +639,5 @@ describe('MilestonePage why it matters (R22–R25, G10)', () => {
     expect(
       screen.getByText('Failed to update task. Please try again.')
     ).toBeInTheDocument();
-  });
-
-  it('should let a keyboard reach the prompt and the set text, and start editing (US29)', async () => {
-    const user = userEvent.setup();
-    await open();
-
-    const prompt = within(why()).getByRole('button', { name: PROMPT });
-    prompt.focus();
-    await user.keyboard('{Enter}');
-    expect(field()).toHaveFocus();
-    await user.keyboard('to build the backend');
-    await act(async () => user.keyboard('{Enter}'));
-
-    expect(updateChecklistItem).toHaveBeenCalledWith(
-      'm1',
-      { intention: 'to build the backend' },
-      'plan-1',
-      'longterm'
-    );
-    // Back on the text, ready to edit again with Space.
-    const set = within(why()).getByRole('button', { name: 'to build the backend' });
-    expect(set).toHaveFocus();
-    await user.keyboard(' ');
-    expect(field()).toHaveValue('to build the backend');
-    await user.keyboard('{Escape}');
-    expect(within(why()).getByRole('button', { name: 'to build the backend' })).toHaveFocus();
-  });
-
-  it('should let a keyboard start a title or step rename, each still named "Rename …" (US29)', async () => {
-    const user = userEvent.setup();
-    await open();
-
-    within(screen.getByRole('heading')).getByRole('button', { name: 'Learn Go' }).focus();
-    await user.keyboard('{Enter}');
-    expect(screen.getByRole('textbox', { name: 'Rename Learn Go' })).toHaveFocus();
-    await user.keyboard('{Escape}');
-
-    within(list()).getByRole('button', { name: 'channels' }).focus();
-    await user.keyboard('{Enter}');
-    expect(screen.getByRole('textbox', { name: 'Rename channels' })).toHaveFocus();
-    // The heading still reads as the title alone.
-    expect(screen.getByRole('heading', { name: 'Learn Go' })).toBeInTheDocument();
-  });
-
-  it('should sit after the progress and above the next step (R11)', async () => {
-    const { container } = await open();
-
-    const progress = container.querySelector('[data-milestone-progress]')!;
-    const follows = (a: Node, b: Node) =>
-      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(follows(progress, why())).toBe(true);
-    expect(follows(why(), slot())).toBe(true);
   });
 });

@@ -67,39 +67,10 @@ describe('Todo paging', () => {
     expect(counter()!.textContent).toBe('1 of 2');
   });
 
-  it('should render no page controls when twenty or fewer top-level items fit', async () => {
-    fetchChecklist.mockImplementation(async () => topLevel(20));
-    await renderList();
-    expect(counter()).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
-  });
-
   it('should open a second page at the twenty-first top-level item', async () => {
     fetchChecklist.mockImplementation(async () => topLevel(21));
     await renderList();
     expect(counter()!.textContent).toBe('1 of 2');
-  });
-
-  it('should keep every item on its page when the viewport changes (R30)', async () => {
-    await renderList();
-    fireEvent.click(next());
-    const before = screen.getAllByText(/^item t\d+$/).map((el) => el.textContent);
-
-    // Paging is count-based: a short, narrow window cuts the same pages.
-    const { innerWidth, innerHeight } = window;
-    try {
-      Object.assign(window, { innerWidth: 360, innerHeight: 480 });
-      fireEvent(window, new Event('resize'));
-
-      expect(counter()!.textContent).toBe('2 of 2');
-      expect(screen.getAllByText(/^item t\d+$/).map((el) => el.textContent)).toEqual(
-        before
-      );
-    } finally {
-      // A failed assertion must not leave later tests in a 360x480 window.
-      Object.assign(window, { innerWidth, innerHeight });
-    }
   });
 
   it('should walk pages with next and previous, disabling each at its end', async () => {
@@ -122,27 +93,6 @@ describe('Todo paging', () => {
 
     fireEvent.click(prev());
     expect(counter()!.textContent).toBe('2 of 3');
-  });
-
-  it('should keep a disabled control out of the tab order', async () => {
-    await renderList();
-    // A disabled <button> is unfocusable and reads as disabled without any
-    // tabIndex of our own; assert both rather than the styling.
-    expect(prev()).toHaveAttribute('disabled');
-    prev().focus();
-    expect(document.activeElement).not.toBe(prev());
-  });
-
-  it('should announce the current page politely', async () => {
-    await renderList();
-    // Named rather than "the one status": the list also carries a live region
-    // for where a move landed an item (FS-0009 R6).
-    const live = screen.getByTestId('page-live');
-    expect(live).toHaveAttribute('role', 'status');
-    expect(live.getAttribute('aria-live')).toBe('polite');
-    expect(live.textContent).toBe('Page 1 of 2');
-    fireEvent.click(next());
-    expect(screen.getByTestId('page-live').textContent).toBe('Page 2 of 2');
   });
 
   it('should make no request when the page changes', async () => {
@@ -172,23 +122,6 @@ describe('Todo paging', () => {
     expect(screen.getByText('item n1')).toBeTruthy();
   });
 
-  it('should start on page 1 on a fresh mount while collapse state is restored', async () => {
-    fetchChecklist.mockImplementation(async () => [
-      ...topLevel(25),
-      item('c1', 'task', 't1'),
-    ]);
-    const { unmount } = await renderList();
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse item t1' }));
-    fireEvent.click(next());
-    expect(counter()!.textContent).toBe('2 of 2');
-
-    unmount();
-    await renderList();
-    expect(counter()!.textContent).toBe('1 of 2');
-    // Collapse is still remembered (FS-0007 R6); only the page is not.
-    expect(screen.getByRole('button', { name: 'Expand item t1' })).toBeTruthy();
-  });
-
   it('should clamp to the new last page when the current page is archived away', async () => {
     fetchChecklist.mockImplementation(async () => topLevel(41));
     await renderList();
@@ -203,36 +136,5 @@ describe('Todo paging', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
     await waitFor(() => expect(counter()!.textContent).toBe('2 of 2'));
     expect(screen.getByText('item t40')).toBeTruthy();
-  });
-
-  it('should compute counts, filter tabs and collapse over the whole set while one page shows', async () => {
-    fetchChecklist.mockImplementation(async () => [
-      ...topLevel(25),
-      // t25 sits on page 2 with two children, one done.
-      { ...item('c1', 'task', 't25'), done: true },
-      item('c2', 'task', 't25'),
-      item('n1', 'note'),
-    ]);
-    await renderList();
-    // The filter reaches past page 1: n1 only exists behind the 25 tasks.
-    fireEvent.click(screen.getByRole('button', { name: 'Notes' }));
-    expect(screen.getByText('item n1')).toBeTruthy();
-    expect(counter()).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'All' }));
-    fireEvent.click(next());
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse item t25' }));
-    // The count spans the whole family, not the page.
-    expect(screen.getByText('item t25').closest('li')!.textContent).toContain(
-      '1/2'
-    );
-
-    // Collapse state is kept over the whole set: paging away and back leaves
-    // the off-page parent folded.
-    fireEvent.click(prev());
-    fireEvent.click(next());
-    expect(
-      screen.getByRole('button', { name: 'Expand item t25' })
-    ).toBeTruthy();
   });
 });

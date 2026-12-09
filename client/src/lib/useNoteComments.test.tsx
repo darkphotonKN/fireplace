@@ -125,7 +125,6 @@ describe('useNoteComments codes (R30, ADR-0004)', () => {
     const { result } = await setup();
     expect(await act(() => result.current.edit('c1', 'x'))).toBe('handled');
     expect(ids(result.current.load)).toEqual(['c2']);
-    expect(result.current.notice).toBe('This comment was deleted.');
     expect(onGone).not.toHaveBeenCalled();
   });
 

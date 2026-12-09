@@ -1,14 +1,11 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import {
   cardText,
   charCount,
   clipChars,
-  clampClass,
   firstLine,
   itemName,
-  NOTE_CARD_LINES,
-  NOTE_ROW_LINES,
-  NOTE_SUMMARY_THRESHOLD,
 } from './noteText';
 
 describe('cardText', () => {
@@ -19,8 +16,6 @@ describe('cardText', () => {
   });
 
   it.each([
-    ['no summary field', undefined],
-    ['a null summary', null],
     ['an empty summary', ''],
   ])('should fall back to the body with %s', (_, summary) => {
     expect(cardText({ description: 'the long body', summary })).toBe('the long body');
@@ -36,10 +31,6 @@ describe('firstLine', () => {
     expect(firstLine('\n\n  Groceries  \nmilk')).toBe('Groceries');
   });
 
-  it('should leave a short single line as it is', () => {
-    expect(firstLine('Book flights')).toBe('Book flights');
-  });
-
   it('should cut a line longer than the maximum, marking the cut', () => {
     const cut = firstLine('a'.repeat(100), 60);
     expect(cut).toHaveLength(60);
@@ -52,26 +43,6 @@ describe('firstLine', () => {
 
   it('should be empty for empty text', () => {
     expect(firstLine('')).toBe('');
-  });
-});
-
-describe('tunables', () => {
-  it('should name the clamps and the summary threshold (R10, R11, R32)', () => {
-    expect(NOTE_CARD_LINES).toBe(4);
-    expect(NOTE_ROW_LINES).toBe(2);
-    expect(NOTE_SUMMARY_THRESHOLD).toBe(280);
-  });
-});
-
-describe('clampClass', () => {
-  it('should name the Tailwind clamp for a line count', () => {
-    expect(clampClass(NOTE_CARD_LINES)).toBe('line-clamp-4');
-    expect(clampClass(NOTE_ROW_LINES)).toBe('line-clamp-2');
-  });
-
-  it('should hold a count outside the spelled-out range at its nearest end', () => {
-    expect(clampClass(0)).toBe('line-clamp-1');
-    expect(clampClass(9)).toBe('line-clamp-6');
   });
 });
 

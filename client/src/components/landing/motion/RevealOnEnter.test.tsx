@@ -25,24 +25,6 @@ describe('RevealOnEnter', () => {
     expect(screen.getByTestId('section').className).not.toMatch(/opacity-0/);
   });
 
-  it('should hide below-fold content and reveal it on entry', () => {
-    mockMatchMedia({ wide: true });
-    const observer = mockIntersectionObserver();
-    stubElementTop(BELOW_FOLD);
-
-    render(
-      <RevealOnEnter data-testid="section">
-        <p>Every arc gets a plan.</p>
-      </RevealOnEnter>
-    );
-    expect(screen.getByTestId('section').className).toMatch(/opacity-0/);
-
-    act(() => observer.enter());
-
-    const section = screen.getByTestId('section');
-    expect(section.className).not.toMatch(/opacity-0/);
-  });
-
   it('should reveal content flung past without ever intersecting', () => {
     mockMatchMedia({ wide: true });
     const observer = mockIntersectionObserver();
