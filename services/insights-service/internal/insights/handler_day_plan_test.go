@@ -36,6 +36,32 @@ type fakeDayPlans struct {
 	settings    dayplan.Settings
 	gotMinutes  *int
 	setSettings bool
+
+	custom   dayplan.CustomDayPlan
+	pickable []dayplan.PickableItem
+	gotQ     string
+	removed  bool
+}
+
+func (f *fakeDayPlans) GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.CustomDayPlan, error) {
+	f.gotPlan, f.gotUser, f.gotDate = planID, userID, date
+	return f.custom, f.err
+}
+
+func (f *fakeDayPlans) AddCustomDayPlanEntry(ctx context.Context, planID, userID uuid.UUID, date string, itemID uuid.UUID) (dayplan.CustomDayPlan, error) {
+	f.gotPlan, f.gotUser, f.gotDate, f.gotItem = planID, userID, date, &itemID
+	return f.custom, f.err
+}
+
+func (f *fakeDayPlans) RemoveCustomDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error {
+	f.removed = true
+	f.gotEntry, f.gotUser = entryID, userID
+	return f.err
+}
+
+func (f *fakeDayPlans) ListPickableItems(ctx context.Context, planID, userID uuid.UUID, q string) ([]dayplan.PickableItem, error) {
+	f.gotPlan, f.gotUser, f.gotQ = planID, userID, q
+	return f.pickable, f.err
 }
 
 func (f *fakeDayPlans) GetDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.DayPlan, error) {
@@ -452,4 +478,131 @@ func TestHandlerSetDayPlanSettings_TheRealServiceRefusesOffStepWithInvalidArgume
 
 func equalInt32(a, b *int32) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
+func TestHandlerCustomDayPlan_ForwardsTheCallsAndMapsThePlan(t *testing.T) {
+	planID, userID, item, parent, entryID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	revision, enabled := 2, true
+	plans := &fakeDayPlans{custom: dayplan.CustomDayPlan{
+		Key: guided.DayKey{PlanID: planID, UserID: userID, Date: time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC)}, Planned: true,
+		Entries: []dayplan.Entry{{
+			ID: entryID, Kind: dayplan.EntryExistingItem, ItemID: &item, ParentItemID: &parent,
+			Text: "Solve 3 BFS problems", Revision: &revision, Ticked: true, RevisionsEnabled: &enabled,
+		}},
+	}}
+	h := NewHandler(nil, plans, nil)
+
+	resp, err := h.AddCustomDayPlanEntry(context.Background(), &pb.AddCustomDayPlanEntryRequest{
+		PlanId: planID.String(), UserId: userID.String(), Date: "2026-10-25", ItemId: item.String(),
+	})
+
+	if err != nil {
+		t.Fatalf("AddCustomDayPlanEntry: %v", err)
+	}
+	if plans.gotPlan != planID || plans.gotUser != userID || plans.gotDate != "2026-10-25" || plans.gotItem == nil || *plans.gotItem != item {
+		t.Fatalf("service got plan %s user %s date %q item %v", plans.gotPlan, plans.gotUser, plans.gotDate, plans.gotItem)
+	}
+	p := resp.GetPlan()
+	if p.GetPlanId() != planID.String() || p.GetDate() != "2026-10-25" || p.GetStatus() != "planned" || len(p.GetEntries()) != 1 {
+		t.Fatalf("plan = %v", p)
+	}
+	e := p.GetEntries()[0]
+	if e.GetId() != entryID.String() || e.GetKind() != "existing_item" || e.GetItemId() != item.String() || e.GetParentItemId() != parent.String() ||
+		e.GetReason() != "" || e.Minutes != nil || e.GetRevision() != 2 || !e.GetTicked() || !e.GetRevisionsEnabled() {
+		t.Fatalf("entry = %v", e)
+	}
+
+	plans.custom = dayplan.CustomDayPlan{Key: plans.custom.Key, Entries: []dayplan.Entry{}}
+	read, err := h.GetCustomDayPlan(context.Background(), &pb.GetCustomDayPlanRequest{PlanId: planID.String(), UserId: userID.String(), Date: "2026-10-25"})
+	if err != nil || read.GetPlan().GetStatus() != "not_planned" || read.GetPlan().GetEntries() == nil || len(read.GetPlan().GetEntries()) != 0 {
+		t.Fatalf("read = %v err %v, want not_planned with no entries", read, err)
+	}
+
+	if _, err := h.RemoveCustomDayPlanEntry(context.Background(), &pb.RemoveCustomDayPlanEntryRequest{EntryId: entryID.String(), UserId: userID.String()}); err != nil ||
+		!plans.removed || plans.gotEntry != entryID || plans.gotUser != userID {
+		t.Fatalf("remove err %v, service removed %v entry %s user %s", err, plans.removed, plans.gotEntry, plans.gotUser)
+	}
+}
+
+func TestHandlerListDayPlanCandidates_ForwardsQAndMapsParents(t *testing.T) {
+	planID, userID, top, child := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	plans := &fakeDayPlans{pickable: []dayplan.PickableItem{
+		{ItemID: top, Text: "Graphs"},
+		{ItemID: child, Text: "Solve 3 BFS problems", ParentItemID: &top, ParentText: "Graphs"},
+	}}
+	h := NewHandler(nil, plans, nil)
+
+	resp, err := h.ListDayPlanCandidates(context.Background(), &pb.ListDayPlanCandidatesRequest{PlanId: planID.String(), UserId: userID.String(), Q: ptrTo("bfs")})
+
+	if err != nil || plans.gotPlan != planID || plans.gotUser != userID || plans.gotQ != "bfs" {
+		t.Fatalf("err %v, service got plan %s user %s q %q", err, plans.gotPlan, plans.gotUser, plans.gotQ)
+	}
+	cs := resp.GetCandidates()
+	if len(cs) != 2 || cs[0].GetItemId() != top.String() || cs[0].ParentItemId != nil || cs[0].ParentText != nil ||
+		cs[1].GetParentItemId() != top.String() || cs[1].GetParentText() != "Graphs" || cs[1].GetText() != "Solve 3 BFS problems" {
+		t.Fatalf("candidates = %v", cs)
+	}
+
+	plans.pickable = nil
+	none, err := h.ListDayPlanCandidates(context.Background(), &pb.ListDayPlanCandidatesRequest{PlanId: planID.String(), UserId: userID.String()})
+	if err != nil || plans.gotQ != "" || none.GetCandidates() == nil {
+		t.Fatalf("no q: err %v q %q candidates %v, want an empty list", err, plans.gotQ, none.GetCandidates())
+	}
+}
+
+func TestHandlerCustomDayPlan_MapsErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		svcErr   error
+		wantCode codes.Code
+		wantErr  errcode.Code
+	}{
+		{"full", fmt.Errorf("x: %w", dayplan.ErrCustomDayPlanFull), codes.FailedPrecondition, errcode.CustomDayPlanFull},
+		{"not pickable", fmt.Errorf("x: %w", dayplan.ErrItemNotPickable), codes.FailedPrecondition, errcode.DayPlanItemNotPickable},
+		{"date out of range", fmt.Errorf("x: %w", guided.ErrDateOutOfRange), codes.InvalidArgument, errcode.BriefDateOutOfRange},
+		{"not found", fmt.Errorf("x: %w", commonconstants.ErrNotFound), codes.NotFound, ""},
+	}
+	ctx, id := context.Background(), uuid.NewString()
+	ops := map[string]func(h *Handler, id string) error{
+		"Get": func(h *Handler, id string) error {
+			_, err := h.GetCustomDayPlan(ctx, &pb.GetCustomDayPlanRequest{PlanId: id, UserId: uuid.NewString(), Date: "2026-10-25"})
+			return err
+		},
+		"Add": func(h *Handler, id string) error {
+			_, err := h.AddCustomDayPlanEntry(ctx, &pb.AddCustomDayPlanEntryRequest{PlanId: id, UserId: uuid.NewString(), Date: "2026-10-25", ItemId: uuid.NewString()})
+			return err
+		},
+		"Remove": func(h *Handler, id string) error {
+			_, err := h.RemoveCustomDayPlanEntry(ctx, &pb.RemoveCustomDayPlanEntryRequest{EntryId: id, UserId: uuid.NewString()})
+			return err
+		},
+		"Candidates": func(h *Handler, id string) error {
+			_, err := h.ListDayPlanCandidates(ctx, &pb.ListDayPlanCandidatesRequest{PlanId: id, UserId: uuid.NewString()})
+			return err
+		},
+	}
+	for op, call := range ops {
+		for _, tt := range tests {
+			t.Run(op+"/"+tt.name, func(t *testing.T) {
+				err := call(NewHandler(nil, &fakeDayPlans{err: tt.svcErr}, nil), id)
+
+				if status.Code(err) != tt.wantCode {
+					t.Fatalf("code = %s, want %s (err %v)", status.Code(err), tt.wantCode, err)
+				}
+				code, ok := commongrpc.DomainCode(err)
+				if (tt.wantErr != "" && (!ok || code != tt.wantErr)) || (tt.wantErr == "" && ok) {
+					t.Fatalf("domain code = %q (ok %v), want %q", code, ok, tt.wantErr)
+				}
+			})
+		}
+		t.Run(op+"/malformed id", func(t *testing.T) {
+			if err := call(NewHandler(nil, &fakeDayPlans{}, nil), "nope"); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("code = %s, want InvalidArgument", status.Code(err))
+			}
+		})
+	}
+	bad := &pb.AddCustomDayPlanEntryRequest{PlanId: id, UserId: uuid.NewString(), Date: "2026-10-25", ItemId: "nope"}
+	if _, err := NewHandler(nil, &fakeDayPlans{}, nil).AddCustomDayPlanEntry(ctx, bad); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("malformed item id: code = %s, want InvalidArgument", status.Code(err))
+	}
 }

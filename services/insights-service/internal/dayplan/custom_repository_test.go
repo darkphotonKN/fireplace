@@ -1,0 +1,294 @@
+package dayplan
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+
+	"github.com/darkphotonKN/fireplace/services/insights-service/internal/guided"
+	"github.com/google/uuid"
+)
+
+// Custom day plans (FS-QVWTD) against the insights test database, as the rest
+// of the repository is proven. Skipped as openTestDB skips.
+
+// customEntry is an add of item, as the service builds it.
+func customEntry(item uuid.UUID, text string) Entry {
+	return Entry{ID: uuid.New(), Kind: EntryExistingItem, ItemID: &item, Text: text}
+}
+
+func TestRepositoryIntegration_AKeyHoldsAGeneratedAndACustomPlanSideBySide(t *testing.T) {
+	db := openTickDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	generated := testPlan(key, "Graphs")
+	if _, won, err := repo.Save(ctx, generated, DrawRef{}); err != nil || !won {
+		t.Fatalf("Save: won %v err %v", won, err)
+	}
+	item := uuid.New()
+
+	custom, err := repo.AddCustomEntry(ctx, key, customEntry(item, "Solve 3 BFS problems"))
+
+	if err != nil {
+		t.Fatalf("AddCustomEntry: %v", err)
+	}
+	if !custom.Planned || len(custom.Entries) != 1 || custom.DrawID == generated.DrawID {
+		t.Fatalf("custom = %+v, want one entry under its own draw", custom)
+	}
+	found, ok, err := repo.Find(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("Find: ok %v err %v", ok, err)
+	}
+	assertSamePlan(t, found, generated)
+	again, ok, err := repo.FindCustom(ctx, key)
+	if err != nil || !ok || again.DrawID != custom.DrawID || len(again.Entries) != 1 {
+		t.Fatalf("FindCustom = %+v ok %v err %v", again, ok, err)
+	}
+}
+
+func TestRepositoryIntegration_AddsAppendInOrderOnceEachUpToTheCap(t *testing.T) {
+	db := openTestDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	if _, ok, err := repo.FindCustom(ctx, key); err != nil || ok {
+		t.Fatalf("FindCustom before any add: ok %v err %v, want nothing stored", ok, err)
+	}
+	parent, items := uuid.New(), make([]uuid.UUID, MaxCustomEntries)
+	for i := range items {
+		items[i] = uuid.New()
+		e := customEntry(items[i], fmt.Sprintf("Step %d", i))
+		if i == 0 {
+			e.ParentItemID, e.Revision = &parent, ptr(2)
+		}
+		if _, err := repo.AddCustomEntry(ctx, key, e); err != nil {
+			t.Fatalf("add %d: %v", i, err)
+		}
+	}
+
+	// Already in the plan: unchanged, even at the cap.
+	p, err := repo.AddCustomEntry(ctx, key, customEntry(items[3], "Step 3 again"))
+	if err != nil || len(p.Entries) != MaxCustomEntries {
+		t.Fatalf("re-add at the cap = %d entries, err %v; want the plan unchanged", len(p.Entries), err)
+	}
+	for i, e := range p.Entries {
+		if *e.ItemID != items[i] || e.Text != fmt.Sprintf("Step %d", i) || e.Kind != EntryExistingItem ||
+			e.Reason != "" || e.Minutes != nil || e.Ticked {
+			t.Fatalf("entry %d = %+v, want item %s in add order with no reason and no minutes", i, e, items[i])
+		}
+	}
+	if first := p.Entries[0]; !eq(first.ParentItemID, &parent) || !eq(first.Revision, ptr(2)) {
+		t.Fatalf("first entry = %+v, want its parent and revision kept", first)
+	}
+
+	if _, err := repo.AddCustomEntry(ctx, key, customEntry(uuid.New(), "One too many")); !errors.Is(err, ErrCustomDayPlanFull) {
+		t.Fatalf("21st add = %v, want ErrCustomDayPlanFull", err)
+	}
+}
+
+func TestRepositoryIntegration_ConcurrentAddsNeverPassTheCapNorStoreAnItemTwice(t *testing.T) {
+	db := openTestDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+
+	// Twenty-one distinct items and five adds of one more, all at once, on a
+	// key with no plan yet.
+	same := uuid.New()
+	var adds []Entry
+	for range MaxCustomEntries + 1 {
+		adds = append(adds, customEntry(uuid.New(), "Distinct"))
+	}
+	for range 5 {
+		adds = append(adds, customEntry(same, "Same"))
+	}
+	errs := make([]error, len(adds))
+	var wg sync.WaitGroup
+	for i, e := range adds {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = repo.AddCustomEntry(ctx, key, e)
+		}()
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil && !errors.Is(err, ErrCustomDayPlanFull) {
+			t.Fatalf("add %d: %v", i, err)
+		}
+	}
+	var plans, entries, sameEntries int
+	if err := db.Get(&plans, `SELECT count(*) FROM day_plans WHERE plan_id = $1 AND kind = 'custom'`, key.PlanID); err != nil || plans != 1 {
+		t.Fatalf("custom plans = %d (%v), want 1", plans, err)
+	}
+	p, _, err := repo.FindCustom(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries = len(p.Entries)
+	for i, e := range p.Entries {
+		if *e.ItemID == same {
+			sameEntries++
+		}
+		if e.ID == uuid.Nil || i != indexOf(p.Entries, e.ID) {
+			t.Fatalf("entries out of order: %+v", p.Entries)
+		}
+	}
+	if entries != MaxCustomEntries || sameEntries > 1 {
+		t.Fatalf("entries = %d with the repeated item %d times, want %d and at most once", entries, sameEntries, MaxCustomEntries)
+	}
+}
+
+func indexOf(entries []Entry, id uuid.UUID) int {
+	for i, e := range entries {
+		if e.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestRepositoryIntegration_RemoveClosesTheGapAndLeavesTheTick(t *testing.T) {
+	db := openTickDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	var added []Entry
+	for i := range 4 {
+		e := customEntry(uuid.New(), fmt.Sprintf("Step %d", i))
+		if _, err := repo.AddCustomEntry(ctx, key, e); err != nil {
+			t.Fatal(err)
+		}
+		added = append(added, e)
+	}
+	gone := added[1]
+	p, _, _ := repo.FindCustom(ctx, key)
+	if _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *gone.ItemID, EntryID: gone.ID, DrawID: p.DrawID}); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := repo.RemoveCustomEntry(ctx, key, gone.ID)
+
+	if err != nil || !removed {
+		t.Fatalf("RemoveCustomEntry = %v, %v; want removed", removed, err)
+	}
+	var positions []int
+	if err := db.Select(&positions, `SELECT position FROM day_plan_entries WHERE draw_id = $1 ORDER BY position`, p.DrawID); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(positions) != "[0 1 2]" {
+		t.Fatalf("positions = %v, want the gap closed", positions)
+	}
+	got, ok, err := repo.FindCustom(ctx, key)
+	if err != nil || !ok || len(got.Entries) != 3 || got.Entries[0].ID != added[0].ID || got.Entries[1].ID != added[2].ID || got.Entries[2].ID != added[3].ID {
+		t.Fatalf("after remove = %+v ok %v err %v, want the other three in order", got.Entries, ok, err)
+	}
+	var ticks int
+	if err := db.Get(&ticks, `SELECT count(*) FROM day_ticks WHERE plan_id = $1 AND item_id = $2`, key.PlanID, *gone.ItemID); err != nil || ticks != 1 {
+		t.Fatalf("ticks on the removed entry's item = %d (%v), want it kept", ticks, err)
+	}
+	if again, err := repo.RemoveCustomEntry(ctx, key, gone.ID); err != nil || again {
+		t.Fatalf("second remove = %v, %v; want nothing removed", again, err)
+	}
+	// Emptied, the plan stays planned (S3), and the next add still appends.
+	for _, e := range got.Entries {
+		if _, err := repo.RemoveCustomEntry(ctx, key, e.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if empty, ok, err := repo.FindCustom(ctx, key); err != nil || !ok || len(empty.Entries) != 0 || empty.DrawID != p.DrawID {
+		t.Fatalf("emptied plan = %+v ok %v err %v, want it stored with no entries", empty, ok, err)
+	}
+	if again, err := repo.AddCustomEntry(ctx, key, customEntry(uuid.New(), "Again")); err != nil || len(again.Entries) != 1 {
+		t.Fatalf("add after emptying = %+v, %v", again, err)
+	}
+}
+
+func TestRepositoryIntegration_FindCustomByEntryFindsOnlyTheUsersCustomEntries(t *testing.T) {
+	db := openTestDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	generated := testPlan(key, "Graphs")
+	if _, _, err := repo.Save(ctx, generated, DrawRef{}); err != nil {
+		t.Fatal(err)
+	}
+	e := customEntry(uuid.New(), "Step")
+	if _, err := repo.AddCustomEntry(ctx, key, e); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, ok, err := repo.FindCustomByEntry(ctx, e.ID, key.UserID); err != nil || !ok || got != key {
+		t.Fatalf("FindCustomByEntry = %+v ok %v err %v, want the key", got, ok, err)
+	}
+	for name, find := range map[string]func() (guided.DayKey, bool, error){
+		"another user's": func() (guided.DayKey, bool, error) { return repo.FindCustomByEntry(ctx, e.ID, uuid.New()) },
+		"a generated entry": func() (guided.DayKey, bool, error) {
+			return repo.FindCustomByEntry(ctx, generated.Groups[0].Entries[0].ID, key.UserID)
+		},
+		"an unknown entry": func() (guided.DayKey, bool, error) { return repo.FindCustomByEntry(ctx, uuid.New(), key.UserID) },
+	} {
+		if _, ok, err := find(); err != nil || ok {
+			t.Fatalf("%s: ok %v err %v, want not found", name, ok, err)
+		}
+	}
+	// Removing through another key, or a generated entry, removes nothing.
+	if removed, err := repo.RemoveCustomEntry(ctx, key, generated.Groups[0].Entries[0].ID); err != nil || removed {
+		t.Fatalf("remove of a generated entry = %v, %v", removed, err)
+	}
+}
+
+// A tick through a custom entry is the item's one day tick (FS-QVWTD D8): the
+// generated plan's entry for the item reads it, an untick from that entry
+// removes it, and it moves both rows' tick_version, so a generated redraw in
+// flight loses (R7).
+func TestRepositoryIntegration_ATickThroughACustomEntryIsSharedAndMovesBothRows(t *testing.T) {
+	db := openTickDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	generated := testPlan(key, "Graphs")
+	if _, _, err := repo.Save(ctx, generated, DrawRef{}); err != nil {
+		t.Fatal(err)
+	}
+	shared := generated.Groups[0].Entries[0]
+	e := customEntry(*shared.ItemID, shared.Text)
+	if _, err := repo.AddCustomEntry(ctx, key, e); err != nil {
+		t.Fatal(err)
+	}
+
+	// The tick goes the way TickEntry sends it: found by entry, custom draw.
+	custom, ok, err := repo.FindByEntry(ctx, e.ID, key.UserID)
+	if err != nil || !ok || custom.Source != SourceCustom || custom.DrawID == generated.DrawID {
+		t.Fatalf("FindByEntry = %+v ok %v err %v, want the custom plan", custom, ok, err)
+	}
+	if found, ok := custom.entry(e.ID); !ok || found.Reason != "" || found.Kind != EntryExistingItem {
+		t.Fatalf("custom entry = %+v ok %v", found, ok)
+	}
+	started, _, _ := repo.Find(ctx, key)
+	if _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *e.ItemID, EntryID: e.ID, DrawID: custom.DrawID}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, _, _ := repo.Find(ctx, key)
+	if !got.Groups[0].Entries[0].Ticked {
+		t.Fatal("the generated plan's entry for the item does not read the tick")
+	}
+	if _, won, err := repo.Save(ctx, testPlan(key, "Trees"), started.Ref()); err != nil || won {
+		t.Fatalf("redraw across a custom tick = won %v err %v, want lost", won, err)
+	}
+	var versions []int64
+	if err := db.Select(&versions, `SELECT tick_version FROM day_plans WHERE plan_id = $1 ORDER BY kind`, key.PlanID); err != nil || fmt.Sprint(versions) != "[1 1]" {
+		t.Fatalf("tick versions = %v (%v), want both rows moved", versions, err)
+	}
+	if removed, err := repo.Untick(ctx, key, *shared.ItemID); err != nil || !removed {
+		t.Fatalf("untick from the generated side = %v, %v", removed, err)
+	}
+	if c, _, _ := repo.FindCustom(ctx, key); c.Entries[0].Ticked {
+		t.Fatal("custom entry still ticked after the untick")
+	}
+}

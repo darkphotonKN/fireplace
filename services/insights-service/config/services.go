@@ -66,7 +66,7 @@ func SetupServices(db *sqlx.DB, _ *amqp.Channel, registry discovery.Registry, re
 	dayPlanGen := ai.NewStructuredGenerator(ai.DayPlanConfig(), os.Getenv("OPENAI_API_KEY"), meter)
 	dayPlanRepo := dayplan.NewRepository(db)
 	dayPlanService := dayplan.NewService(planClient, dayPlanGen, guided.NewSnippetSource(guided.NoRetrieval{}, memory),
-		dayplan.Stores{DayPlans: dayPlanRepo, Revisions: dayPlanRepo, Settings: dayPlanRepo, Refreshes: refreshes})
+		dayplan.Stores{DayPlans: dayPlanRepo, Revisions: dayPlanRepo, Settings: dayPlanRepo, Refreshes: refreshes, Custom: dayPlanRepo})
 
 	// The note summary (FS-PGG2N R38-R44) is one metered call of its own kind
 	// on its own prompt, behind the plan-access check. It stores nothing.

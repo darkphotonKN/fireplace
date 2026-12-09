@@ -32,7 +32,22 @@ type Source string
 const (
 	SourceAI    Source = "ai"
 	SourceRules Source = "rules"
+	// SourceCustom is a custom day plan's: built by the user, never drawn
+	// (FS-QVWTD R3).
+	SourceCustom Source = "custom"
 )
+
+// Kind says which of a key's two day plans a stored row is (FS-QVWTD R1): the
+// generated one Plan my day draws, or the custom one the user builds.
+type Kind string
+
+const (
+	KindGenerated Kind = "generated"
+	KindCustom    Kind = "custom"
+)
+
+// MaxCustomEntries bounds a custom day plan (FS-QVWTD D4).
+const MaxCustomEntries = 20
 
 // EntryKind says whether an entry points at an existing item or proposes a
 // new child of a parent item.
@@ -71,10 +86,13 @@ type Group struct {
 	Entries []Entry
 }
 
-// DayPlan is the day plan for one key. Planned is false for the not_planned
-// state a read answers when nothing is stored, which has no source, draw time
-// or groups. RefreshesRemaining is derived from the refresh counter when
-// served, never stored.
+// DayPlan is a stored day plan for one key: the generated one wherever it is
+// read, drawn or served. A custom one is read and served as a CustomDayPlan
+// (FS-QVWTD A1), except that Store.FindByEntry, which a tick or untick starts
+// from, returns it as a DayPlan of one group with Source SourceCustom (R13).
+// Planned is false for the not_planned state a read answers when nothing is
+// stored, which has no source, draw time or groups. RefreshesRemaining is
+// derived from the refresh counter when served, never stored.
 //
 // DrawID names the stored draw and TickVersion counts the ticks and unticks
 // on the key; a redraw replaces the plan only if neither moved since it
@@ -108,4 +126,17 @@ type DrawRef struct {
 // Ref is the stored state p is, for a redraw starting from it.
 func (p DayPlan) Ref() DrawRef {
 	return DrawRef{DrawID: p.DrawID, TickVersion: p.TickVersion}
+}
+
+// CustomDayPlan is the custom day plan for one key (FS-QVWTD R3, R14): the
+// user's own entries, in the order they were added, all existing items with
+// no reason and no minutes. Planned is false for the not_planned state a read
+// answers when nothing was ever added for the key; an emptied plan stays
+// planned (S3). DrawID is minted when the plan is created and kept for its
+// life, so a tick finds its entries as it finds a generated draw's.
+type CustomDayPlan struct {
+	Key     guided.DayKey
+	Planned bool
+	DrawID  uuid.UUID
+	Entries []Entry
 }

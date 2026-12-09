@@ -50,38 +50,66 @@ type entryRow struct {
 	Ticked        bool       `db:"ticked"`
 }
 
-// Find returns the stored plan for key: the key's row and the entries of the
-// draw it serves, in drawn order, each with the day tick on its item for the
-// key (R24). Entries are append-only per draw, so a replace committing between
-// the two reads still leaves this draw's entries whole (R11).
+// Find returns the stored generated plan for key: the key's generated row and
+// the entries of the draw it serves, in drawn order, each with the day tick on
+// its item for the key (R24). A generated draw's entries are append-only, so a
+// replace committing between the two reads still leaves this draw's entries
+// whole (R11). A custom plan on the same key is never read here (FS-QVWTD R6).
 func (r *Repository) Find(ctx context.Context, key guided.DayKey) (DayPlan, bool, error) {
+	row, entries, ok, err := r.find(ctx, key, KindGenerated)
+	if !ok || err != nil {
+		return DayPlan{}, ok, err
+	}
+	return row.dayPlan(entries), true, nil
+}
+
+// find reads key's row of kind and the entries of the draw it serves, in
+// order, each with the day tick on its item for the key. A custom entry's NULL
+// reason reads as "".
+//
+// The entries are read in one statement after the row, without a
+// transaction. A generated draw's entries never change once written, so the
+// read is the draw as saved. A custom draw keeps its draw_id for life and its
+// entries change in place (an add appends, a remove deletes and closes the
+// gap, each in one transaction), so the read is the entries as last committed
+// when that statement ran, possibly newer than the row.
+func (r *Repository) find(ctx context.Context, key guided.DayKey, kind Kind) (planRow, []entryRow, bool, error) {
 	var row planRow
 	err := r.db.GetContext(ctx, &row, `
 		SELECT id, plan_id, user_id, plan_date, draw_id, source, generated_at, plan_state_hash, tick_version, free_draw_used
-		FROM day_plans WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date`,
-		key.PlanID, key.UserID, key.Date.Format(guided.DateLayout))
+		FROM day_plans WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind = $4`,
+		key.PlanID, key.UserID, key.Date.Format(guided.DateLayout), string(kind))
 	if errors.Is(err, sql.ErrNoRows) {
-		return DayPlan{}, false, nil
+		return planRow{}, nil, false, nil
 	}
 	if err != nil {
-		return DayPlan{}, false, commonhelpers.WrapDBErr("day_plans", "find", err)
+		return planRow{}, nil, false, commonhelpers.WrapDBErr("day_plans", "find", err)
 	}
 
 	var entries []entryRow
 	if err := r.db.SelectContext(ctx, &entries, `
-		SELECT e.id, e.group_position, e.group_label, e.kind, e.item_id, e.parent_item_id, e.text, e.reason, e.minutes, e.revision,
+		SELECT e.id, e.group_position, e.group_label, e.kind, e.item_id, e.parent_item_id, e.text, COALESCE(e.reason, '') AS reason, e.minutes, e.revision,
 			EXISTS (
 				SELECT 1 FROM day_ticks t
 				WHERE t.user_id = $2 AND t.plan_id = $3 AND t.plan_date = $4::date AND t.item_id = e.item_id
 			) AS ticked
 		FROM day_plan_entries e WHERE e.draw_id = $1 ORDER BY e.position`,
 		row.DrawID, row.UserID, row.PlanID, key.Date.Format(guided.DateLayout)); err != nil {
-		return DayPlan{}, false, commonhelpers.WrapDBErr("day_plan_entries", "list", err)
+		return planRow{}, nil, false, commonhelpers.WrapDBErr("day_plan_entries", "list", err)
 	}
+	return row, entries, true, nil
+}
 
+// key is the row's key, its date at UTC midnight.
+func (row planRow) key() guided.DayKey {
 	d := row.PlanDate
+	return guided.DayKey{PlanID: row.PlanID, UserID: row.UserID, Date: time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)}
+}
+
+// dayPlan is the stored plan the row and its draw's entries are.
+func (row planRow) dayPlan(entries []entryRow) DayPlan {
 	return DayPlan{
-		Key:           guided.DayKey{PlanID: row.PlanID, UserID: row.UserID, Date: time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)},
+		Key:           row.key(),
 		Planned:       true,
 		Source:        Source(row.Source),
 		GeneratedAt:   row.GeneratedAt.UTC(),
@@ -90,7 +118,7 @@ func (r *Repository) Find(ctx context.Context, key guided.DayKey) (DayPlan, bool
 		TickVersion:   row.TickVersion,
 		FreeDrawUsed:  row.FreeDrawUsed,
 		Groups:        toGroups(entries),
-	}, true, nil
+	}
 }
 
 // toGroups regroups entries read in drawn order: a new group starts wherever
@@ -154,8 +182,8 @@ func (r *Repository) save(ctx context.Context, p DayPlan, prev DrawRef) (int64, 
 	}
 	if prev == (DrawRef{}) {
 		err = tx.GetContext(ctx, &row, `
-			INSERT INTO day_plans (plan_id, user_id, plan_date, draw_id, source, generated_at, plan_state_hash, free_draw_used)
-			VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8)
+			INSERT INTO day_plans (plan_id, user_id, plan_date, kind, draw_id, source, generated_at, plan_state_hash, free_draw_used)
+			VALUES ($1, $2, $3::date, 'generated', $4, $5, $6, $7, $8)
 			ON CONFLICT ON CONSTRAINT day_plans_key DO NOTHING
 			RETURNING id, tick_version`,
 			p.Key.PlanID, p.Key.UserID, date, p.DrawID, string(p.Source), p.GeneratedAt, p.PlanStateHash, p.FreeDrawUsed)
@@ -163,7 +191,7 @@ func (r *Repository) save(ctx context.Context, p DayPlan, prev DrawRef) (int64, 
 		err = tx.GetContext(ctx, &row, `
 			UPDATE day_plans
 			SET draw_id = $5, source = $6, generated_at = $7, plan_state_hash = $8, free_draw_used = $9
-			WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND draw_id = $4 AND tick_version = $10
+			WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind = 'generated' AND draw_id = $4 AND tick_version = $10
 			RETURNING id, tick_version`,
 			p.Key.PlanID, p.Key.UserID, date, prev.DrawID, p.DrawID, string(p.Source), p.GeneratedAt, p.PlanStateHash, p.FreeDrawUsed, prev.TickVersion)
 	}
@@ -196,15 +224,20 @@ func (r *Repository) save(ctx context.Context, p DayPlan, prev DrawRef) (int64, 
 }
 
 // FindByEntry returns the user's stored plan whose current draw holds entry
-// entryID, as Find reads it. An entry only in a replaced draw, or another
-// user's, is not found.
+// entryID, generated or custom, read by find. A custom plan comes back as a
+// DayPlan, not a CustomDayPlan: one group (its stored label, never served)
+// under its draw, Source SourceCustom, and the generated-only fields as its
+// row holds them. That is what a tick or untick needs to treat its entry as a
+// generated entry's (FS-QVWTD R13). An entry only in a replaced draw, one
+// removed from a custom plan, or another user's, is not found.
 func (r *Repository) FindByEntry(ctx context.Context, entryID, userID uuid.UUID) (DayPlan, bool, error) {
 	var row struct {
 		PlanID   uuid.UUID `db:"plan_id"`
 		PlanDate time.Time `db:"plan_date"`
+		Kind     string    `db:"kind"`
 	}
 	err := r.db.GetContext(ctx, &row, `
-		SELECT p.plan_id, p.plan_date
+		SELECT p.plan_id, p.plan_date, p.kind
 		FROM day_plan_entries e JOIN day_plans p ON p.draw_id = e.draw_id
 		WHERE e.id = $1 AND p.user_id = $2`, entryID, userID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -213,8 +246,12 @@ func (r *Repository) FindByEntry(ctx context.Context, entryID, userID uuid.UUID)
 	if err != nil {
 		return DayPlan{}, false, commonhelpers.WrapDBErr("day_plan_entries", "find by id", err)
 	}
-	d := row.PlanDate
-	return r.Find(ctx, guided.DayKey{PlanID: row.PlanID, UserID: userID, Date: time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)})
+	key := planRow{PlanID: row.PlanID, UserID: userID, PlanDate: row.PlanDate}.key()
+	plan, entries, ok, err := r.find(ctx, key, Kind(row.Kind))
+	if !ok || err != nil {
+		return DayPlan{}, ok, err
+	}
+	return plan.dayPlan(entries), true, nil
 }
 
 // Tick records t in one transaction. First it moves the key's tick_version,
@@ -304,7 +341,11 @@ func (r *Repository) Untick(ctx context.Context, key guided.DayKey, itemID uuid.
 }
 
 // bumpTickVersion moves key's tick_version inside tx, taking the key's row
-// lock until tx ends. A key with no stored plan has no row and nothing moves.
+// locks until tx ends. A key with no stored plan has no row and nothing moves.
+// It moves both of the key's rows, generated and custom, whichever plan the
+// tick came through: ticks are shared, so a tick through a custom entry
+// changes what the generated plan shows and must make its in-flight redraw
+// lose too (FS-QVWTD R7).
 func bumpTickVersion(ctx context.Context, tx *sqlx.Tx, key guided.DayKey) error {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE day_plans SET tick_version = tick_version + 1

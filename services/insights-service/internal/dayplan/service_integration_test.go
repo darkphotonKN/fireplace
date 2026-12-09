@@ -18,7 +18,7 @@ import (
 func newDBService(db *sqlx.DB, plans PlanReader, gen Generator, refreshes guided.RefreshCounter) *Service {
 	repo := NewRepository(db)
 	return NewService(plans, gen, guided.NewSnippetSource(guided.NoRetrieval{}, noMemory{}),
-		Stores{DayPlans: repo, Revisions: repo, Settings: repo, Refreshes: refreshes})
+		Stores{DayPlans: repo, Revisions: repo, Settings: repo, Refreshes: refreshes, Custom: repo})
 }
 
 // Plan my day's redraws are capped by the Postgres refresh counter: the key's
@@ -215,5 +215,63 @@ func TestServiceIntegration_TheRevisionLadderThroughTicks(t *testing.T) {
 	}
 	if due, err := repo.DueRevisions(ctx, next); err != nil || len(due) != 1 || due[0].Rung != 1 {
 		t.Fatalf("due after the untick = %+v, %v; want revision 1 reopened", due, err)
+	}
+}
+
+// A custom plan stored on the key changes nothing about the generated one
+// (FS-QVWTD R6): the rule gate still serves the stored draw with no
+// generation and no count, a read returns that draw, a fallback rules draw
+// replaces only the generated plan, and the custom plan's adds never reach
+// the generator or the counter.
+func TestServiceIntegration_ACustomPlanOnTheKeyLeavesTheGeneratedPlanAsItWas(t *testing.T) {
+	db := openTestDB(t)
+	key := testKey(t, db)
+	tf := newTreeFixture()
+	plans := &fakePlans{profile: PlanProfile{Type: "learning", Focus: "Graphs"}, items: tf.items()}
+	gen := &fakeGenerator{}
+	counter := guided.NewRefreshCounters(db)
+	svc := newDBService(db, plans, gen, counter)
+	svc.now = func() time.Time { return key.Date.Add(12 * time.Hour) }
+	ctx := context.Background()
+	date := key.Date.Format(guided.DateLayout)
+	gen.answer(modelOutput(genGroup{Label: "Graphs", Entries: []genEntry{existing(tf.bfs, "x", 30)}}))
+
+	// One add before the first draw, one after: the custom row is there
+	// when the generated one is first inserted, and when it is redrawn.
+	if _, err := svc.AddCustomDayPlanEntry(ctx, key.PlanID, key.UserID, date, tf.bfs); err != nil {
+		t.Fatalf("add before the draw: %v", err)
+	}
+	drawn, err := svc.PlanMyDay(ctx, key.PlanID, key.UserID, date)
+	if err != nil || drawn.Source != SourceAI || len(drawn.Groups) != 1 {
+		t.Fatalf("first draw = %+v err %v, want the model's plan stored beside the custom one", drawn, err)
+	}
+	if _, err := svc.AddCustomDayPlanEntry(ctx, key.PlanID, key.UserID, date, tf.dp); err != nil {
+		t.Fatalf("add after the draw: %v", err)
+	}
+	if gen.calls() != 1 {
+		t.Fatalf("generations = %d, want only the draw's", gen.calls())
+	}
+
+	gated, err := svc.PlanMyDay(ctx, key.PlanID, key.UserID, date)
+	if err != nil || gated.DrawID != drawn.DrawID || gated.PlanStateHash != drawn.PlanStateHash || gated.RefreshesRemaining != guided.RefreshCap || gen.calls() != 1 {
+		t.Fatalf("Plan my day again = draw %s remaining %d err %v (%d generations), want the gate to serve draw %s free",
+			gated.DrawID, gated.RefreshesRemaining, err, gen.calls(), drawn.DrawID)
+	}
+	read, err := svc.GetDayPlan(ctx, key.PlanID, key.UserID, date)
+	if err != nil || read.DrawID != drawn.DrawID || read.Source != SourceAI || len(read.Groups) != 1 || len(read.Groups[0].Entries) != 1 {
+		t.Fatalf("GetDayPlan = %+v err %v, want the generated draw only", read, err)
+	}
+
+	items := tf.items()
+	items[3].Description = "Dynamic programming, again"
+	plans.setItems(items)
+	gen.fail(ai.ErrBudgetExhausted)
+	rules, err := svc.PlanMyDay(ctx, key.PlanID, key.UserID, date)
+	if err != nil || rules.Source != SourceRules || rules.RefreshesRemaining != guided.RefreshCap {
+		t.Fatalf("fallback = %+v err %v, want a free rules plan", rules, err)
+	}
+	custom, err := svc.GetCustomDayPlan(ctx, key.PlanID, key.UserID, date)
+	if err != nil || len(custom.Entries) != 2 || *custom.Entries[0].ItemID != tf.bfs || *custom.Entries[1].ItemID != tf.dp {
+		t.Fatalf("custom plan after the redraw = %+v err %v, want it untouched", custom, err)
 	}
 }

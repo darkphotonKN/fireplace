@@ -31,6 +31,11 @@ var rpcClasses = map[string]string{
 	"SetDayPlanSettings": rpcWrite,
 	// FS-PGG2N R44: a model call made only on the user's press.
 	"SummarizeNote": rpcGenerate,
+	// FS-QVWTD R15: the custom day plan never draws, on read or write.
+	"GetCustomDayPlan":         rpcRead,
+	"ListDayPlanCandidates":    rpcRead,
+	"AddCustomDayPlanEntry":    rpcWrite,
+	"RemoveCustomDayPlanEntry": rpcWrite,
 }
 
 // FS-02JBZ R92, A2: the daily brief's RPCs are gone; every RPC left is
@@ -77,6 +82,18 @@ func TestHandler_ReadRPCsNeverReachAGenerator(t *testing.T) {
 		"GetDayPlan": func(h *Handler) error {
 			_, err := h.GetDayPlan(context.Background(), &pb.GetDayPlanRequest{
 				PlanId: uuid.NewString(), UserId: uuid.NewString(), Date: "2026-10-25",
+			})
+			return err
+		},
+		"GetCustomDayPlan": func(h *Handler) error {
+			_, err := h.GetCustomDayPlan(context.Background(), &pb.GetCustomDayPlanRequest{
+				PlanId: uuid.NewString(), UserId: uuid.NewString(), Date: "2026-10-25",
+			})
+			return err
+		},
+		"ListDayPlanCandidates": func(h *Handler) error {
+			_, err := h.ListDayPlanCandidates(context.Background(), &pb.ListDayPlanCandidatesRequest{
+				PlanId: uuid.NewString(), UserId: uuid.NewString(),
 			})
 			return err
 		},

@@ -19,15 +19,19 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	InsightsService_GenerateSuggestion_FullMethodName = "/insights.InsightsService/GenerateSuggestion"
-	InsightsService_SuggestVideos_FullMethodName      = "/insights.InsightsService/SuggestVideos"
-	InsightsService_GetDayPlan_FullMethodName         = "/insights.InsightsService/GetDayPlan"
-	InsightsService_PlanMyDay_FullMethodName          = "/insights.InsightsService/PlanMyDay"
-	InsightsService_TickDayPlanEntry_FullMethodName   = "/insights.InsightsService/TickDayPlanEntry"
-	InsightsService_UntickDayPlanEntry_FullMethodName = "/insights.InsightsService/UntickDayPlanEntry"
-	InsightsService_SetItemRevisions_FullMethodName   = "/insights.InsightsService/SetItemRevisions"
-	InsightsService_SetDayPlanSettings_FullMethodName = "/insights.InsightsService/SetDayPlanSettings"
-	InsightsService_SummarizeNote_FullMethodName      = "/insights.InsightsService/SummarizeNote"
+	InsightsService_GenerateSuggestion_FullMethodName       = "/insights.InsightsService/GenerateSuggestion"
+	InsightsService_SuggestVideos_FullMethodName            = "/insights.InsightsService/SuggestVideos"
+	InsightsService_GetDayPlan_FullMethodName               = "/insights.InsightsService/GetDayPlan"
+	InsightsService_PlanMyDay_FullMethodName                = "/insights.InsightsService/PlanMyDay"
+	InsightsService_TickDayPlanEntry_FullMethodName         = "/insights.InsightsService/TickDayPlanEntry"
+	InsightsService_UntickDayPlanEntry_FullMethodName       = "/insights.InsightsService/UntickDayPlanEntry"
+	InsightsService_SetItemRevisions_FullMethodName         = "/insights.InsightsService/SetItemRevisions"
+	InsightsService_SetDayPlanSettings_FullMethodName       = "/insights.InsightsService/SetDayPlanSettings"
+	InsightsService_SummarizeNote_FullMethodName            = "/insights.InsightsService/SummarizeNote"
+	InsightsService_GetCustomDayPlan_FullMethodName         = "/insights.InsightsService/GetCustomDayPlan"
+	InsightsService_AddCustomDayPlanEntry_FullMethodName    = "/insights.InsightsService/AddCustomDayPlanEntry"
+	InsightsService_RemoveCustomDayPlanEntry_FullMethodName = "/insights.InsightsService/RemoveCustomDayPlanEntry"
+	InsightsService_ListDayPlanCandidates_FullMethodName    = "/insights.InsightsService/ListDayPlanCandidates"
 )
 
 // InsightsServiceClient is the client API for InsightsService service.
@@ -113,6 +117,37 @@ type InsightsServiceClient interface {
 	// a model error, timeout or empty output is Unavailable with
 	// NOTE_SUMMARY_FAILED.
 	SummarizeNote(ctx context.Context, in *SummarizeNoteRequest, opts ...grpc.CallOption) (*SummarizeNoteResponse, error)
+	// GetCustomDayPlan returns the caller's custom day plan for (plan, date):
+	// status "planned" with its entries in order, or "not_planned" with none
+	// when nothing was ever added for the date (FS-QVWTD R14). It never calls
+	// the model. Refusals: a date more than one day from the server's UTC date
+	// is InvalidArgument with ErrorInfo reason BRIEF_DATE_OUT_OF_RANGE; a plan
+	// the caller cannot access is NotFound.
+	GetCustomDayPlan(ctx context.Context, in *GetCustomDayPlanRequest, opts ...grpc.CallOption) (*GetCustomDayPlanResponse, error)
+	// AddCustomDayPlanEntry adds a pickable item of the plan to the caller's
+	// custom day plan for the date, creating the plan on the first add, and
+	// returns the plan (FS-QVWTD R9-R11). An item already in the plan returns
+	// the plan unchanged. Refusals, in order: the date rule
+	// (BRIEF_DATE_OUT_OF_RANGE); a plan the caller cannot access is NotFound;
+	// an item that is not an open, non-archived, long-term task of the plan is
+	// FailedPrecondition with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding
+	// 20 entries is FailedPrecondition with CUSTOM_DAY_PLAN_FULL. It never
+	// calls the model and never touches the generated day plan.
+	AddCustomDayPlanEntry(ctx context.Context, in *AddCustomDayPlanEntryRequest, opts ...grpc.CallOption) (*AddCustomDayPlanEntryResponse, error)
+	// RemoveCustomDayPlanEntry deletes an entry from the caller's custom day
+	// plan and closes the gap it leaves (FS-QVWTD R12). The day tick on its
+	// item and the revision ladder are left as they are. Refusals: an entry
+	// that is not in a custom day plan of the caller (unknown, removed, another
+	// user's, a generated plan's) is NotFound, as is a plan the caller cannot
+	// access; the entry's date outside the date rule is
+	// BRIEF_DATE_OUT_OF_RANGE.
+	RemoveCustomDayPlanEntry(ctx context.Context, in *RemoveCustomDayPlanEntryRequest, opts ...grpc.CallOption) (*RemoveCustomDayPlanEntryResponse, error)
+	// ListDayPlanCandidates returns every pickable item of the plan in tree
+	// order, with parent id and text on children, optionally filtered by q
+	// (case-insensitive, on the item's or its parent's text; blank filters
+	// nothing) (FS-QVWTD R16, R17). It takes no date and never generates. A
+	// plan the caller cannot access is NotFound.
+	ListDayPlanCandidates(ctx context.Context, in *ListDayPlanCandidatesRequest, opts ...grpc.CallOption) (*ListDayPlanCandidatesResponse, error)
 }
 
 type insightsServiceClient struct {
@@ -213,6 +248,46 @@ func (c *insightsServiceClient) SummarizeNote(ctx context.Context, in *Summarize
 	return out, nil
 }
 
+func (c *insightsServiceClient) GetCustomDayPlan(ctx context.Context, in *GetCustomDayPlanRequest, opts ...grpc.CallOption) (*GetCustomDayPlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetCustomDayPlanResponse)
+	err := c.cc.Invoke(ctx, InsightsService_GetCustomDayPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *insightsServiceClient) AddCustomDayPlanEntry(ctx context.Context, in *AddCustomDayPlanEntryRequest, opts ...grpc.CallOption) (*AddCustomDayPlanEntryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddCustomDayPlanEntryResponse)
+	err := c.cc.Invoke(ctx, InsightsService_AddCustomDayPlanEntry_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *insightsServiceClient) RemoveCustomDayPlanEntry(ctx context.Context, in *RemoveCustomDayPlanEntryRequest, opts ...grpc.CallOption) (*RemoveCustomDayPlanEntryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveCustomDayPlanEntryResponse)
+	err := c.cc.Invoke(ctx, InsightsService_RemoveCustomDayPlanEntry_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *insightsServiceClient) ListDayPlanCandidates(ctx context.Context, in *ListDayPlanCandidatesRequest, opts ...grpc.CallOption) (*ListDayPlanCandidatesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListDayPlanCandidatesResponse)
+	err := c.cc.Invoke(ctx, InsightsService_ListDayPlanCandidates_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // InsightsServiceServer is the server API for InsightsService service.
 // All implementations must embed UnimplementedInsightsServiceServer
 // for forward compatibility.
@@ -296,6 +371,37 @@ type InsightsServiceServer interface {
 	// a model error, timeout or empty output is Unavailable with
 	// NOTE_SUMMARY_FAILED.
 	SummarizeNote(context.Context, *SummarizeNoteRequest) (*SummarizeNoteResponse, error)
+	// GetCustomDayPlan returns the caller's custom day plan for (plan, date):
+	// status "planned" with its entries in order, or "not_planned" with none
+	// when nothing was ever added for the date (FS-QVWTD R14). It never calls
+	// the model. Refusals: a date more than one day from the server's UTC date
+	// is InvalidArgument with ErrorInfo reason BRIEF_DATE_OUT_OF_RANGE; a plan
+	// the caller cannot access is NotFound.
+	GetCustomDayPlan(context.Context, *GetCustomDayPlanRequest) (*GetCustomDayPlanResponse, error)
+	// AddCustomDayPlanEntry adds a pickable item of the plan to the caller's
+	// custom day plan for the date, creating the plan on the first add, and
+	// returns the plan (FS-QVWTD R9-R11). An item already in the plan returns
+	// the plan unchanged. Refusals, in order: the date rule
+	// (BRIEF_DATE_OUT_OF_RANGE); a plan the caller cannot access is NotFound;
+	// an item that is not an open, non-archived, long-term task of the plan is
+	// FailedPrecondition with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding
+	// 20 entries is FailedPrecondition with CUSTOM_DAY_PLAN_FULL. It never
+	// calls the model and never touches the generated day plan.
+	AddCustomDayPlanEntry(context.Context, *AddCustomDayPlanEntryRequest) (*AddCustomDayPlanEntryResponse, error)
+	// RemoveCustomDayPlanEntry deletes an entry from the caller's custom day
+	// plan and closes the gap it leaves (FS-QVWTD R12). The day tick on its
+	// item and the revision ladder are left as they are. Refusals: an entry
+	// that is not in a custom day plan of the caller (unknown, removed, another
+	// user's, a generated plan's) is NotFound, as is a plan the caller cannot
+	// access; the entry's date outside the date rule is
+	// BRIEF_DATE_OUT_OF_RANGE.
+	RemoveCustomDayPlanEntry(context.Context, *RemoveCustomDayPlanEntryRequest) (*RemoveCustomDayPlanEntryResponse, error)
+	// ListDayPlanCandidates returns every pickable item of the plan in tree
+	// order, with parent id and text on children, optionally filtered by q
+	// (case-insensitive, on the item's or its parent's text; blank filters
+	// nothing) (FS-QVWTD R16, R17). It takes no date and never generates. A
+	// plan the caller cannot access is NotFound.
+	ListDayPlanCandidates(context.Context, *ListDayPlanCandidatesRequest) (*ListDayPlanCandidatesResponse, error)
 	mustEmbedUnimplementedInsightsServiceServer()
 }
 
@@ -332,6 +438,18 @@ func (UnimplementedInsightsServiceServer) SetDayPlanSettings(context.Context, *S
 }
 func (UnimplementedInsightsServiceServer) SummarizeNote(context.Context, *SummarizeNoteRequest) (*SummarizeNoteResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SummarizeNote not implemented")
+}
+func (UnimplementedInsightsServiceServer) GetCustomDayPlan(context.Context, *GetCustomDayPlanRequest) (*GetCustomDayPlanResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetCustomDayPlan not implemented")
+}
+func (UnimplementedInsightsServiceServer) AddCustomDayPlanEntry(context.Context, *AddCustomDayPlanEntryRequest) (*AddCustomDayPlanEntryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AddCustomDayPlanEntry not implemented")
+}
+func (UnimplementedInsightsServiceServer) RemoveCustomDayPlanEntry(context.Context, *RemoveCustomDayPlanEntryRequest) (*RemoveCustomDayPlanEntryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RemoveCustomDayPlanEntry not implemented")
+}
+func (UnimplementedInsightsServiceServer) ListDayPlanCandidates(context.Context, *ListDayPlanCandidatesRequest) (*ListDayPlanCandidatesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListDayPlanCandidates not implemented")
 }
 func (UnimplementedInsightsServiceServer) mustEmbedUnimplementedInsightsServiceServer() {}
 func (UnimplementedInsightsServiceServer) testEmbeddedByValue()                         {}
@@ -516,6 +634,78 @@ func _InsightsService_SummarizeNote_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InsightsService_GetCustomDayPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetCustomDayPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).GetCustomDayPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_GetCustomDayPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).GetCustomDayPlan(ctx, req.(*GetCustomDayPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InsightsService_AddCustomDayPlanEntry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddCustomDayPlanEntryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).AddCustomDayPlanEntry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_AddCustomDayPlanEntry_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).AddCustomDayPlanEntry(ctx, req.(*AddCustomDayPlanEntryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InsightsService_RemoveCustomDayPlanEntry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveCustomDayPlanEntryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).RemoveCustomDayPlanEntry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_RemoveCustomDayPlanEntry_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).RemoveCustomDayPlanEntry(ctx, req.(*RemoveCustomDayPlanEntryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InsightsService_ListDayPlanCandidates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListDayPlanCandidatesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).ListDayPlanCandidates(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_ListDayPlanCandidates_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).ListDayPlanCandidates(ctx, req.(*ListDayPlanCandidatesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // InsightsService_ServiceDesc is the grpc.ServiceDesc for InsightsService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -558,6 +748,22 @@ var InsightsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SummarizeNote",
 			Handler:    _InsightsService_SummarizeNote_Handler,
+		},
+		{
+			MethodName: "GetCustomDayPlan",
+			Handler:    _InsightsService_GetCustomDayPlan_Handler,
+		},
+		{
+			MethodName: "AddCustomDayPlanEntry",
+			Handler:    _InsightsService_AddCustomDayPlanEntry_Handler,
+		},
+		{
+			MethodName: "RemoveCustomDayPlanEntry",
+			Handler:    _InsightsService_RemoveCustomDayPlanEntry_Handler,
+		},
+		{
+			MethodName: "ListDayPlanCandidates",
+			Handler:    _InsightsService_ListDayPlanCandidates_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

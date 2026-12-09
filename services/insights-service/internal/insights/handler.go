@@ -26,7 +26,8 @@ type InsightsService interface {
 
 // DayPlanService is the day plan (FS-02JBZ) the handler serves: a read that
 // never generates, Plan my day, the day tick on an entry, the per-item
-// revisions switch, and the per (user, plan) day plan setting.
+// revisions switch, and the per (user, plan) day plan setting; and the custom
+// day plan beside it (FS-QVWTD): its read, add, remove and pickable items.
 type DayPlanService interface {
 	GetDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.DayPlan, error)
 	PlanMyDay(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.DayPlan, error)
@@ -34,6 +35,11 @@ type DayPlanService interface {
 	UntickEntry(ctx context.Context, entryID, userID uuid.UUID) error
 	SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error
 	SetDayPlanSettings(ctx context.Context, planID, userID uuid.UUID, dailyMinutes *int) (dayplan.Settings, error)
+
+	GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.CustomDayPlan, error)
+	AddCustomDayPlanEntry(ctx context.Context, planID, userID uuid.UUID, date string, itemID uuid.UUID) (dayplan.CustomDayPlan, error)
+	RemoveCustomDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error
+	ListPickableItems(ctx context.Context, planID, userID uuid.UUID, q string) ([]dayplan.PickableItem, error)
 }
 
 // NoteSummaryService writes a note's summary on request and returns it
@@ -214,6 +220,78 @@ func (h *Handler) SetDayPlanSettings(ctx context.Context, req *pb.SetDayPlanSett
 	return &pb.SetDayPlanSettingsResponse{Settings: toPBSettings(saved)}, nil
 }
 
+// GetCustomDayPlan serves FS-QVWTD's read of the caller's custom day plan
+// (R14): planned with its entries, or not_planned. It never generates.
+func (h *Handler) GetCustomDayPlan(ctx context.Context, req *pb.GetCustomDayPlanRequest) (*pb.GetCustomDayPlanResponse, error) {
+	const op = "insights: get custom day plan"
+	planID, userID, err := parseIDs(req.GetPlanId(), req.GetUserId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	p, err := h.dayPlans.GetCustomDayPlan(ctx, planID, userID, req.GetDate())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, customDayPlanStatus(err))
+	}
+	return &pb.GetCustomDayPlanResponse{Plan: toPBCustomDayPlan(p)}, nil
+}
+
+// AddCustomDayPlanEntry serves FS-QVWTD's add (R9-R11): the plan after the
+// add, or unchanged when the item was already in it.
+func (h *Handler) AddCustomDayPlanEntry(ctx context.Context, req *pb.AddCustomDayPlanEntryRequest) (*pb.AddCustomDayPlanEntryResponse, error) {
+	const op = "insights: add custom day plan entry"
+	planID, userID, err := parseIDs(req.GetPlanId(), req.GetUserId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	itemID, err := uuid.Parse(req.GetItemId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, badUUID("item_id", req.GetItemId()))
+	}
+	p, err := h.dayPlans.AddCustomDayPlanEntry(ctx, planID, userID, req.GetDate(), itemID)
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, customDayPlanStatus(err))
+	}
+	return &pb.AddCustomDayPlanEntryResponse{Plan: toPBCustomDayPlan(p)}, nil
+}
+
+// RemoveCustomDayPlanEntry serves FS-QVWTD's remove (R12).
+func (h *Handler) RemoveCustomDayPlanEntry(ctx context.Context, req *pb.RemoveCustomDayPlanEntryRequest) (*pb.RemoveCustomDayPlanEntryResponse, error) {
+	const op = "insights: remove custom day plan entry"
+	entryID, userID, err := parseEntryIDs(req.GetEntryId(), req.GetUserId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	if err := h.dayPlans.RemoveCustomDayPlanEntry(ctx, entryID, userID); err != nil {
+		return nil, commongrpc.Fail(ctx, op, customDayPlanStatus(err))
+	}
+	return &pb.RemoveCustomDayPlanEntryResponse{}, nil
+}
+
+// ListDayPlanCandidates serves FS-QVWTD's pickable items (R17); an unset q
+// filters nothing. The RPC and its DayPlanCandidate message keep their wire
+// names; in the domain they are dayplan.PickableItem.
+func (h *Handler) ListDayPlanCandidates(ctx context.Context, req *pb.ListDayPlanCandidatesRequest) (*pb.ListDayPlanCandidatesResponse, error) {
+	const op = "insights: list day plan candidates"
+	planID, userID, err := parseIDs(req.GetPlanId(), req.GetUserId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	cs, err := h.dayPlans.ListPickableItems(ctx, planID, userID, req.GetQ())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, customDayPlanStatus(err))
+	}
+	out := make([]*pb.DayPlanCandidate, 0, len(cs))
+	for _, c := range cs {
+		candidate := &pb.DayPlanCandidate{ItemId: c.ItemID.String(), Text: c.Text}
+		if c.ParentItemID != nil {
+			id, text := c.ParentItemID.String(), c.ParentText
+			candidate.ParentItemId, candidate.ParentText = &id, &text
+		}
+		out = append(out, candidate)
+	}
+	return &pb.ListDayPlanCandidatesResponse{Candidates: out}, nil
+}
+
 // SummarizeNote serves FS-PGG2N's AI summary (R38-R44): the text only, with
 // nothing stored.
 func (h *Handler) SummarizeNote(ctx context.Context, req *pb.SummarizeNoteRequest) (*pb.SummarizeNoteResponse, error) {
@@ -274,6 +352,22 @@ func tickStatus(err error) error {
 	return dayPlanStatus(err)
 }
 
+// customDayPlanStatus gives a custom day plan's refusals their wire form
+// (FS-QVWTD R19): a full plan and an item that cannot be picked are
+// FailedPrecondition with CUSTOM_DAY_PLAN_FULL and DAY_PLAN_ITEM_NOT_PICKABLE
+// (400 at the gateway, as DAY_PLAN_ENTRY_NOT_TICKABLE); the date rule is the
+// day plan's. A NotFound goes to the shared mapper as is.
+func customDayPlanStatus(err error) error {
+	switch {
+	case errors.Is(err, dayplan.ErrCustomDayPlanFull):
+		return commongrpc.WithCode(codes.FailedPrecondition, errcode.CustomDayPlanFull, err.Error())
+	case errors.Is(err, dayplan.ErrItemNotPickable):
+		return commongrpc.WithCode(codes.FailedPrecondition, errcode.DayPlanItemNotPickable, err.Error())
+	default:
+		return dayPlanStatus(err)
+	}
+}
+
 // generationStatus gives the legacy generators' budget refusal its wire form:
 // ResourceExhausted with LLM_BUDGET_EXHAUSTED as ErrorInfo, which the gateway
 // maps to 429 (FS-02JBZ R33). Anything else goes to the shared mapper as is.
@@ -326,6 +420,23 @@ func toPBDayPlan(p dayplan.DayPlan) *pb.DayPlan {
 			group.Entries = append(group.Entries, toPBEntry(e))
 		}
 		out.Groups = append(out.Groups, group)
+	}
+	return out
+}
+
+// toPBCustomDayPlan maps a custom day plan; entries are never nil.
+func toPBCustomDayPlan(p dayplan.CustomDayPlan) *pb.CustomDayPlan {
+	out := &pb.CustomDayPlan{
+		PlanId:  p.Key.PlanID.String(),
+		Date:    p.Key.Date.Format(guided.DateLayout),
+		Status:  dayPlanNotPlanned,
+		Entries: make([]*pb.DayPlanEntry, 0, len(p.Entries)),
+	}
+	if p.Planned {
+		out.Status = dayPlanPlanned
+	}
+	for _, e := range p.Entries {
+		out.Entries = append(out.Entries, toPBEntry(e))
 	}
 	return out
 }

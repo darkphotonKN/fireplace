@@ -120,6 +120,9 @@ type memStore struct {
 	// settings are the day plan settings per (plan, user), as
 	// day_plan_settings holds them: a row is asked, its minutes may be nil.
 	settings map[settingsKey]*int
+	// custom are the custom day plans per key, beside the generated ones in
+	// plans, as day_plans' kind keeps them apart (FS-QVWTD R1).
+	custom map[guided.DayKey]CustomDayPlan
 }
 
 type settingsKey struct{ planID, userID uuid.UUID }
@@ -147,6 +150,7 @@ func newMemStore() *memStore {
 		plans: map[guided.DayKey]DayPlan{}, ticks: map[guided.DayKey]map[uuid.UUID]uuid.UUID{},
 		rungs: map[ladderKey][]rung{}, switches: map[ladderKey]bool{},
 		settings: map[settingsKey]*int{},
+		custom:   map[guided.DayKey]CustomDayPlan{},
 	}
 }
 
@@ -205,7 +209,81 @@ func (m *memStore) FindByEntry(ctx context.Context, entryID, userID uuid.UUID) (
 			return m.withTicks(p), true, nil
 		}
 	}
+	// A custom plan reads as one group under its draw, as the repository
+	// reads it.
+	for key, c := range m.custom {
+		if key.UserID != userID {
+			continue
+		}
+		p := DayPlan{Key: key, Planned: true, Source: SourceCustom, DrawID: c.DrawID, Groups: []Group{{Label: customGroupLabel, Entries: c.Entries}}}
+		if _, ok := p.entry(entryID); ok {
+			return m.withTicks(p), true, nil
+		}
+	}
 	return DayPlan{}, false, nil
+}
+
+func (m *memStore) FindCustom(ctx context.Context, key guided.DayKey) (CustomDayPlan, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.custom[key]
+	return m.customWithTicks(c), ok, nil
+}
+
+// customWithTicks is a copy of c with each entry's tick read in.
+func (m *memStore) customWithTicks(c CustomDayPlan) CustomDayPlan {
+	entries := make([]Entry, len(c.Entries))
+	for i, e := range c.Entries {
+		_, e.Ticked = m.ticks[c.Key][derefID(e.ItemID)]
+		entries[i] = e
+	}
+	c.Entries = entries
+	return c
+}
+
+// AddCustomEntry applies the repository's rules under the lock: create on
+// the first add, unchanged when the item is there, full at the cap.
+func (m *memStore) AddCustomEntry(ctx context.Context, key guided.DayKey, e Entry) (CustomDayPlan, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.custom[key]
+	if !ok {
+		c = CustomDayPlan{Key: key, Planned: true, DrawID: uuid.New()}
+	}
+	if _, in := findItemEntry(c.Entries, *e.ItemID); in {
+		return m.customWithTicks(c), nil
+	}
+	if len(c.Entries) >= MaxCustomEntries {
+		return CustomDayPlan{}, ErrCustomDayPlanFull
+	}
+	e.Reason, e.Minutes = "", nil
+	c.Entries = append(slices.Clone(c.Entries), e)
+	m.custom[key] = c
+	return m.customWithTicks(c), nil
+}
+
+func (m *memStore) FindCustomByEntry(ctx context.Context, entryID, userID uuid.UUID) (guided.DayKey, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, c := range m.custom {
+		if key.UserID == userID && slices.ContainsFunc(c.Entries, func(e Entry) bool { return e.ID == entryID }) {
+			return key, true, nil
+		}
+	}
+	return guided.DayKey{}, false, nil
+}
+
+func (m *memStore) RemoveCustomEntry(ctx context.Context, key guided.DayKey, entryID uuid.UUID) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.custom[key]
+	if !ok {
+		return false, nil
+	}
+	n := len(c.Entries)
+	c.Entries = slices.DeleteFunc(slices.Clone(c.Entries), func(e Entry) bool { return e.ID == entryID })
+	m.custom[key] = c
+	return len(c.Entries) < n, nil
 }
 
 // Tick moves the key's tick version first, as the repository does, then
@@ -450,7 +528,7 @@ func newFixture(items []guided.PlanItem) *fixture {
 		counter: newMemCounter(),
 	}
 	f.svc = NewService(f.plans, f.gen, guided.NewSnippetSource(guided.NoRetrieval{}, noMemory{}),
-		Stores{DayPlans: f.store, Revisions: f.store, Settings: f.store, Refreshes: f.counter})
+		Stores{DayPlans: f.store, Revisions: f.store, Settings: f.store, Refreshes: f.counter, Custom: f.store})
 	f.svc.now = func() time.Time { return today }
 	return f
 }
