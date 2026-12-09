@@ -565,3 +565,158 @@ Not decided on the owner's behalf. None blocks the slices.
   candidates read takes no date. Flip to a required `date` if D9 meant every new op.
 - **O3. No ADR.** Nothing here sets a new constraint: ADR-0019 holds (no generation), and storage
   reuse is a local design choice recorded in D2.
+
+## Change: My day keeps its own state
+Status: shipped
+Date: 2026-12-10
+
+A My day row reads its to-do live: its text is the item's current description and it shows
+completed when the item is `done` (R30, by way of FS-02JBZ R67). The owner reported the result:
+a to-do re-checked in the todo list showed crossed out in My day, though it was neither ticked in
+My day nor in the open list. The owner's fix: **a My day entry is an isolated snapshot of a plan
+to-do.** It refers back to the to-do only for its existence; its state is its own. The row shows
+the text stored when it was added (R10 already stores it) and is marked only by My day's own day
+tick. Because an entry no longer cares whether its to-do is done, the picker widens to done to-dos
+too.
+
+Decisions C1–C4 are the owner's, settled in the thread that raised the bug (not challenged).
+Where they were silent this section chose, marked **(spec default)** with its reason, each cheap
+to change before the slice that builds it.
+
+**What this supersedes.** D5's "open" and its reason, R16, R30's done and live-text clauses, R34's
+"(done)" example, R37's first empty string, the Summary's "every open to-do", User Story 28, the
+server acceptance line "Adding a done, archived, note, non-existent or other-plan item… a done item
+with a revision due is refused too", and the Edge States rows "Item completed in the plan view
+after it was added" and "Learning plan, revision due on a done item". R17 is unchanged in text; it
+lists every pickable item, so through R39 it now lists done ones. Everything else stands: R1–R15
+(storage, add, remove, tick, read; R10's text-at-add-time is now what the row shows), R18–R29,
+R31–R33, R35, R36 and R38, D1–D4 and D6–D10, the Amendments to FS-02JBZ, and S1–S16. FireIntelligence's
+rows are untouched: they still resolve live, done and text, as FS-02JBZ R67 says.
+
+### Requirements
+
+#### Pickable items (insights-service)
+
+- **R39.** *(supersedes R16 and D5's "open")* A **pickable item** is an item of the plan, read from
+  plan-service as the caller, that is a task, long-term and not archived, top-level or child,
+  **done or not**. Notes, daily-scope items, archived items, deleted (unknown) items and items of
+  another plan are not pickable, and adding one stays `400 · DAY_PLAN_ITEM_NOT_PICKABLE` (R9, R19).
+  *(C3. Reason: an entry is a snapshot with its own tick, so the to-do's `done` has nothing to say
+  about whether it can be planned for today.)*
+- **R40.** Adding a done item gives an entry like any other: unticked, with the item's description
+  at add time as its text (R10). On a learning plan, a done item with revision N due for the date
+  is stamped `revision = N` at add, as R10 stamps an open one. Nothing about the item's `done` is
+  stored on the entry. *(C3; the stamp is R10 applied to the wider set.)*
+- **R41.** *(supersedes R34's "(done)" example)* The candidates list (R17) and the picker (R33, R34)
+  keep tree order and grouping: each milestone's own row first when it is pickable, then its
+  pickable steps. A done milestone is now pickable, so its row shows first like an open one's. A
+  step whose milestone is not pickable still shows under the milestone's heading (`parentText`).
+  Done candidates carry no extra field and the picker gives them no extra marking in this change.
+  *(C3.)*
+
+#### My day's rows (client)
+
+- **R42.** *(supersedes R30's text, by way of FS-02JBZ R67)* A My day row shows the entry's stored
+  `text`, the item's description when it was added, never the item's current description. The
+  row's accessible names and the "Also mark '<item>' done?" ask name it by that text too.
+  *(C1.)*
+- **R43.** *(supersedes R30's "a done item's entry shows completed")* A My day row's only state is
+  its day tick. The item's `done` never strikes through, greys, ticks or otherwise marks a My day
+  row, whether it was done when added, completed later in the plan view, completed through "Also
+  mark done", reopened, or completed by a co-member of a shared plan. Every My day row stays
+  tickable while its item exists (FS-02JBZ R26). *(C1.)*
+- **R44.** *(restates R30's existence clause, unchanged)* The entry still refers back to its item
+  for existence: an entry whose item is archived or deleted is hidden. Its milestone name is read
+  from the loaded items, as before. *(C2 for existence; spec default for the milestone name.
+  Reason: the entry stores only `parentItemId`, not the parent's text, and the milestone name says
+  where the to-do lives, not what state it is in.)*
+- **R45.** *(unchanged behaviour, C4)* The "Also mark '<item>' done?" ask (FS-02JBZ R77) appears
+  after a My day tick only when the item, read live, is not done. This is the one place a My day
+  row consults the item's `done`, and only to decide whether to offer the ask; it never changes how
+  the row looks. Yes sets the item's `done` as before, and the row stays as it is.
+- **R46.** *(unchanged behaviour, C4)* Day ticks stay per (user, plan, item, date) and shared with
+  FireIntelligence (D8, R13, R32). FireIntelligence's rows still read the item's `done` and text
+  live (FS-02JBZ R67): only My day is a snapshot. The same item in both plans can therefore look
+  different: struck in FireIntelligence's view when done, unstruck in My day's.
+- **R47.** My day's day-progress readout counts ticked entries only, as it does today; an entry
+  whose item is done but which is not ticked counts as not done today.
+- **R48.** *(supersedes R37's first string; spec default)* With no pickable items at all the picker
+  reads "Nothing to pick. Add to-dos to the plan first." "No to-dos match" is unchanged. *Reason:
+  "open" no longer describes the list.*
+
+### Acceptance Criteria
+
+#### Server
+
+- [ ] `addCustomDayPlanEntry` with a done, non-archived, long-term task of the plan, top-level or
+      child, returns `200` with a new unticked entry whose `text` is the item's description.
+- [ ] On a learning plan, adding a done item with revision N due stamps `revision = N`.
+- [ ] Adding an archived item, a note, a daily-scope item, an unknown or deleted id, or another
+      plan's item still returns `400 · DAY_PLAN_ITEM_NOT_PICKABLE`.
+- [ ] `listDayPlanCandidates` returns done items alongside open ones, in the same tree order:
+      a done milestone's own row first, then its steps, done or not; `q` filters them like any
+      other candidate.
+- [ ] No request or response shape changes; `insights.proto`'s comments, the Huma `doc` and
+      descriptions on `addCustomDayPlanEntry` and `listDayPlanCandidates`, `openapi.yaml` and
+      `client/src/api/generated/` say "done or not" and drop "done" from the not-pickable list,
+      regenerated together, never hand-edited; `make gates` is green with no breaking finding.
+
+#### Client
+
+- [ ] A My day entry whose item's description was edited after the add shows the text it was added
+      with.
+- [ ] A My day entry whose item is done (done before the add, completed later, or re-checked in the
+      todo list) is not struck through, not greyed, not ticked, and stays tickable.
+- [ ] Regression for the reported bug: complete an item in the plan view, reopen it, complete it
+      again; its My day row is unchanged throughout and shows unticked unless it was day-ticked.
+- [ ] The same item done in the plan and present in both plans shows struck in FireIntelligence's
+      view and unstruck in My day's.
+- [ ] Ticking a My day row whose item is open shows "Also mark '<text>' done?" with the entry's
+      stored text; ticking one whose item is done shows no ask.
+- [ ] An entry whose item is archived or deleted is hidden, as before.
+- [ ] The picker lists done to-dos in tree order with no extra marking; clicking one adds it
+      unticked, and it then shows **Added**.
+- [ ] A day tick in either view still shows in the other without a reload.
+- [ ] The empty picker reads "Nothing to pick. Add to-dos to the plan first."
+- [ ] Tests pass (`npm test`, `npm run lint`, `npm run build`; `make test` in insights-service).
+
+### Edge States
+
+| Situation | Behavior |
+| --- | --- |
+| Item completed in the plan view after it was added | My day row unchanged: not struck, ticked only if day-ticked, still tickable (R43). FireIntelligence's row for the same item shows completed (R46). |
+| Item completed, reopened, completed again (the reported bug) | My day row never changes (R43). |
+| Item already done when picked | Listed in the picker; added as an unticked entry (R39, R40). |
+| Done item ticked in My day | Tick stored and shared (R46); no "Also mark done" ask (R45). |
+| Open item ticked, then Yes on "Also mark done" | Item's `done` set; My day row stays ticked and unstruck (R43, R45). |
+| Item's description edited after the add | Row keeps the added text (R42); the picker shows the current text; the milestone name is the current one (R44). |
+| Milestone renamed after the add | Row's milestone name follows the rename; the row's own text does not (R42, R44). |
+| Item archived or deleted after the add | Entry hidden; a tick is refused `DAY_PLAN_ENTRY_NOT_TICKABLE`; remove still works (R44, FS-02JBZ R26). |
+| Item unarchived | Entry shows again with its stored text and its own tick (R44). |
+| Done milestone with open steps | Milestone row first, then its steps, all pickable (R41). |
+| Learning plan, revision due on a done item | Pickable; stamped "Revision N" when added (R40). |
+| Shared plan, co-member completes the item | Each member's My day row unchanged (R43). |
+| Picker open while the item is completed elsewhere | Still addable: `done` no longer bars it (R39). |
+| Picker open while the item is archived elsewhere | Add returns `400 · DAY_PLAN_ITEM_NOT_PICKABLE`; the row leaves the list (R36). |
+| Day progress with a done, unticked entry | Counted as not done today (R47). |
+| Plan with only done to-dos | Picker lists them; no empty state (R39, R48). |
+
+### API surface
+
+No operation, path, field or error code changes; the contract changes in descriptions only.
+
+| Op | Method + Path | Query/Params | Request body | Response | Errors |
+|----|---------------|--------------|--------------|----------|--------|
+| addCustomDayPlanEntry | unchanged | unchanged | unchanged | unchanged; a done item is now accepted (R39) | `400 · DAY_PLAN_ITEM_NOT_PICKABLE` no longer covers done items |
+| listDayPlanCandidates | unchanged | unchanged | unchanged | unchanged shape; **DayPlanCandidate**'s `itemId` description reads "done or not" | unchanged |
+| getCustomDayPlan · removeCustomDayPlanEntry · tickDayPlanEntry · untickDayPlanEntry | unchanged | unchanged | unchanged | unchanged | unchanged |
+
+### Out of Scope
+
+- **Marking done to-dos in the picker** (a tick, a fade or a "done" label): owner decision, not in
+  this change (C3).
+- **Storing the milestone's name on the entry.** The milestone name stays live (R44).
+- **Snapshotting FireIntelligence's rows.** They stay live (C4, FS-02JBZ R67).
+- **Editing an entry's text in My day**, or refreshing it from the item.
+- **Any storage or migration change.** The entry's text is already stored (R10).
+- **A per-plan tick for My day.** Day ticks stay shared (D8).

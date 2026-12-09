@@ -64,7 +64,7 @@ type RemoveCustomDayPlanEntryInput struct {
 // DayPlanCandidateResponse is FS-QVWTD's DayPlanCandidate: one pickable item
 // (R16), with its parent when it is a child.
 type DayPlanCandidateResponse struct {
-	ItemID       uuid.UUID  `json:"itemId" format:"uuid" doc:"A pickable item: an open, non-archived, long-term task of the plan"`
+	ItemID       uuid.UUID  `json:"itemId" format:"uuid" doc:"A pickable item: a non-archived, long-term task of the plan, done or not"`
 	Text         string     `json:"text" doc:"The item's description"`
 	ParentItemID *uuid.UUID `json:"parentItemId,omitempty" format:"uuid" doc:"The item's parent; present iff the item is a child"`
 	ParentText   *string    `json:"parentText,omitempty" doc:"The parent's description; present iff parentItemId is"`
@@ -121,10 +121,10 @@ func RegisterCustomDayPlanOperations(api huma.API, customs CustomDayPlanService,
 		Path:        "/api/insights/day-plan/custom/entries",
 		Middlewares: huma.Middlewares{protect}, Security: secured,
 		Summary: "Add an item to the custom day plan",
-		Description: "Adds a pickable item of the plan (an open, non-archived, long-term task, top-level or " +
-			"child) to the end of the caller's custom day plan for the date, creating the plan on the first " +
+		Description: "Adds a pickable item of the plan (a non-archived, long-term task, top-level or child, " +
+			"done or not) to the end of the caller's custom day plan for the date, creating the plan on the first " +
 			"add, and returns the plan. An item already in the plan returns the plan unchanged, even when it " +
-			"is full. An item that is not pickable (done, archived, a note, deleted, or another plan's) is " +
+			"is full. An item that is not pickable (archived, a note, deleted, or another plan's) is " +
 			"refused with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding twenty entries with " +
 			"CUSTOM_DAY_PLAN_FULL; a date more than one day from the server's UTC date with " +
 			"BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404. Adding never generates " +
@@ -178,8 +178,8 @@ func RegisterCustomDayPlanOperations(api huma.API, customs CustomDayPlanService,
 		Path:        "/api/insights/day-plan/candidates",
 		Middlewares: huma.Middlewares{protect}, Security: secured,
 		Summary: "List the items that can be added to a custom day plan",
-		Description: "Returns every pickable item of the plan (an open, non-archived, long-term task, top-level " +
-			"or child) in tree order, each child with its parent's id and text. q, when sent, keeps the items " +
+		Description: "Returns every pickable item of the plan (a non-archived, long-term task, top-level " +
+			"or child, done or not) in tree order, each child with its parent's id and text. q, when sent, keeps the items " +
 			"whose own or parent's text contains it, case-insensitively; blank filters nothing, and over 200 " +
 			"characters is a validation failure. Reads only; takes no date. A plan the caller cannot access " +
 			"is 404.",

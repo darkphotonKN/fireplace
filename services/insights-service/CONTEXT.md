@@ -201,14 +201,19 @@ FS-QVWTD, at most one of each per (plan, user, plan date), side by side and inde
 group, `existing_item` entries only, no reason, no minutes, `source = custom`, at most 20 entries.
 Adding to or removing from it never draws, never calls the model, never spends a refresh and is
 never gated. The two share the user's **day ticks** (per user, plan, item and date, not per entry)
-and the revision ladder: ticking an item in either shows it ticked in the other. The client calls
-the custom one **My day**. When "day plan" alone is used it still means the generated one.
+and the revision ladder: ticking an item in either shows it ticked in the other. A custom entry is
+a **snapshot** of its item: its text is the item's description when it was added, and its only
+state is the day tick. It refers back to the item only for existence (an archived or deleted
+item's entry is hidden); the item's `done` and later edits never show on it. A generated entry, by
+contrast, is shown live (FS-02JBZ R67). The client calls the custom one **My day**. When "day plan" alone is used it still means the generated one.
 
-**Pickable Item** — an item that may be added to a custom day plan: an open, non-archived,
-long-term **task** of the plan, top-level or child. The generated plan's candidate rule (FS-02JBZ
-R8) without its revision clause, so a done item with a revision due is a candidate for the model
-but not pickable. Read from plan-service as the caller on every request, never cached. Not a
-proposal: the user never writes a new item through the picker.
+**Pickable Item** — an item that may be added to a custom day plan: a non-archived, long-term
+**task** of the plan, top-level or child, **done or not** (FS-QVWTD §Change: My day keeps its own
+state). Notes, daily-scope items, archived or deleted items and other plans' items are not
+pickable. Not the generated plan's candidate (FS-02JBZ R8): that one is open, or done with a
+revision due, because the model plans work still to do; a custom entry is a snapshot with its own
+day tick, so the item's `done` does not bar it. Read from plan-service as the caller on every
+request, never cached. Not a proposal: the user never writes a new item through the picker.
 
 **Usage Ledger** — one row per generation (kind, model, input / cached input / output tokens).
 FS-DF4ZB introduced it; FS-02JBZ makes it load-bearing: every model call this service makes is

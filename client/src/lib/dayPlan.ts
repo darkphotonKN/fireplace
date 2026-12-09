@@ -159,6 +159,24 @@ export function resolveDayPlan(
   return resolved;
 }
 
+/**
+ * My day's entries, in order (FS-QVWTD R30, §Change: My day keeps its own
+ * state). A My day entry is a snapshot of a to-do with its own state: it reads
+ * the plan only to know the to-do still exists, so an archived or deleted
+ * to-do's entry is hidden and the milestone label comes from the live tree.
+ * Everything else is the entry's own: the text it was added with, never a
+ * later edit, and its day tick. The to-do's `done` never marks a My day row.
+ */
+export function resolveMyDay(
+  entries: readonly DayPlanEntrySource[],
+  items: readonly MilestoneSourceItem[]
+): ResolvedEntry[] {
+  const added = new Map(entries.map((e) => [e.id, e.text]));
+  return resolveDayPlan([{ label: '', entries }], items)
+    .flatMap((g) => g.entries)
+    .map((e) => ({ ...e, text: added.get(e.id) ?? e.text, done: false }));
+}
+
 /** Case-folded with runs of whitespace collapsed: "  Book a DEMO " = "book a demo". */
 const normalize = (text: string): string =>
   text.trim().replace(/\s+/g, ' ').toLowerCase();

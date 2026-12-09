@@ -25,6 +25,7 @@ import { readMilestones } from '@/lib/milestones';
 import {
   mergeAddedEntries,
   resolveDayPlan,
+  resolveMyDay,
   restoreEntry,
   toggled,
   type ResolvedEntry,
@@ -282,14 +283,11 @@ export function useDayPlans(
       ),
     [customPlan]
   );
-  // My day's entries, resolved like FireIntelligence's: an archived or
-  // deleted item's entry is hidden, a done one shows completed (R30).
+  // My day's entries: snapshots with their own state. An archived or deleted
+  // to-do's entry is hidden; the to-do's done and later edits never show
+  // (FS-QVWTD §Change: My day keeps its own state).
   const myDayEntries = useMemo(
-    () =>
-      resolveDayPlan(
-        [{ label: '', entries: customPlan?.entries ?? [] }],
-        items
-      ).flatMap((g) => g.entries),
+    () => resolveMyDay(customPlan?.entries ?? [], items),
     [customPlan, items]
   );
 

@@ -129,7 +129,8 @@ type InsightsServiceClient interface {
 	// returns the plan (FS-QVWTD R9-R11). An item already in the plan returns
 	// the plan unchanged. Refusals, in order: the date rule
 	// (BRIEF_DATE_OUT_OF_RANGE); a plan the caller cannot access is NotFound;
-	// an item that is not an open, non-archived, long-term task of the plan is
+	// an item that is not a non-archived, long-term task of the plan (done or
+	// not) is
 	// FailedPrecondition with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding
 	// 20 entries is FailedPrecondition with CUSTOM_DAY_PLAN_FULL. It never
 	// calls the model and never touches the generated day plan.
@@ -383,7 +384,8 @@ type InsightsServiceServer interface {
 	// returns the plan (FS-QVWTD R9-R11). An item already in the plan returns
 	// the plan unchanged. Refusals, in order: the date rule
 	// (BRIEF_DATE_OUT_OF_RANGE); a plan the caller cannot access is NotFound;
-	// an item that is not an open, non-archived, long-term task of the plan is
+	// an item that is not a non-archived, long-term task of the plan (done or
+	// not) is
 	// FailedPrecondition with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding
 	// 20 entries is FailedPrecondition with CUSTOM_DAY_PLAN_FULL. It never
 	// calls the model and never touches the generated day plan.

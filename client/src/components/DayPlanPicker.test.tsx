@@ -137,13 +137,13 @@ describe('DayPlanPicker', () => {
     expect(screen.queryByText(/is full/)).toBeNull();
   });
 
-  it('should say nothing is open to pick once every to-do has been dropped', async () => {
+  it('should say there is nothing to pick once every to-do has been dropped', async () => {
     listDayPlanCandidates.mockResolvedValue([CANDIDATES[0]]);
     addCustomDayPlanEntry.mockRejectedValue(apiError('DAY_PLAN_ITEM_NOT_PICKABLE', 400));
     await open();
     await userEvent.click(row(/^Ship the beta/));
 
-    expect(await screen.findByText('Nothing open to pick. Add to-dos to the plan first.')).toBeTruthy();
+    expect(await screen.findByText('Nothing to pick. Add to-dos to the plan first.')).toBeTruthy();
     expect(screen.queryByText('No to-dos match')).toBeNull();
   });
 
@@ -199,7 +199,7 @@ describe('DayPlanPicker', () => {
   });
 
   it.each([
-    ['nothing is open to pick', [], '', 'Nothing open to pick. Add to-dos to the plan first.'],
+    ['nothing to pick', [], '', 'Nothing to pick. Add to-dos to the plan first.'],
     ['nothing matches', CANDIDATES, 'zebra', 'No to-dos match'],
   ])('should say so when %s', async (_, candidates, query, line) => {
     listDayPlanCandidates.mockResolvedValue(candidates);

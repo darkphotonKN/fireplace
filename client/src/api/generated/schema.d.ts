@@ -77,7 +77,7 @@ export interface paths {
         };
         /**
          * List the items that can be added to a custom day plan
-         * @description Returns every pickable item of the plan (an open, non-archived, long-term task, top-level or child) in tree order, each child with its parent's id and text. q, when sent, keeps the items whose own or parent's text contains it, case-insensitively; blank filters nothing, and over 200 characters is a validation failure. Reads only; takes no date. A plan the caller cannot access is 404.
+         * @description Returns every pickable item of the plan (a non-archived, long-term task, top-level or child, done or not) in tree order, each child with its parent's id and text. q, when sent, keeps the items whose own or parent's text contains it, case-insensitively; blank filters nothing, and over 200 characters is a validation failure. Reads only; takes no date. A plan the caller cannot access is 404.
          */
         get: operations["listDayPlanCandidates"];
         put?: never;
@@ -119,7 +119,7 @@ export interface paths {
         put?: never;
         /**
          * Add an item to the custom day plan
-         * @description Adds a pickable item of the plan (an open, non-archived, long-term task, top-level or child) to the end of the caller's custom day plan for the date, creating the plan on the first add, and returns the plan. An item already in the plan returns the plan unchanged, even when it is full. An item that is not pickable (done, archived, a note, deleted, or another plan's) is refused with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding twenty entries with CUSTOM_DAY_PLAN_FULL; a date more than one day from the server's UTC date with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404. Adding never generates anything and never touches the generated day plan.
+         * @description Adds a pickable item of the plan (a non-archived, long-term task, top-level or child, done or not) to the end of the caller's custom day plan for the date, creating the plan on the first add, and returns the plan. An item already in the plan returns the plan unchanged, even when it is full. An item that is not pickable (archived, a note, deleted, or another plan's) is refused with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding twenty entries with CUSTOM_DAY_PLAN_FULL; a date more than one day from the server's UTC date with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404. Adding never generates anything and never touches the generated day plan.
          */
         post: operations["addCustomDayPlanEntry"];
         delete?: never;
@@ -1012,7 +1012,7 @@ export interface components {
         DayPlanCandidateResponse: {
             /**
              * Format: uuid
-             * @description A pickable item: an open, non-archived, long-term task of the plan
+             * @description A pickable item: a non-archived, long-term task of the plan, done or not
              */
             itemId: string;
             /**

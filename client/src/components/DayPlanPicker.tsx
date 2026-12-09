@@ -180,7 +180,7 @@ export default function DayPlanPicker({
           </p>
         ) : open.length === 0 ? (
           <p className="text-sm text-foreground/50">
-            Nothing open to pick. Add to-dos to the plan first.
+            Nothing to pick. Add to-dos to the plan first.
           </p>
         ) : groups.length === 0 ? (
           <p className="text-sm text-foreground/50">No to-dos match</p>

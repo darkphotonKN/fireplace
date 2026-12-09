@@ -118,14 +118,10 @@ func TestAddCustomDayPlanEntry_AnItemAlreadyInThePlanReturnsItUnchangedEvenWhenF
 func TestAddCustomDayPlanEntry_RefusesAnItemThatIsNotPickable(t *testing.T) {
 	tf := newTreeFixture()
 	f := newFixture(tf.items())
-	// A done item with a revision due is a candidate for the model, not for
-	// the user (R16).
-	f.dueToday(tf.dfs, 1)
 	daily := uuid.New()
 	f.plans.setItems(append(tf.items(), guided.PlanItem{ID: daily, Description: "Stand-up", Type: "task", Scope: "daily"}))
 
 	for name, item := range map[string]uuid.UUID{
-		"done":                      tf.dfs,
 		"archived":                  tf.archived,
 		"note":                      tf.note,
 		"daily scope":               daily,
@@ -138,6 +134,28 @@ func TestAddCustomDayPlanEntry_RefusesAnItemThatIsNotPickable(t *testing.T) {
 	if p, _ := f.getCustom(); p.Planned {
 		t.Fatalf("custom plan = %+v, want nothing stored after refusals", p)
 	}
+}
+
+// A custom entry is a snapshot of the item with its own state (FS-QVWTD
+// §Change: My day keeps its own state): a done item is pickable, and its
+// entry starts unticked with the item's text as it was when added.
+func TestAddCustomDayPlanEntry_TakesADoneItemAsASnapshot(t *testing.T) {
+	tf := newTreeFixture()
+	f := newFixture(tf.items())
+
+	p, err := f.add(tf.dfs)
+
+	if err != nil {
+		t.Fatalf("add a done item = %v, want it added", err)
+	}
+	if len(p.Entries) != 1 {
+		t.Fatalf("entries = %+v, want the one added", p.Entries)
+	}
+	e := p.Entries[0]
+	if e.ItemID == nil || *e.ItemID != tf.dfs || e.Text != "Read the DFS chapter" || e.Ticked {
+		t.Fatalf("entry = %+v, want an unticked snapshot of the done item", e)
+	}
+	f.untouched(t)
 }
 
 func (f *fixture) remove(entryID uuid.UUID) error {
