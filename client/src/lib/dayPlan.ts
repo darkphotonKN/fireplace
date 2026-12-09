@@ -222,36 +222,52 @@ export function hoursInWords(minutes: number): string {
  * (0 = 12am … 12 = 12pm), the day turns over at that local hour; off, at
  * local midnight, and the server carries the last plans forward. One per
  * plan, shared by both plans the card holds (D1).
+ *
+ * `keep` is Keep to-dos (§Change: Keep the same to-dos, R46, R62): with the
+ * reset on, a new day starts with the last day's to-dos, unticked. It never
+ * moves the plan date, so the day's rules take a `ResetDay` (R66).
  */
 export interface DailyReset {
   enabled: boolean;
   hour: number;
+  keep: boolean;
 }
 
-/** Never saved, or unreadable: on, the new day at 12am (D2, R34). */
-export const DEFAULT_RESET: DailyReset = { enabled: true, hour: 0 };
+/** The part of the reset the plan date, the boundary and the cache read (R66). */
+export type ResetDay = Pick<DailyReset, 'enabled' | 'hour'>;
+
+/** Never saved, or unreadable: on, the new day at 12am, keep off (D2, R34, R46). */
+export const DEFAULT_RESET: DailyReset = { enabled: true, hour: 0, keep: false };
 
 /** The hours the new day can start at, 12am to 12pm (D3, R40). */
 export const RESET_HOURS: readonly number[] = Array.from({ length: 13 }, (_, h) => h);
 
-/** One of `RESET_HOURS` as the select shows it: 0 → "12am", 4 → "4am", 12 → "12pm". */
+/** One of `RESET_HOURS` as the dropdown shows it: 0 → "12am", 4 → "4am", 12 → "12pm". */
 export const resetHourLabel = (hour: number): string =>
   hour === 0 ? '12am' : hour < 12 ? `${hour}am` : '12pm';
 
-/** The daily reset a response's settings carry (R28). Structural. */
+/** The daily reset a response's settings carry (R28, R64). Structural. */
 export const resetOf = (settings: {
   resetEnabled: boolean;
   resetHour: number;
-}): DailyReset => ({ enabled: settings.resetEnabled, hour: settings.resetHour });
+  resetKeepTodos: boolean;
+}): DailyReset => ({
+  enabled: settings.resetEnabled,
+  hour: settings.resetHour,
+  keep: settings.resetKeepTodos,
+});
 
-export const sameReset = (a: DailyReset, b: DailyReset): boolean =>
+/** Same plan date and boundary: keep is not compared, so it re-arms nothing (R65). */
+export const sameReset = (a: ResetDay, b: ResetDay): boolean =>
   a.enabled === b.enabled && a.hour === b.hour;
 
 /**
- * The daily reset cached for a plan (R34), from its stored text. Anything
- * but a well-formed setting, absent included, is the default.
+ * The daily reset cached for a plan (R34), from its stored text: only the
+ * part that picks the date, as only that is cached (R66). Anything but a
+ * well-formed setting, absent included, is the default. Any other key, a
+ * `keep` included, is ignored.
  */
-export function parseCachedReset(raw: string | null): DailyReset {
+export function parseCachedReset(raw: string | null): ResetDay {
   try {
     const value: unknown = raw === null ? null : JSON.parse(raw);
     if (typeof value === 'object' && value !== null) {
@@ -267,7 +283,7 @@ export function parseCachedReset(raw: string | null): DailyReset {
   } catch {
     // Not JSON: the default.
   }
-  return DEFAULT_RESET;
+  return { enabled: DEFAULT_RESET.enabled, hour: DEFAULT_RESET.hour };
 }
 
 /** A local calendar day as `YYYY-MM-DD`. */
@@ -283,7 +299,7 @@ const dateOnly = (y: number, m: number, d: number): string => {
  * plain local date. Read off the local wall clock, so a daylight-saving
  * change never moves the turn of the day off H:00.
  */
-export function planDate(reset: DailyReset, now: Date): string {
+export function planDate(reset: ResetDay, now: Date): string {
   const early = reset.enabled && now.getHours() < reset.hour;
   return dateOnly(now.getFullYear(), now.getMonth(), now.getDate() - (early ? 1 : 0));
 }
@@ -294,7 +310,7 @@ export function planDate(reset: DailyReset, now: Date): string {
  * from local fields, so it stays on the wall clock across daylight saving;
  * an hour the clocks skip lands on the first real instant after it.
  */
-export function nextBoundary(reset: DailyReset, now: Date): Date {
+export function nextBoundary(reset: ResetDay, now: Date): Date {
   const hour = reset.enabled ? reset.hour : 0;
   const y = now.getFullYear();
   const m = now.getMonth();

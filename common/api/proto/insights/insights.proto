@@ -248,6 +248,9 @@ message SetDayPlanResetRequest {
   bool enabled = 3;
   // hour is the reset hour, a whole local hour 0-12; kept while off.
   int32 hour = 4;
+  // keep_todos: with enabled, a new day keeps the last stored day's entries,
+  // every one unticked; absent means false. Kept, and ignored, while off.
+  bool keep_todos = 5;
 }
 
 message SetDayPlanResetResponse {
@@ -268,6 +271,9 @@ message DayPlanSettings {
   // reset_hour is the reset hour, 0-12; always filled, 0 (12am) when they
   // never saved one, and kept while reset_enabled is false.
   int32 reset_hour = 4;
+  // reset_keep_todos is the reset's keep to-dos; always filled, false when
+  // they never saved one, and kept while reset_enabled is false.
+  bool reset_keep_todos = 5;
 }
 
 // DayPlan is up to 6 entries in up to 3 groups for one user on one plan for

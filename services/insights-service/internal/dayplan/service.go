@@ -69,14 +69,16 @@ type Store interface {
 
 	// CarryForward copies the user's latest stored plan of kind dated before
 	// key's date to key, in one step, if key holds no plan of kind (FS-KK5FT
-	// R9–R14): see carry.go. carried is false when nothing earlier is stored
-	// or key already holds one, and then nothing is written.
-	CarryForward(ctx context.Context, key guided.DayKey, kind Kind) (carried bool, err error)
+	// R9–R14): see carry.go. ticks says whether the source date's day ticks
+	// come too: the full carry copies them, the keep carry does not
+	// (§Change R51). carried is false when nothing earlier is stored or key
+	// already holds one, and then nothing is written.
+	CarryForward(ctx context.Context, key guided.DayKey, kind Kind, ticks bool) (carried bool, err error)
 }
 
 // Service serves day plans: GetDayPlan only reads, but for a carry forward
-// with the daily reset off (FS-KK5FT A1); PlanMyDay is the one operation that
-// draws (D7).
+// the daily reset allows (FS-KK5FT A1, §Change R50); PlanMyDay is the one
+// operation that draws (D7).
 type Service struct {
 	plans     PlanReader
 	gen       Generator
@@ -113,10 +115,11 @@ func NewService(plans PlanReader, gen Generator, snippets guided.SnippetSource, 
 
 // GetDayPlan returns the stored day plan for (plan, user, date), or the
 // not_planned state when there is none (R14). It never calls the model and
-// never draws by rules (ADR-0019). With the caller's daily reset off, a key
-// with no generated plan first carries the latest earlier one forward
-// (FS-KK5FT A1, R8); with it on, nothing is ever copied. date is YYYY-MM-DD,
-// within one day of the server's UTC date (R22).
+// never draws by rules (ADR-0019). A key with no generated plan first
+// carries the latest earlier one forward when the caller's daily reset allows
+// it: off, entries and ticks, or on with keep to-dos, entries only (FS-KK5FT
+// A1, R8, §Change R50; see carry.go); on with keep off, nothing is ever
+// copied. date is YYYY-MM-DD, within one day of the server's UTC date (R22).
 //
 // A stored plan with existing_item entries also reads the plan's type, since
 // only a learning plan's entries carry the revisions switch (R49).

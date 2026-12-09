@@ -73,7 +73,7 @@ func TestCarryRepositoryIntegration_CopiesTheLatestEarlierGeneratedPlanAndItsTic
 		t.Fatal(err)
 	}
 
-	carried, err := repo.CarryForward(ctx, key, KindGenerated)
+	carried, err := repo.CarryForward(ctx, key, KindGenerated, true)
 	if err != nil || !carried {
 		t.Fatalf("CarryForward = %v, %v; want carried", carried, err)
 	}
@@ -156,7 +156,7 @@ func TestCarryRepositoryIntegration_CustomCarryKeepsAStoredTickAndMovesTheOtherR
 	}
 	beforeCarry, _, _ := repo.Find(ctx, key)
 
-	if carried, err := repo.CarryForward(ctx, key, KindCustom); err != nil || !carried {
+	if carried, err := repo.CarryForward(ctx, key, KindCustom, true); err != nil || !carried {
 		t.Fatalf("CarryForward = %v, %v; want carried", carried, err)
 	}
 
@@ -175,18 +175,109 @@ func TestCarryRepositoryIntegration_CustomCarryKeepsAStoredTickAndMovesTheOtherR
 	}
 }
 
+// §Change R51: the keep carry is the full carry without ticks: the same row
+// and verbatim entries with fresh ids, and no day_ticks row on the key.
+func TestCarryRepositoryIntegration_KeepCarryCopiesTheGeneratedPlanWithoutTicks(t *testing.T) {
+	db := openCarryDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	source := savedPlan(t, repo, before(key, 3), "Graphs")
+
+	carried, err := repo.CarryForward(ctx, key, KindGenerated, false)
+	if err != nil || !carried {
+		t.Fatalf("CarryForward = %v, %v; want carried", carried, err)
+	}
+
+	got, ok, err := repo.Find(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("Find = %v, %v", ok, err)
+	}
+	if got.Source != source.Source || !got.GeneratedAt.Equal(source.GeneratedAt) || got.PlanStateHash != source.PlanStateHash ||
+		got.DrawID == source.DrawID || got.FreeDrawUsed || got.TickVersion != 0 || len(got.Groups) != len(source.Groups) {
+		t.Fatalf("row = %+v; want the source's source, time and hash under a new draw, free draw unused, tick version 0", got)
+	}
+	for gi, g := range source.Groups {
+		for ei, want := range g.Entries {
+			e := got.Groups[gi].Entries[ei]
+			fresh := want
+			fresh.ID = e.ID
+			if e.ID == want.ID || !sameEntry(e, fresh) || e.Ticked {
+				t.Fatalf("entry %d.%d = %+v; want an unticked verbatim copy of %+v with a fresh id", gi, ei, e, want)
+			}
+		}
+	}
+	if ticks := ticksOn(t, db, key); len(ticks) != 0 {
+		t.Fatalf("ticks on the key = %+v; the keep carry writes none", ticks)
+	}
+}
+
+// R51, R52: a keep carry of the custom kind leaves the key's other row's
+// tick_version where it was, and an item already ticked on the key's date
+// (through that row) reads ticked on the copy.
+func TestCarryRepositoryIntegration_KeepCarryLeavesTheOtherRowAndReadsTodaysTicks(t *testing.T) {
+	db := openCarryDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	a, b := uuid.New(), uuid.New()
+	for _, item := range []uuid.UUID{a, b} {
+		if _, err := repo.AddCustomEntry(ctx, before(key, 1), customEntry(item, "step")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src, _, err := repo.FindCustom(ctx, before(key, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range src.Entries {
+		if _, _, err := repo.Tick(ctx, Tick{Key: before(key, 1), ItemID: *e.ItemID, EntryID: e.ID, DrawID: src.DrawID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	generated := testPlan(key, "Today")
+	generated.Groups[0].Entries[0].ItemID = &b
+	if _, _, err := repo.Save(ctx, generated, DrawRef{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: b, EntryID: generated.Groups[0].Entries[0].ID, DrawID: generated.DrawID}); err != nil {
+		t.Fatal(err)
+	}
+	beforeCarry, _, _ := repo.Find(ctx, key)
+
+	if carried, err := repo.CarryForward(ctx, key, KindCustom, false); err != nil || !carried {
+		t.Fatalf("CarryForward = %v, %v; want carried", carried, err)
+	}
+
+	got, ok, err := repo.FindCustom(ctx, key)
+	if err != nil || !ok || len(got.Entries) != 2 || got.DrawID == src.DrawID {
+		t.Fatalf("custom = %+v, %v %v; want both entries copied under a new draw", got, ok, err)
+	}
+	for _, e := range got.Entries {
+		if wantTicked := *e.ItemID == b; e.Ticked != wantTicked {
+			t.Fatalf("entry on %s ticked %v; want only b's, ticked today", *e.ItemID, e.Ticked)
+		}
+	}
+	if ticks := ticksOn(t, db, key); len(ticks) != 1 || ticks[0].ItemID != b || ticks[0].Carried {
+		t.Fatalf("ticks on the key = %+v; want only today's ordinary tick on b", ticks)
+	}
+	if after, _, _ := repo.Find(ctx, key); after.TickVersion != beforeCarry.TickVersion {
+		t.Fatalf("generated tick version %d, was %d; the keep carry never moves it", after.TickVersion, beforeCarry.TickVersion)
+	}
+}
+
 func TestCarryRepositoryIntegration_NothingEarlierOrAKeyTakenWritesNothing(t *testing.T) {
 	db := openCarryDB(t)
 	repo := NewRepository(db)
 	ctx := context.Background()
 	key := testKey(t, db)
 
-	if carried, err := repo.CarryForward(ctx, key, KindGenerated); err != nil || carried {
+	if carried, err := repo.CarryForward(ctx, key, KindGenerated, true); err != nil || carried {
 		t.Fatalf("CarryForward with nothing earlier = %v, %v; want nothing", carried, err)
 	}
 	// A later date is never a source.
 	savedPlan(t, repo, guided.DayKey{PlanID: key.PlanID, UserID: key.UserID, Date: key.Date.AddDate(0, 0, 1)}, "Tomorrow")
-	if carried, err := repo.CarryForward(ctx, key, KindGenerated); err != nil || carried {
+	if carried, err := repo.CarryForward(ctx, key, KindGenerated, true); err != nil || carried {
 		t.Fatalf("CarryForward from a later date = %v, %v; want nothing", carried, err)
 	}
 	if _, ok, _ := repo.Find(ctx, key); ok {
@@ -204,7 +295,7 @@ func TestCarryRepositoryIntegration_NothingEarlierOrAKeyTakenWritesNothing(t *te
 	if _, err := repo.RemoveCustomEntry(ctx, key, mine.Entries[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if carried, err := repo.CarryForward(ctx, key, KindCustom); err != nil || carried {
+	if carried, err := repo.CarryForward(ctx, key, KindCustom, true); err != nil || carried {
 		t.Fatalf("CarryForward onto an emptied custom plan = %v, %v; want nothing", carried, err)
 	}
 	if got, ok, _ := repo.FindCustom(ctx, key); !ok || got.DrawID != mine.DrawID || len(got.Entries) != 0 {
@@ -217,6 +308,17 @@ func TestCarryRepositoryIntegration_NothingEarlierOrAKeyTakenWritesNothing(t *te
 // the losers fail on the key, and without "only the inserter copies" they
 // copy the entries and ticks again.
 func TestCarryRepositoryIntegration_ConcurrentCarriesOfOneKeyStoreOneCopy(t *testing.T) {
+	for _, ticks := range []bool{true, false} {
+		t.Run(map[bool]string{true: "full carry", false: "keep carry"}[ticks], func(t *testing.T) {
+			concurrentCarriesStoreOneCopy(t, ticks)
+		})
+	}
+}
+
+// concurrentCarriesStoreOneCopy races readers carrying one key, with or
+// without ticks: one copy, the source's entry count, and the one tick only
+// when ticks are copied.
+func concurrentCarriesStoreOneCopy(t *testing.T, ticks bool) {
 	db := openCarryDB(t)
 	repo := NewRepository(db)
 	key := testKey(t, db)
@@ -236,7 +338,7 @@ func TestCarryRepositoryIntegration_ConcurrentCarriesOfOneKeyStoreOneCopy(t *tes
 		go func() {
 			defer done.Done()
 			start.Wait()
-			carried[i], errs[i] = repo.CarryForward(context.Background(), key, KindGenerated)
+			carried[i], errs[i] = repo.CarryForward(context.Background(), key, KindGenerated, ticks)
 		}()
 	}
 	start.Done()
@@ -260,7 +362,11 @@ func TestCarryRepositoryIntegration_ConcurrentCarriesOfOneKeyStoreOneCopy(t *tes
 		WHERE p.plan_id = $1 AND p.plan_date = $2::date`, key.PlanID, key.Date.Format(guided.DateLayout)); err != nil {
 		t.Fatal(err)
 	}
-	if won != 1 || rows != 1 || entries != sourceEntries || len(ticksOn(t, db, key)) != 1 {
+	wantTicks := 0
+	if ticks {
+		wantTicks = 1
+	}
+	if won != 1 || rows != 1 || entries != sourceEntries || len(ticksOn(t, db, key)) != wantTicks {
 		t.Fatalf("carried %d times, %d rows, %d entries (source %d), %d ticks; want one copy",
 			won, rows, entries, sourceEntries, len(ticksOn(t, db, key)))
 	}
@@ -293,7 +399,7 @@ func TestCarryRepositoryIntegration_ConcurrentCarriesOfBothKindsBothSucceed(t *t
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, errs[i] = repo.CarryForward(context.Background(), key, kind)
+				_, errs[i] = repo.CarryForward(context.Background(), key, kind, true)
 			}()
 		}
 		wg.Wait()

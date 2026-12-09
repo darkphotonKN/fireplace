@@ -477,10 +477,10 @@ func (m *memStore) SaveDayPlanReset(ctx context.Context, planID, userID uuid.UUI
 
 // CarryForward applies the repository's carry under the lock: nothing when
 // key holds a plan of kind or nothing earlier is stored; otherwise the latest
-// earlier plan of kind copied with fresh entry ids, the source date's ticks on
-// its items copied as carried where key has none, and the other kind's tick
-// version moved when a tick was copied.
-func (m *memStore) CarryForward(ctx context.Context, key guided.DayKey, kind Kind) (bool, error) {
+// earlier plan of kind copied with fresh entry ids and, with ticks, the
+// source date's ticks on its items copied as carried where key has none, and
+// the other kind's tick version moved when a tick was copied.
+func (m *memStore) CarryForward(ctx context.Context, key guided.DayKey, kind Kind, ticks bool) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var src guided.DayKey
@@ -538,6 +538,9 @@ func (m *memStore) CarryForward(ctx context.Context, key guided.DayKey, kind Kin
 		}
 	} else {
 		m.custom[key] = CustomDayPlan{Key: key, Planned: true, DrawID: uuid.New(), Entries: copyEntries(entries)}
+	}
+	if !ticks {
+		return true, nil
 	}
 
 	ticked := 0

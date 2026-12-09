@@ -218,17 +218,17 @@ func (c *Client) SetDayPlanSettings(ctx context.Context, planID, userID uuid.UUI
 	return toDayPlanSettings(resp.GetSettings()), nil
 }
 
-// SetDayPlanReset saves the caller's daily reset for the plan (FS-KK5FT R25)
-// and returns the whole setting. NotFound (plan) and InvalidArgument (hour
-// off range, which the gateway never forwards) are returned untouched for
-// apierr to map.
-func (c *Client) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (insightstransport.DayPlanSettingsResponse, error) {
+// SetDayPlanReset saves the caller's daily reset for the plan, keep included
+// (FS-KK5FT R25, R60), and returns the whole setting. NotFound (plan) and
+// InvalidArgument (hour off range, which the gateway never forwards) are
+// returned untouched for apierr to map.
+func (c *Client) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (insightstransport.DayPlanSettingsResponse, error) {
 	conn, err := c.ensureConn(ctx)
 	if err != nil {
 		return insightstransport.DayPlanSettingsResponse{}, err
 	}
 	resp, err := pb.NewInsightsServiceClient(conn).SetDayPlanReset(ctx, &pb.SetDayPlanResetRequest{
-		PlanId: planID.String(), UserId: userID.String(), Enabled: enabled, Hour: int32(hour),
+		PlanId: planID.String(), UserId: userID.String(), Enabled: enabled, Hour: int32(hour), KeepTodos: keep,
 	})
 	if err != nil {
 		return insightstransport.DayPlanSettingsResponse{}, err
@@ -238,14 +238,15 @@ func (c *Client) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, 
 
 // toDayPlanSettings translates a proto day plan setting; unset minutes stay
 // nil. nil (never sent) is the default setting: not asked, and the reset on
-// at 12am (FS-KK5FT R6), never proto3's zero values, which would read as the
-// reset switched off.
+// at 12am with keep off (FS-KK5FT R6, R60), never proto3's zero values,
+// which would read as the reset switched off.
 func toDayPlanSettings(s *pb.DayPlanSettings) insightstransport.DayPlanSettingsResponse {
 	if s == nil {
 		return insightstransport.DayPlanSettingsResponse{ResetEnabled: true}
 	}
 	out := insightstransport.DayPlanSettingsResponse{
 		Asked: s.GetAsked(), ResetEnabled: s.GetResetEnabled(), ResetHour: int(s.GetResetHour()),
+		ResetKeepTodos: s.GetResetKeepTodos(),
 	}
 	if s.DailyMinutes != nil {
 		m := int(s.GetDailyMinutes())

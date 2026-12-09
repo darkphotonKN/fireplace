@@ -487,3 +487,41 @@ func TestUntickEntry_UntickingACarriedTickNeverUndoesTheLadder(t *testing.T) {
 		t.Fatalf("rungs = %+v; unticking a carried tick reopened or removed a rung", rungs)
 	}
 }
+
+// FS-KK5FT §Change R52: the keep carry copies no tick, so a tick on a kept
+// entry is an ordinary tick that climbs the ladder, and its untick undoes it.
+func TestTickEntry_AKeepCarriedEntryTicksAsAnOrdinaryTickAndItsUntickUndoesIt(t *testing.T) {
+	tf := newTreeFixture()
+	f := newFixture(tf.items())
+	today := f.key().Date
+	open := rung{Rung: 1, ScheduledOn: f.daysAgo(1).Date, DueOn: today}
+	f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "Solve 3 BFS problems")}}}, tf.bfs)
+	f.store.rungs[ladderKey{f.planID, f.userID, tf.bfs}] = []rung{open}
+	f.resetOnKeep()
+	p, err := f.getDayPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := entryFor(t, p, tf.bfs, "")
+	if e.Ticked {
+		t.Fatal("the kept entry reads ticked; the keep carry copies no tick")
+	}
+
+	if _, err := f.tick(e.ID, nil); err != nil {
+		t.Fatalf("TickEntry: %v", err)
+	}
+	rungs := f.store.rungsOf(f.planID, f.userID, tf.bfs)
+	if len(rungs) != 2 || rungs[0].CompletedOn == nil || !rungs[0].CompletedOn.Equal(today) || rungs[1].Rung != 2 {
+		t.Fatalf("rungs = %+v; a tick on a kept entry must complete revision 1 and schedule 2", rungs)
+	}
+	if f.store.carried[f.key()][tf.bfs] {
+		t.Fatal("a tick on a kept entry is marked carried")
+	}
+
+	if err := f.svc.UntickEntry(context.Background(), e.ID, f.userID); err != nil {
+		t.Fatalf("UntickEntry: %v", err)
+	}
+	if rungs := f.store.rungsOf(f.planID, f.userID, tf.bfs); len(rungs) != 1 || rungs[0] != open {
+		t.Fatalf("rungs = %+v; the untick must undo the tick's move", rungs)
+	}
+}

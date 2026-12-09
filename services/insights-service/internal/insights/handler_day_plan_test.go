@@ -609,16 +609,16 @@ func TestHandlerCustomDayPlan_MapsErrors(t *testing.T) {
 	}
 }
 
-func (f *fakeDayPlans) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (dayplan.Settings, error) {
-	f.gotPlan, f.gotUser, f.gotReset, f.setReset = planID, userID, dayplan.Reset{Enabled: enabled, Hour: hour}, true
+func (f *fakeDayPlans) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (dayplan.Settings, error) {
+	f.gotPlan, f.gotUser, f.gotReset, f.setReset = planID, userID, dayplan.Reset{Enabled: enabled, Hour: hour, Keep: keep}, true
 	return f.settings, f.err
 }
 
-// FS-KK5FT R6, R29: the reset is filled on every DayPlanSettings the handler
-// maps, the hours save's response included.
+// FS-KK5FT R6, R29, §Change R60: the reset, keep included, is filled on every
+// DayPlanSettings the handler maps, the hours save's response included.
 func TestHandlerDayPlan_MapsTheResetOnEverySetting(t *testing.T) {
 	key := guided.DayKey{PlanID: uuid.New(), UserID: uuid.New(), Date: time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC)}
-	for _, reset := range []dayplan.Reset{dayplan.DefaultReset, {Enabled: false, Hour: 7}} {
+	for _, reset := range []dayplan.Reset{dayplan.DefaultReset, {Enabled: false, Hour: 7}, {Enabled: true, Hour: 3, Keep: true}} {
 		settings := dayplan.Settings{Asked: true, Reset: reset}
 		plans := &fakeDayPlans{plan: dayplan.DayPlan{Key: key, Groups: []dayplan.Group{}, Settings: settings}, settings: settings}
 		h := NewHandler(nil, plans, nil)
@@ -639,28 +639,33 @@ func TestHandlerDayPlan_MapsTheResetOnEverySetting(t *testing.T) {
 		for op, s := range map[string]*pb.DayPlanSettings{
 			"GetDayPlan": get.GetDayPlan().GetSettings(), "PlanMyDay": draw.GetDayPlan().GetSettings(), "SetDayPlanSettings": hours.GetSettings(),
 		} {
-			if s.GetResetEnabled() != reset.Enabled || s.GetResetHour() != int32(reset.Hour) {
-				t.Fatalf("%s: reset %v at %d, want %+v", op, s.GetResetEnabled(), s.GetResetHour(), reset)
+			if s.GetResetEnabled() != reset.Enabled || s.GetResetHour() != int32(reset.Hour) || s.GetResetKeepTodos() != reset.Keep {
+				t.Fatalf("%s: reset %v at %d keep %v, want %+v", op, s.GetResetEnabled(), s.GetResetHour(), s.GetResetKeepTodos(), reset)
 			}
 		}
 	}
 }
 
+// keep_todos absent is false (proto3's zero value, §Change R48).
 func TestHandlerSetDayPlanReset_ForwardsTheCallAndMapsTheWholeSetting(t *testing.T) {
-	planID, userID := uuid.New(), uuid.New()
-	saved := dayplan.Settings{Asked: true, DailyMinutes: ptrTo(120), Reset: dayplan.Reset{Enabled: false, Hour: 4}}
-	plans := &fakeDayPlans{settings: saved}
+	for _, keep := range []bool{false, true} {
+		planID, userID := uuid.New(), uuid.New()
+		saved := dayplan.Settings{Asked: true, DailyMinutes: ptrTo(120), Reset: dayplan.Reset{Enabled: true, Hour: 4, Keep: keep}}
+		plans := &fakeDayPlans{settings: saved}
+		req := &pb.SetDayPlanResetRequest{PlanId: planID.String(), UserId: userID.String(), Enabled: true, Hour: 4}
+		if keep {
+			req.KeepTodos = true
+		}
 
-	resp, err := NewHandler(nil, plans, nil).SetDayPlanReset(context.Background(), &pb.SetDayPlanResetRequest{
-		PlanId: planID.String(), UserId: userID.String(), Enabled: false, Hour: 4,
-	})
+		resp, err := NewHandler(nil, plans, nil).SetDayPlanReset(context.Background(), req)
 
-	if err != nil || !plans.setReset || plans.gotPlan != planID || plans.gotUser != userID || plans.gotReset != saved.Reset {
-		t.Fatalf("err %v; service called %v with plan %s user %s reset %+v", err, plans.setReset, plans.gotPlan, plans.gotUser, plans.gotReset)
-	}
-	s := resp.GetSettings()
-	if !s.GetAsked() || !equalInt32(s.DailyMinutes, ptrTo(int32(120))) || s.GetResetEnabled() || s.GetResetHour() != 4 {
-		t.Fatalf("settings = %v, want the hours and the reset off at 4", s)
+		if err != nil || !plans.setReset || plans.gotPlan != planID || plans.gotUser != userID || plans.gotReset != saved.Reset {
+			t.Fatalf("keep %v: err %v; service called %v with plan %s user %s reset %+v", keep, err, plans.setReset, plans.gotPlan, plans.gotUser, plans.gotReset)
+		}
+		s := resp.GetSettings()
+		if !s.GetAsked() || !equalInt32(s.DailyMinutes, ptrTo(int32(120))) || !s.GetResetEnabled() || s.GetResetHour() != 4 || s.GetResetKeepTodos() != keep {
+			t.Fatalf("keep %v: settings = %v, want the hours and the reset on at 4 with keep %v", keep, s, keep)
+		}
 	}
 }
 

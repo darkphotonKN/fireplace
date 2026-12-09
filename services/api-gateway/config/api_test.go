@@ -402,7 +402,7 @@ func TestMount_DuplicateChecklistRefusesAtTheEdge(t *testing.T) {
 	}
 }
 
-// FS-KK5FT R27: every shape failure of setDayPlanReset is 422
+// FS-KK5FT R27, R58: every shape failure of setDayPlanReset is 422
 // VALIDATION_FAILED from the mounted gateway, decided before the handler. The
 // full table is TestSetDayPlanReset_ShapeFailuresAre422AtTheBoundary; this
 // proves the code on a representative of each kind.
@@ -410,11 +410,12 @@ func TestMount_SetDayPlanResetShapeFailuresAreValidationFailed(t *testing.T) {
 	t.Setenv("JWT_SECRET", testSecret)
 	plan := uuid.NewString()
 	for name, body := range map[string]string{
-		"hour 13":          `{"planId":"` + plan + `","enabled":true,"hour":13}`,
-		"hour 4.5":         `{"planId":"` + plan + `","enabled":true,"hour":4.5}`,
-		"missing enabled":  `{"planId":"` + plan + `","hour":4}`,
-		"malformed planId": `{"planId":"nope","enabled":true,"hour":4}`,
-		"unknown member":   `{"planId":"` + plan + `","enabled":true,"hour":4,"minute":30}`,
+		"hour 13":            `{"planId":"` + plan + `","enabled":true,"hour":13}`,
+		"hour 4.5":           `{"planId":"` + plan + `","enabled":true,"hour":4.5}`,
+		"missing enabled":    `{"planId":"` + plan + `","hour":4}`,
+		"malformed planId":   `{"planId":"nope","enabled":true,"hour":4}`,
+		"unknown member":     `{"planId":"` + plan + `","enabled":true,"hour":4,"minute":30}`,
+		"keepTodos a string": `{"planId":"` + plan + `","enabled":true,"hour":4,"keepTodos":"yes"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPut, "/api/insights/day-plan/reset", strings.NewReader(body))

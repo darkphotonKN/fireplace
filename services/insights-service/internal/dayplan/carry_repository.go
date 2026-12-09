@@ -9,10 +9,11 @@ import (
 	commonhelpers "github.com/darkphotonKN/fireplace/common/utils"
 	"github.com/darkphotonKN/fireplace/services/insights-service/internal/guided"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 // CarryForward copies the user's latest stored plan of kind dated before
-// key's date to key, in one transaction (FS-KK5FT R9–R14):
+// key's date to key, in one transaction (FS-KK5FT R9–R14, §Change R51):
 //
 //   - The source is the user's row of kind on the plan with the latest
 //     plan_date before key's, however old (S19). None: nothing is written.
@@ -24,15 +25,17 @@ import (
 //     carry happens at most once per key and kind (R13).
 //   - Every entry of the source's current draw is copied under the new draw
 //     verbatim, with a fresh id (R11, S6).
-//   - The source date's day ticks on the copied entries' items are copied to
-//     key's date through the copy's entries, marked carried, keeping any tick
-//     key's date already holds for the item (R12). When any lands, the key's
-//     other row's tick_version moves, as a tick's does, so a redraw in flight
-//     on it loses (R14). That row is locked before the ticks are written, the
-//     order Tick takes them in.
+//   - With ticks (the full carry), the source date's day ticks on the copied
+//     entries' items are copied to key's date through the copy's entries,
+//     marked carried, keeping any tick key's date already holds for the item
+//     (R12). When any lands, the key's other row's tick_version moves, as a
+//     tick's does, so a redraw in flight on it loses (R14). That row is
+//     locked before the ticks are written, the order Tick takes them in.
+//     Without ticks (the keep carry), none of this happens: no lock, no day
+//     tick and no tick_version move.
 //
 // carried is false when nothing was written: no source, or the key taken.
-func (r *Repository) CarryForward(ctx context.Context, key guided.DayKey, kind Kind) (bool, error) {
+func (r *Repository) CarryForward(ctx context.Context, key guided.DayKey, kind Kind, ticks bool) (bool, error) {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return false, commonhelpers.WrapDBErr("day_plans", "begin", err)
@@ -87,12 +90,29 @@ func (r *Repository) CarryForward(ctx context.Context, key guided.DayKey, kind K
 		return false, commonhelpers.WrapDBErr("day_plan_entries", "carry", err)
 	}
 
+	if ticks {
+		if err := carryTicks(ctx, tx, key, kind, src.PlanDate, row.DrawID); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, commonhelpers.WrapDBErr("day_plans", "commit", err)
+	}
+	return true, nil
+}
+
+// carryTicks is the full carry's tick copy inside CarryForward's transaction:
+// the other row locked, srcDate's ticks on the copy's (draw's) items copied
+// to key's date as carried, and the other row's tick_version moved when any
+// landed (R12, R14).
+func carryTicks(ctx context.Context, tx *sqlx.Tx, key guided.DayKey, kind Kind, srcDate time.Time, draw uuid.UUID) error {
+	date := key.Date.Format(guided.DateLayout)
 	if _, err := tx.ExecContext(ctx, `
 		SELECT 1 FROM day_plans
 		WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind <> $4
 		FOR UPDATE`,
 		key.PlanID, key.UserID, date, string(kind)); err != nil {
-		return false, commonhelpers.WrapDBErr("day_plans", "lock other", err)
+		return commonhelpers.WrapDBErr("day_plans", "lock other", err)
 	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO day_ticks (user_id, plan_id, item_id, plan_date, entry_id, carried)
@@ -101,24 +121,21 @@ func (r *Repository) CarryForward(ctx context.Context, key guided.DayKey, kind K
 		WHERE t.user_id = $1 AND t.plan_id = $2 AND t.plan_date = $3::date
 		ORDER BY t.item_id
 		ON CONFLICT ON CONSTRAINT day_ticks_key DO NOTHING`,
-		key.UserID, key.PlanID, src.PlanDate.Format(guided.DateLayout), date, row.DrawID)
+		key.UserID, key.PlanID, srcDate.Format(guided.DateLayout), date, draw)
 	if err != nil {
-		return false, commonhelpers.WrapDBErr("day_ticks", "carry", err)
+		return commonhelpers.WrapDBErr("day_ticks", "carry", err)
 	}
 	ticked, err := res.RowsAffected()
 	if err != nil {
-		return false, commonhelpers.WrapDBErr("day_ticks", "carry", err)
+		return commonhelpers.WrapDBErr("day_ticks", "carry", err)
 	}
 	if ticked > 0 {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE day_plans SET tick_version = tick_version + 1
 			WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind <> $4`,
 			key.PlanID, key.UserID, date, string(kind)); err != nil {
-			return false, commonhelpers.WrapDBErr("day_plans", "tick version", err)
+			return commonhelpers.WrapDBErr("day_plans", "tick version", err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return false, commonhelpers.WrapDBErr("day_plans", "commit", err)
-	}
-	return true, nil
+	return nil
 }

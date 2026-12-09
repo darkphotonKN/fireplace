@@ -183,6 +183,9 @@ export const setDayPlanSettings = async (
  * the generated and the custom day plan: `enabled` starts both fresh each day
  * at `hour`, a whole local hour 0 (12am) to 12 (12pm); off, a day with nothing
  * stored carries the latest stored day forward. `hour` is kept while off.
+ * `keep` (§Change: Keep the same to-dos, R58, R64) keeps the to-dos with the
+ * reset on: a new day starts with the last day's, unticked. Always sent,
+ * since an absent `keepTodos` stores keep off. Kept, and ignored, while off.
  * Resolves to the caller's whole `DayPlanSettings`, `asked` unchanged. Saving
  * NEVER plans or carries (R26): the setting applies from the next read.
  *
@@ -195,10 +198,11 @@ export const setDayPlanReset = async (
   planId: string,
   enabled: boolean,
   hour: number,
+  keep: boolean,
 ): Promise<DayPlanSettings> => {
   const { data, error, response } = await api.PUT(
     "/api/insights/day-plan/reset",
-    { body: { planId, enabled, hour } },
+    { body: { planId, enabled, hour, keepTodos: keep } },
   );
   if (error) throw apiErrorFrom(error, response.status);
   return data!;

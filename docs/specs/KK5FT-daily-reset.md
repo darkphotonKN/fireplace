@@ -1,6 +1,6 @@
 # FS-KK5FT: Daily reset
 
-> Status: work-order · SPECIFICATION.md: insights-service `## Day Plan` "Daily reset setting, with day plans carried forward when off"; api-gateway `## Insights` "Daily reset setting endpoint"; client `## Suggestions` "Daily reset settings for both day plans" → this FS · Builds on: FS-02JBZ (day plan key, read, date rule, day ticks, revision ladder, the hours setting and its cog; amended from outside, §Amendments to FS-02JBZ), FS-QVWTD (custom day plan, shared ticks, the card's views; amended from outside, §Amendments to FS-QVWTD) · Related ADRs: docs/adr/0019-generation-is-explicit-and-bounded.md, docs/adr/0015-plan-access-is-a-relation.md, docs/adr/0001-grpc-identity-via-metadata-rs256.md, docs/adr/0002-contract-planes-code-first-openapi.md, docs/adr/0004-error-representation-rfc9457.md, docs/adr/0005-request-validation-and-contract-design.md
+> Status: shipped · SPECIFICATION.md: insights-service `## Day Plan` "Daily reset setting, with day plans carried forward when off"; api-gateway `## Insights` "Daily reset setting endpoint"; client `## Suggestions` "Daily reset settings for both day plans" → this FS · Builds on: FS-02JBZ (day plan key, read, date rule, day ticks, revision ladder, the hours setting and its cog; amended from outside, §Amendments to FS-02JBZ), FS-QVWTD (custom day plan, shared ticks, the card's views; amended from outside, §Amendments to FS-QVWTD) · Related ADRs: docs/adr/0019-generation-is-explicit-and-bounded.md, docs/adr/0015-plan-access-is-a-relation.md, docs/adr/0001-grpc-identity-via-metadata-rs256.md, docs/adr/0002-contract-planes-code-first-openapi.md, docs/adr/0004-error-representation-rfc9457.md, docs/adr/0005-request-validation-and-contract-design.md
 
 ## Summary
 
@@ -594,3 +594,441 @@ Not decided on the owner's behalf.
   forward" is FS-02JBZ R14's rule, superseded here (A1). If the owner wants clause 2's "cached output
   for the key, or an empty state" to name the carry explicitly, that is a one-clause amendment, not a
   new decision.
+
+## Change: Keep the same to-dos, and an hour dropdown that drops down
+Status: shipped
+Date: 2026-12-10
+
+Two asks from the owner after FS-KK5FT shipped (PR #81). First, a toggle for whether the daily reset
+removes the to-dos or keeps them and only resets their progress, "so people can stay on the same
+daily loops till satisfied". Second, the **New day starts at** control: "the drop down should drop
+down, shouldn't break like this". On macOS the native `<select>` (R45) pops its menu over itself
+instead of below, and its chevron crowds the pill's right border.
+
+This change adds **Keep to-dos** to the daily reset: with the reset on and keep on, a new day starts
+with the same entries as the last stored day, every one unticked. It reuses the carry forward
+(R8–R19) minus the day ticks. It also replaces the native select with an in-app dropdown that opens
+below its trigger.
+
+Terms: **Keep to-dos** is added to `services/insights-service/CONTEXT.md` and `client/CONTEXT.md`
+under the Daily reset terms (C9). The server stores it as `keep_entries`; the wire calls it
+`keepTodos` / `resetKeepTodos`.
+
+### Decisions and why
+
+Each decision below was pre-answered by the owner's charter for this run (`reset-keep`) and is
+marked **(charter default)** with its reason. Where the charter was silent this section chose, marked
+**(spec default)** and listed in §Spec defaults (this change), each cheap to change before the slice
+that builds it. Nothing was run through challenge-me (not challenged).
+
+- **C1. Keep to-dos is part of the Daily reset.** (charter default) One more field per (user, plan),
+  shared by both day plans, as the reset already is (D1). *Reason:* one setting, both cogs.
+- **C2. Default off.** (charter default) The reset starts fresh, as today. *Reason:* nobody sees a
+  change in behaviour.
+- **C3. Reset on, keep on: carry entries, not ticks.** (charter default) A read of a key with no plan
+  of its kind copies the kind's latest earlier stored plan's entries under the carry rules (fresh ids,
+  free draw unused, no model call), but not its day ticks. Progress resets; to-dos stay. *Reason:*
+  reuse the carry, minus ticks.
+- **C4. Reset off ignores keep.** (charter default) Off already carries to-dos and progress. The value
+  is stored and kept while off, and the UI shows it disabled, like the hour. *Reason:* mirrors S4.
+- **C5. Saving keep never carries and never changes today.** (charter default) It takes effect at
+  the next day's first read. *Reason:* R16 holds. (See O6 for a read of an empty kind today.)
+- **C6. Storage and contract.** (charter default) `keep_entries BOOLEAN NOT NULL DEFAULT false` on
+  `day_plan_resets` in migration 000017, a constant default with no table rewrite. Proto: a new
+  field on `SetDayPlanResetRequest` and on `DayPlanSettings`. Gateway: an optional `keepTodos` in the
+  PUT body, defaulting to false, and `resetKeepTodos` on the settings response. *Reason:* an additive
+  contract.
+- **C7. The switch and its line.** (charter default) A second switch, **Keep the same to-dos**, in the
+  reset block under the hour. Its quiet line, with the reset on and keep on: "Your to-dos stay; their
+  progress resets at <hour>." The other two lines are as now.
+- **C8. The dropdown.** (charter default) The native `<select>` becomes an in-app dropdown: a trigger
+  button with room for its chevron, nothing touching the border, and a listbox that opens **below**
+  the trigger and scrolls past about 6 rows. It takes the keyboard (arrows, Home/End, Enter/Space,
+  Escape), closes on an outside click and is disabled while the reset is off. No new dependency. It
+  follows `ItemActions`' menu pattern for outside-click and Escape. *Reason:* the native macOS select
+  pops over itself and its chevron crowds the border.
+- **C9. Glossary.** (charter default) "Keep to-dos" goes into the client and insights `CONTEXT.md`
+  under Daily reset.
+
+**Bounds.** (charter) No new endpoint: `PUT /api/insights/day-plan/reset` and `SetDayPlanReset` are
+extended additively. No model call anywhere (ADR-0019). The carry stays read-triggered only. The
+reset-off behaviour does not change. No new npm dependency.
+
+**Out.** (charter) Home's roll-up following the reset hour, the hours stepper, and FireIntelligence's
+drawing.
+
+**What this supersedes.** Six requirements change and are restated below:
+
+- R8's "with the reset on … the read is as before" now holds only while keep is off (R50).
+- R3's operation and R25's body gain keep (R48, R58).
+- R6's and R28's `DayPlanSettings` gain `resetKeepTodos` (R49, R59).
+- R40's block gains a switch and a third line (R62, R63).
+- R41's and R44's save carries all three fields (R64).
+- R45's "a native `<select>` styled on tokens" is replaced by R67–R72.
+
+R12 and R14 still hold for the reset-off carry and do not apply to the keep carry (R51). Everything
+else stands: R1–R2, R4–R5, R7, R9–R11, R13, R15–R24, R26–R27, R29–R39, R42–R43, D1–D11, the
+Amendments and S1–S19.
+
+### Requirements
+
+#### The setting (insights-service)
+
+- **R46.** **Keep to-dos** is a third field of the daily reset, `keep` (boolean), per (user, plan) and
+  shared by both kinds of day plan (C1). A user who never saved one has keep **off** (C2), so
+  `DefaultReset` is on, hour 0, keep false. The value is stored and returned whether the reset is on or
+  off (C4). On a shared plan each member has their own (R1).
+- **R47.** **Migration 000017** adds `keep_entries BOOLEAN NOT NULL DEFAULT false` to
+  `day_plan_resets` (C6). It uses a constant default, so the table is not rewritten and every existing
+  row reads false. The down migration drops the column; plans carried under keep stay as ordinary
+  rows. In `dayplan`, `Reset` gains `Keep`, and `resetRow`, `DayPlanReset` and `SaveDayPlanReset`
+  (`settings_repository.go`) read and upsert `keep_entries` with the other two columns.
+- **R48.** *(supersedes R3's arguments)* **`SetDayPlanReset`** (plan, user, enabled, hour, keep)
+  saves all three fields, replacing the whole earlier setting. It returns the caller's whole
+  **DayPlanSettings**, keep included. keep is optional on both planes, and absent means false (C6;
+  proto3's zero value, and the gateway's default, R58). R4's hour check and plan access are
+  unchanged. R5 holds for keep: saving it makes no model call, no draw and no carry, and writes
+  nothing but the `day_plan_resets` row (C5).
+- **R49.** *(extends R6)* Every response that carries **DayPlanSettings** carries keep too:
+  `getDayPlan`, `planMyDay`, `setDayPlanSettings` and `setDayPlanReset`. With no row it is false.
+  `getCustomDayPlan`'s response is unchanged (D8).
+
+#### Keep carry (insights-service)
+
+- **R50.** *(supersedes R8's "with the reset on … the read is as before" while keep is on)* **When.**
+  A read of a key with no plan of the read's kind stored carries forward (`getDayPlan` for the
+  generated kind, `getCustomDayPlan` for the custom kind) when either:
+  - the caller's stored reset is **off**: the **full carry**, entries and ticks, as R8–R14; or
+  - the reset is **on** and keep is **on**: the **keep carry**, entries only (C3).
+
+  With the reset on and keep off, the read is as before: `not_planned`, nothing written. With the
+  reset off, keep is ignored (C4). Only the stored setting decides, as R8 says. Seam:
+  `Service.carries` (`carry.go`) answers which carry the read makes, if any, instead of a boolean, and
+  `findCarried` / `findCarriedCustom` pass the answer on.
+- **R51.** **The keep carry is the full carry without ticks.** R9's source, R10's row (the source's
+  kind, `source`, `generated_at` and hash, a new `draw_id`, `free_draw_used = false`, `tick_version =
+  0`), R11's verbatim entries with fresh ids, R13's once-per-key insert and R15's nothing-else all
+  hold unchanged. It copies **no day ticks**, so R12 does not apply and no carried tick is written. It
+  never moves the other row's `tick_version`, because R14 moves it only when a tick lands. Seam:
+  `Repository.CarryForward` (`carry_repository.go`) takes whether to copy ticks; without them it
+  skips both the lock on the other row and the tick copy. *(C3.)*
+- **R52.** **Progress resets.** A keep-carried entry reads `ticked` only if the key's date already
+  holds a day tick on its item, for example one ticked earlier that day through the other kind's
+  plan (day ticks are per item and date and shared, FS-QVWTD D8). Otherwise it reads unticked. A tick
+  on a keep-carried entry is an **ordinary tick**: it moves the revision ladder as FS-02JBZ R42–R43
+  say, a repeat climbs as FS-02JBZ R27 says, and an untick undoes it as FS-02JBZ R29 / R46 say. R21–R22
+  never apply, because there is no carried tick. *(spec default S23.)*
+- **R53.** **Only reads carry** (R16, C5). `planMyDay`, `addCustomDayPlanEntry`,
+  `removeCustomDayPlanEntry`, `tickDayPlanEntry`, `untickDayPlanEntry`, `setItemRevisions` and both
+  setting saves never carry, whichever carry the setting would allow. A keep save never touches a
+  stored plan, today's included.
+- **R54.** **A keep-carried plan is an ordinary stored plan of its key** (R17, R18). For the generated
+  kind: the rule gate never holds on it, so Plan again draws, and that draw is the key's free draw.
+  Only entries ticked today are pinned (FS-02JBZ R12), so a redraw before any tick replaces every
+  entry. For the custom kind: adds go up to 20 and removes close the gap. Nothing on the wire marks
+  it.
+- **R55.** **Gone and done items, as the existing carry** (R15, S5). The keep carry neither re-checks
+  items nor reads plan-service. An entry whose item is now archived or deleted is copied, hidden by the
+  client (FS-02JBZ R67, FS-QVWTD R44), and a tick on it is refused with `400 ·
+  DAY_PLAN_ENTRY_NOT_TICKABLE` (FS-02JBZ R26). An entry whose item is done is copied as well:
+  FireIntelligence's row shows it completed and tickable (FS-02JBZ R67), and My day's row ignores
+  `done` (FS-QVWTD R43). Revision stamps are copied verbatim (S5; see O9).
+- **R56.** **Home's roll-up.** Home reads `getDayPlan` for the plain local date (R19, R37). With the
+  reset on and keep on, its read makes the keep carry for that date like any read. It never reads the
+  custom kind. *(spec default S20; see O7.)*
+- **R57.** Down migration and rollback: dropping `keep_entries` turns every keep back to off. Plans
+  carried under keep stay as ordinary rows (R47).
+
+#### Gateway and contract
+
+- **R58.** *(supersedes R25's body)* **`setDayPlanReset`**'s body gains **`keepTodos`**, a boolean
+  that is **optional** and defaults to false (C6). `planId`, `enabled` and `hour` stay required. A
+  body without `keepTodos` saves keep off. A `keepTodos` that is not a boolean is `422 ·
+  VALIDATION_FAILED` (ADR-0005). The operation's description (R26) adds what keep does with the reset
+  on, that the reset off ignores it, and that saving it never carries. Seam: `SetDayPlanResetRequest`
+  in `services/api-gateway/internal/insights/typed_day_plan.go`, and `DayPlanService.SetDayPlanReset`
+  gains the field.
+- **R59.** *(extends R28)* **DayPlanSettings** gains **`resetKeepTodos`** (boolean). It is always
+  present, with no `omitempty`, and false when the caller never saved one. This is additive.
+- **R60.** *(extends R29)* In `insights.proto`, `SetDayPlanResetRequest` gains `bool keep_todos = 5`
+  and `DayPlanSettings` gains `bool reset_keep_todos = 5`, which the service always fills. These are
+  additions only. The gateway adapter (`internal/gateway/insights/client.go`) sends `keep_todos` and
+  reads `reset_keep_todos`; its nil-settings default (`ResetEnabled: true`) leaves keep false. The
+  insights handler passes `req.GetKeepTodos()` to `SetDayPlanReset` and `toPBSettings` fills the new
+  field. *(spec default S21 for the names.)*
+- **R61.** There is no new endpoint, no new error code and no plan-service change (Bounds).
+  `openapi.yaml`, `client/src/api/generated/` and the Go under `common/api/proto` are regenerated
+  together, never hand-edited. `make gates` is green and oasdiff reports no breaking change: an
+  optional request member and a response member are both additive.
+
+#### Client: Keep the same to-dos
+
+- **R62.** The Daily reset block gains a switch labelled **Keep the same to-dos**, under **New day
+  starts at** (C7). On means keep. It is a `role="switch"` control with `aria-checked` and a visible
+  label, styled like **Start fresh each day**. While **Start fresh each day** is off, it is disabled,
+  dimmed like the hour's label, and keeps its value (C4). It is in the block in both cogs (R39).
+- **R63.** *(supersedes R40's line)* The block's quiet line:
+  - reset on, keep on: "Your to-dos stay; their progress resets at <hour>."
+  - reset on, keep off: "Your day plans start fresh at <hour>."
+  - reset off, keep either way: "Your day plans carry over to the next day."
+
+  (C7.)
+- **R64.** *(supersedes R41's and R44's fields)* Every change to any of the three controls saves all
+  three, `setDayPlanReset(planId, enabled, hour, keep)`, through the same queue (R41): optimistic, one
+  save after another, the last change stored. A failed save reverts with "Couldn't save. Try again."
+  The block never sends a save without `keepTodos`, because an absent one would store keep off (R58).
+  `client/src/api/insights.ts`'s `setDayPlanReset` gains `keep`. `DailyReset` (`lib/dayPlan.ts`) gains
+  `keep`, and `resetOf` reads `resetKeepTodos`.
+- **R65.** **After a keep save** (C5). The returned settings replace the card's, as R42 says. keep
+  never changes the plan date or the rollover boundary (R33, R36), so a save that changes only keep
+  never re-reads and never re-arms the timer. The plans on screen stay, even when one is
+  `not_planned`. R42's re-read when the reset is turned off while a plan is `not_planned` is
+  unchanged and keys on `enabled` alone. *(spec default S24.)*
+- **R66.** **The cache** (R34). A cached `dayPlanReset:<planId>` value with or without `keep` parses,
+  so one written before this change stays valid. The plan date, the timer and the re-read decision
+  (R33, R35, R36) never read `keep`. The block shows keep from the read's settings. *(spec default
+  S27.)*
+
+#### Client: the hour dropdown
+
+- **R67.** *(supersedes R45's native `<select>`)* **The trigger.** **New day starts at** is an in-app
+  dropdown (C8). The trigger is a `<button>` showing the current hour's label (`resetHourLabel`) and a
+  chevron. It is padded so neither the text nor the chevron touches its border on any side, and it is
+  sized to its longest label so it doesn't change width between hours. It is labelled by the visible
+  "New day starts at" text (`aria-labelledby`) and carries `aria-haspopup="listbox"` and
+  `aria-expanded`.
+- **R68.** **The list.** A `role="listbox"` of 13 `role="option"` rows, `12am` to `12pm` (D3),
+  opens **below** the trigger. It is aligned to the trigger's left edge and at least as wide as the
+  trigger. It never covers the trigger and is drawn over what follows it in the card, not clipped by
+  it. It shows about six rows and scrolls past that. The selected hour is marked (`aria-selected` plus
+  a visible mark per `client/docs/design-guideline.md`) and scrolled into view when the list opens.
+- **R69.** **Keyboard and pointer.**
+  - On the trigger, Enter, Space, ArrowDown and ArrowUp open the list with the selected hour active.
+  - In the list, ArrowUp and ArrowDown move the active row and stop at the ends; Home and End go to the
+    first and last row; Enter and Space choose the active row and close.
+  - Escape closes without changing anything; Tab closes and moves focus on.
+  - The active row is announced through `aria-activedescendant`, and focus returns to the trigger
+    after a choice or Escape.
+  - A click on a row chooses it. A `mousedown` outside both the trigger and the list closes it, as in
+    `ItemActions`: `document` `mousedown` and `keydown` listeners that exist only while the list is
+    open, with `contains()` checks against both refs.
+
+  *(spec default S26 for no wrap and no type-ahead.)*
+- **R70.** Choosing a different hour saves (R64) and closes. Choosing the hour already selected only
+  closes.
+- **R71.** **Disabled.** While **Start fresh each day** is off, the trigger is a disabled button showing
+  the kept hour, dimmed like its label, and it cannot open. Turning the reset off while the list is
+  open closes it (C4, C8).
+- **R72.** The block keeps `QUIET_CARD`, tokens and `client/docs/design-guideline.md`. It wraps at
+  narrow widths (FS-49CQ2), where the list still opens below its trigger, and it respects
+  `motion-reduce`. No new dependency and no portal library: the list is positioned in the block's own
+  layout (Bounds, C8).
+
+### User Stories
+
+21. As someone on a daily loop, I want my to-dos to come back each day with their ticks cleared, so
+    that I can work the same list until I'm satisfied with it.
+22. As a planner, I want keep off by default, so that nothing changes unless I ask.
+23. As a planner, I want one keep setting for both plans, so that FireIntelligence and My day behave
+    the same overnight.
+24. As a planner, I want to set keep from either cog, so that I don't have to switch views to find it.
+25. As a planner with the reset off, I want keep to stay as I left it but disabled, so that turning
+    the reset back on brings back my choice.
+26. As a planner, I want saving keep to leave today alone, so that the plan I'm looking at never
+    changes under me.
+27. As a planner, I want a kept plan to work like any plan, so that I can tick, add, remove and plan
+    again as usual.
+28. As a planner, I want Plan again on a kept FireIntelligence plan to be free, so that keeping never
+    costs me a redraw.
+29. As a learner, I want ticks on kept to-dos to count as ordinary ticks, so that each day's work
+    moves my revisions.
+30. As a planner, I want a kept to-do whose item I deleted or archived to stay hidden, so that dead
+    to-dos don't come back.
+31. As a planner, I want the quiet line to say what keep does, so that I know my to-dos stay and only
+    their progress resets.
+32. As a planner, I want a failed save to put the switches and the hour back, so that I know what is
+    stored.
+33. As a planner on macOS, I want the hour list to open below the control, so that it doesn't jump
+    over what I clicked.
+34. As a planner, I want the hour control's chevron clear of its border, so that it looks finished.
+35. As a keyboard user, I want arrows, Home/End, Enter, Space and Escape to work in the hour list, so
+    that I can set the hour without a mouse.
+36. As a screen-reader user, I want the hour control announced as a labelled list with the chosen
+    hour, so that I know what it does and what is set.
+37. As the owner, I want keep to be a plain copy with no model call, so that ADR-0019's budget sees
+    nothing new.
+38. As a client developer, I want keep on the same settings the card already reads, so that the card
+    needs no extra request.
+
+### Acceptance Criteria
+
+#### Server
+
+- [ ] Migration 000017 adds `day_plan_resets.keep_entries` (NOT NULL DEFAULT false). Existing rows read
+      false, and the down migration drops the column.
+- [ ] `getDayPlan` / `planMyDay` for a user who never saved a reset carry `settings.resetKeepTodos =
+      false` alongside `resetEnabled = true` and `resetHour = 0`.
+- [ ] `setDayPlanReset {enabled: true, hour: 4, keepTodos: true}` returns `200` with `resetKeepTodos:
+      true` and the next read carries the same. `setDayPlanReset` without `keepTodos` stores and returns
+      false. `asked` is unchanged, and nothing is written to `day_plans`, `day_plan_entries`,
+      `day_ticks`, the counter or the ledger.
+- [ ] `setDayPlanSettings` returns the stored `resetKeepTodos` and never writes `day_plan_resets`.
+- [ ] `keepTodos: "yes"` returns `422 · VALIDATION_FAILED`.
+- [ ] Reset on, keep on: `getDayPlan` on a key with no generated plan, with one stored three days
+      earlier, stores a copy with the same `source`, groups, labels, order, texts, reasons, minutes
+      and revision stamps, fresh entry ids and `free_draw_used` false. It serves the copy `planned`,
+      every entry unticked. No `day_ticks` row is written, and the other row's `tick_version` is
+      unchanged.
+- [ ] Reset on, keep on: `getCustomDayPlan` does the same for the custom kind, every entry unticked,
+      with its response shape unchanged.
+- [ ] Reset on, keep on, an item already ticked on the key's date through the other kind's plan: the
+      keep-carried entry for it reads `ticked`.
+- [ ] Reset on, keep off: `not_planned`, nothing written, exactly as before.
+- [ ] Reset off, keep on: the full carry, entries and carried ticks, exactly as with keep off.
+- [ ] Reset on, keep on, nothing stored before the key's date: `not_planned`, nothing written.
+- [ ] Reset on, keep on, a plan of the kind already stored for the key (an emptied custom plan
+      included): no carry.
+- [ ] Two concurrent reads of an uncarried key under keep store one copy and serve it; its entry
+      count equals the source's.
+- [ ] Ticking a keep-carried entry is an ordinary tick that moves the ladder. Unticking it undoes
+      that.
+- [ ] `planMyDay`, add, remove, tick, untick, `setItemRevisions` and both saves never carry.
+- [ ] `common/errcode` is unchanged. `openapi.yaml`, `client/src/api/generated/` and the proto Go
+      are regenerated together, never hand-edited, and `make gates` is green with no breaking
+      finding.
+- [ ] Tests pass (`make test` in insights-service and api-gateway).
+
+#### Client
+
+- [ ] The Daily reset block shows **Start fresh each day**, **New day starts at** and **Keep the same
+      to-dos**, in that order, in both cogs.
+- [ ] Keep is disabled and keeps its value while **Start fresh each day** is off. So is the hour
+      trigger, which cannot open.
+- [ ] The quiet line reads "Your to-dos stay; their progress resets at 4am." with the reset on at 4am
+      and keep on. The other two lines are unchanged.
+- [ ] Toggling keep saves `setDayPlanReset(planId, enabled, hour, true)`. Every save sends all three
+      fields. A failed save reverts all three and shows "Couldn't save. Try again."
+- [ ] A save that changes only keep makes no read, re-arms no timer and leaves the plans on screen,
+      `not_planned` ones included.
+- [ ] A cached reset without `keep` still parses, and the plan date ignores `keep`.
+- [ ] The hour trigger shows the hour's label and a chevron with padding on every side. A click opens
+      a listbox below the trigger with 13 options, the selected one marked and in view, about six rows
+      tall and scrolling.
+- [ ] Keyboard: Enter, Space and the arrows open it. Arrows move and stop at the ends, Home and End
+      jump, Enter and Space choose and close, and Escape closes with no save. Focus returns to the
+      trigger.
+- [ ] A click outside the trigger and the list closes it with no save. Choosing the current hour
+      closes it with no save, and choosing another saves once.
+- [ ] `aria-haspopup`, `aria-expanded`, `aria-labelledby`, `role="listbox"` / `role="option"`,
+      `aria-selected` and `aria-activedescendant` are present and correct.
+- [ ] No new dependency in `client/package.json`.
+- [ ] Tests pass (`npm test`, `npm run lint`, `npm run build`).
+
+### Edge States
+
+| Situation | Behavior |
+| --- | --- |
+| Never saved a reset | On at 12am, keep off: a new day starts fresh, as before (C2, R46). |
+| Reset on, keep on, new day, plans the day before | Each kind carries its entries with fresh ids, every one unticked (R50–R52). |
+| Reset on, keep on, nothing earlier to carry | `not_planned` for that kind; nothing written (R51, R9). |
+| Reset on, keep on, one kind stored yesterday, the other a week ago | Each kind carries from its own most recent day (R51, R9, S19). |
+| Reset on, keep on, the last stored custom plan was emptied | The copy is a stored custom plan with no entries: My day shows its empty state, and the user adds to it (R51, FS-QVWTD S3). |
+| Keep toggled on while the reset is off | Stored and shown disabled; the reset-off full carry still copies entries and ticks (C4, R50). |
+| Reset turned on with keep already on | Today's plans stay (D7); the next day keep-carries, ticks cleared (R50). |
+| Reset turned off with keep on | The full carry from the next read, as before (R42, R50); keep is kept. |
+| Keep turned on mid-day, both kinds already stored today | Nothing changes today; the next day's first read keep-carries (C5, R53, R65). |
+| Keep turned on mid-day, a kind not stored today | The save doesn't re-read (R65). A later read of today's still-empty key (focus, tab switch, reload) keep-carries it, because the read decides from the stored setting (R50; O6). |
+| Keep turned off mid-day | Today's plans stay; the next day starts fresh (D7, R65). |
+| Reset on at 4am with keep on, card open across 4am | The timer starts the new day; each kind keep-carries, unticked (R36, R50). |
+| Kept entry's item since archived or deleted | Copied and hidden by the client; a tick on it is refused `400 · DAY_PLAN_ENTRY_NOT_TICKABLE` (R55). |
+| Kept entry's item since marked done | Copied. FireIntelligence's row shows it completed and tickable (FS-02JBZ R67); My day's row is unmarked (FS-QVWTD R43); its tick is cleared like any other (R55; O8). |
+| Item ticked today through the other plan before the keep carry | The kept entry reads ticked: ticks are per item and date (R52). |
+| Tick a kept entry | Ordinary tick; the ladder moves (R52). |
+| Untick it | Ordinary untick; the ladder's move is undone (R52). |
+| Learning plan, kept entry stamped "Revision 2" | The stamp is copied verbatim and may name a rung no longer due; a tick moves the ladder as any tick (R55; O9). |
+| Plan again on a kept generated plan | Draws, free; nothing is pinned unless ticked today (R54). |
+| Two tabs read the new day at once | One copy stored; both serve it (R13, R51). |
+| Plan my day races the keep carry | Whichever stores the key's row first wins (R13). |
+| Home's roll-up, reset on at 4am and keep on, 1am local | Home reads the plain local date, the card's tomorrow, and keep-carries the generated kind there from the card's today. At 4am the card serves that copy; a redraw of the card's today between 1am and 4am doesn't follow (R56; O7). |
+| Old client (or any caller) PUTs without `keepTodos` | Keep is saved off (R58). The regenerated client always sends it (R64). |
+| Shared plan | Each member's keep is their own (R46). |
+| Save fails | All three controls revert; "Couldn't save. Try again." (R64). |
+| Rapid toggles of keep and the hour | Saves go one after another; the last change is stored (R64). |
+| Hour list open, the reset switched off | List closes; trigger disabled with the kept hour (R71). |
+| Hour list open, click outside | Closes, no save (R69). |
+| Hour list open, Escape | Closes, no save, focus back on the trigger (R69). |
+| Narrow width | The block wraps; the list still opens below its trigger (R72). |
+| Cached reset from before this change | Parses; the plan date is unchanged (R66). |
+| Plan not accessible | `404`; the card follows FS-02JBZ R70 (R48). |
+
+### API surface
+
+All operations are JWT-protected and routed to insights-service over gRPC, with identity from the
+token, never the body. Every operation also returns `401`, `403`, `503 · SERVICE_UNAVAILABLE` and
+`500`, as R32 says. Only the delta from §API surface above is listed.
+
+| Op | Method + Path | Query/Params | Request body | Response | Errors |
+|----|---------------|--------------|--------------|----------|--------|
+| setDayPlanReset | `PUT /api/insights/day-plan/reset` (unchanged) | — | gains `keepTodos` boolean, **optional**, default `false`; `planId`, `enabled`, `hour` unchanged and required | `200` **DayPlanSettings** (gains `resetKeepTodos`) | unchanged; `422 · VALIDATION_FAILED` also for a non-boolean `keepTodos` |
+| getDayPlan | unchanged | unchanged | — | **DayPlan**.`settings` gains `resetKeepTodos`. With the reset on and keep on, may serve a keep-carried plan (entries, no ticks) | unchanged |
+| getCustomDayPlan | unchanged | unchanged | — | unchanged shape. With the reset on and keep on, may serve a keep-carried custom plan | unchanged |
+| planMyDay · setDayPlanSettings | unchanged | unchanged | unchanged | **DayPlanSettings** gains `resetKeepTodos` | unchanged |
+| every other day plan op | unchanged | unchanged | unchanged | unchanged | unchanged |
+
+**DayPlanSettings** gains:
+
+| Field | Type | Notes |
+|---|---|---|
+| `resetKeepTodos` | boolean | Always present, `false` when the caller never saved one. Kept, and ignored, while `resetEnabled` is false. |
+
+**Plane 2 (gRPC).** `SetDayPlanResetRequest` gains `bool keep_todos = 5`, and `DayPlanSettings`
+gains `bool reset_keep_todos = 5`, which the service always fills. There is no new RPC and no
+plan-service change.
+
+### Out of Scope
+
+- **Keep per plan kind**: one keep serves both (C1).
+- **Keeping ticks with the reset on**: that is the reset off (C4).
+- **A keep that also re-checks or re-stamps items**: the copy is verbatim (S5).
+- **Marking a kept plan** on screen or on the wire (R18, S11).
+- **Carrying on a keep save** or on any write (C5, R53).
+- **Home's roll-up following the reset hour**, the hours stepper, and FireIntelligence's drawing
+  (charter Out).
+- **Type-ahead, wrap-around and an upward flip** in the hour list (S26).
+- **A shared dropdown component** for other screens: this one serves the reset block only.
+
+### Spec defaults (this change)
+
+| # | Question | Default | Reason |
+| --- | --- | --- | --- |
+| S20 | Does home's read make the keep carry? | Yes, like any read of the generated kind | The server can't tell readers apart, and a reader flag would be a new parameter (Bounds); home already carries with the reset off (R19) |
+| S21 | Names | Storage `keep_entries` (C6); domain `Reset.Keep`; proto `keep_todos = 5` / `reset_keep_todos = 5`; wire `keepTodos` / `resetKeepTodos` (C6) | C6 named the column and the wire; proto follows the wire, with the `reset_` prefix the other settings fields use |
+| S22 | `keepTodos` absent on the PUT | Saves keep off | C6's default; the client always sends it (R64) |
+| S23 | Does a tick already on the key's date show on a kept entry? | Yes | Ticks are per (user, plan, item, date) and shared; hiding one would be a second rule |
+| S24 | Does a keep save ever re-read? | No, not even with a plan `not_planned` | C5: saving keep never changes today; S14's re-read is for turning the reset off |
+| S25 | Keep switch while the reset is off | Disabled, keeps its value | C4, like the hour (S4) |
+| S26 | List behaviours C8 left open | Arrows stop at the ends; no type-ahead; Tab closes; choosing the current hour doesn't save | Thirteen rows don't need type-ahead; no save without a change |
+| S27 | Does `keep` enter the cache's decisions? | No; the cache tolerates it present or absent | keep never moves the plan date; old caches stay valid |
+
+### Open items for the owner
+
+- **O6. Keep turned on mid-day with a kind empty today.** The save never carries (C5, R53), but a
+  later read of today's key that still holds nothing of a kind (a focus re-read, a tab switch, a
+  reload) does make the keep carry. The read decides from the stored setting (R8, R50), and the
+  server has no "since" date for keep. So C5's "takes effect at the next day's first read" holds
+  exactly only for a kind already stored today. Honouring it exactly would need a date stored with
+  keep; confirm the looser reading is fine.
+- **O7. Home's early keep carry** (S20). Before the reset hour, home reads the plain local date,
+  which is the card's tomorrow, and its read keep-carries the generated kind there. If the user redraws
+  the card's today between that read and the reset hour, the redraw does not reach tomorrow. Ticks
+  are not copied, so progress is unaffected. This is the reset-hour roll-up gap the charter keeps Out.
+- **O8. Done items on a loop.** A to-do the user marked done ("Also mark done", FS-02JBZ R77) shows
+  completed in FireIntelligence's kept row the next day (FS-02JBZ R67) though its tick was cleared;
+  My day's row is unmarked (FS-QVWTD R43). Users on a daily loop should answer No to "Also mark
+  done". Changing R67 for kept rows would be a change of its own.
+- **O9. Revision stamps on kept entries.** Copied verbatim (S5), so a kept entry on a learning plan
+  keeps its "Revision N" stamp day after day while each day's tick moves the ladder. The stamp can
+  name a rung already completed.
+- **O10. Glossary breadth.** C9 adds the **Keep to-dos** term only. The insights glossary's **Carry
+  Forward** and the client's **carry over** still describe the carry as reset-off only, which is now
+  narrower than the code. A domain-model pass can widen them.

@@ -108,15 +108,17 @@ func deref(m *int) any {
 	return *m
 }
 
-// FS-KK5FT R2: the daily reset's storage, per (plan, user), apart from the
-// hours. Skipped when migration 000016 has not run.
+// FS-KK5FT R2, §Change R47: the daily reset's storage, keep included, per
+// (plan, user), apart from the hours. Skipped when migration 000017 has not
+// run.
 
 func openResetDB(t *testing.T) *sqlx.DB {
 	t.Helper()
 	db := openSettingsDB(t)
 	var exists bool
-	if err := db.Get(&exists, `SELECT to_regclass('public.day_plan_resets') IS NOT NULL`); err != nil || !exists {
-		t.Skip("day_plan_resets not migrated in the test database")
+	if err := db.Get(&exists, `
+		SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'day_plan_resets' AND column_name = 'keep_entries')`); err != nil || !exists {
+		t.Skip("day_plan_resets.keep_entries not migrated in the test database")
 	}
 	return db
 }
@@ -142,7 +144,7 @@ func TestResetRepositoryIntegration_DefaultThenSavedAndReplacedPerMemberApartFro
 	if got, err := repo.DayPlanReset(ctx, planID, owner); err != nil || got != DefaultReset {
 		t.Fatalf("never saved = %+v, %v; want the default", got, err)
 	}
-	for _, want := range []Reset{{Enabled: false, Hour: 4}, {Enabled: true, Hour: 12}, {Enabled: false, Hour: 0}} {
+	for _, want := range []Reset{{Enabled: false, Hour: 4}, {Enabled: true, Hour: 12, Keep: true}, {Enabled: false, Hour: 0, Keep: true}, {Enabled: true, Hour: 3}} {
 		saved, err := repo.SaveDayPlanReset(ctx, planID, owner, want)
 		if err != nil {
 			t.Fatalf("SaveDayPlanReset(%+v): %v", want, err)
@@ -163,6 +165,22 @@ func TestResetRepositoryIntegration_DefaultThenSavedAndReplacedPerMemberApartFro
 	}
 	if got, err := repo.DayPlanReset(ctx, planID, member); err != nil || got != DefaultReset {
 		t.Fatalf("member's reset after an hours save = %+v, %v; want the default", got, err)
+	}
+}
+
+// Migration 000017: a row written without keep_entries, as every row before
+// it was, reads keep off.
+func TestResetMigrationIntegration_ARowWithoutKeepReadsKeepOff(t *testing.T) {
+	db := openResetDB(t)
+	planID, userID := resetPlan(t, db), uuid.New()
+	if _, err := db.Exec(`INSERT INTO day_plan_resets (plan_id, user_id, enabled, reset_hour) VALUES ($1, $2, true, 5)`, planID, userID); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := NewRepository(db).DayPlanReset(context.Background(), planID, userID)
+
+	if err != nil || got != (Reset{Enabled: true, Hour: 5, Keep: false}) {
+		t.Fatalf("reset = %+v, %v; want on at 5, keep off", got, err)
 	}
 }
 

@@ -1,13 +1,79 @@
 package insightsgw
 
 import (
+	"context"
+	"net"
 	"testing"
 	"time"
 
 	pb "github.com/darkphotonKN/fireplace/common/api/proto/insights"
 	"github.com/google/uuid"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// resetRecorder is an insights-service that remembers the SetDayPlanReset
+// request.
+type resetRecorder struct {
+	pb.UnimplementedInsightsServiceServer
+	got *pb.SetDayPlanResetRequest
+}
+
+func (r *resetRecorder) SetDayPlanReset(_ context.Context, req *pb.SetDayPlanResetRequest) (*pb.SetDayPlanResetResponse, error) {
+	r.got = req
+	return &pb.SetDayPlanResetResponse{}, nil
+}
+
+// clientOver serves srv in-process and returns a Client already holding the
+// connection, so no discovery is involved.
+func clientOver(t *testing.T, srv pb.InsightsServiceServer) *Client {
+	t.Helper()
+	lis := bufconn.Listen(1 << 20)
+	s := grpc.NewServer()
+	pb.RegisterInsightsServiceServer(s, srv)
+	go s.Serve(lis)
+	t.Cleanup(s.Stop)
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return &Client{conn: conn}
+}
+
+// FS-KK5FT R25, R60: the reset is sent as the caller saved it, keep included,
+// so a dropped field can't silently store proto3's zero value.
+func TestClientSetDayPlanReset_SendsTheResetAsPassed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		enabled bool
+		hour    int
+		keep    bool
+	}{
+		"on at 4am, keep":     {true, 4, true},
+		"on at 11pm, no keep": {true, 23, false},
+		"off at 7am, keep":    {false, 7, true},
+	} {
+		srv := &resetRecorder{}
+		c := clientOver(t, srv)
+		planID, caller := uuid.New(), uuid.New()
+
+		if _, err := c.SetDayPlanReset(context.Background(), planID, caller, tc.enabled, tc.hour, tc.keep); err != nil {
+			t.Fatalf("%s: SetDayPlanReset: %v", name, err)
+		}
+		g := srv.got
+		if g == nil || g.PlanId != planID.String() || g.UserId != caller.String() ||
+			g.Enabled != tc.enabled || g.Hour != int32(tc.hour) || g.KeepTodos != tc.keep {
+			t.Errorf("%s: request = %+v, want plan %s user %s enabled %v hour %d keep %v",
+				name, g, planID, caller, tc.enabled, tc.hour, tc.keep)
+		}
+	}
+}
 
 func TestToDayPlan_TranslatesThePlannedProtoPlan(t *testing.T) {
 	planID, item, parent, a, b := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
@@ -88,8 +154,9 @@ func TestToDayPlanEntry_CarriesTheRevisionsSwitchOnlyWhenSet(t *testing.T) {
 }
 
 // FS-02JBZ R101: settings are always present on the day plan; unset minutes
-// stay absent. FS-KK5FT R28: the reset is mapped as sent, and settings never
-// sent read as the default reset, on at 12am, never as off.
+// stay absent. FS-KK5FT R28, R60: the reset is mapped as sent, keep included,
+// and settings never sent read as the default reset, on at 12am with keep
+// off, never as the reset off.
 func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 	minutes := int32(150)
 	for name, tc := range map[string]struct {
@@ -98,12 +165,15 @@ func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 		wantMinutes *int
 		wantReset   bool
 		wantHour    int
+		wantKeep    bool
 	}{
-		"none sent":        {nil, false, nil, true, 0},
-		"never asked":      {&pb.DayPlanSettings{ResetEnabled: true}, false, nil, true, 0},
-		"asked, no budget": {&pb.DayPlanSettings{Asked: true, ResetEnabled: true}, true, nil, true, 0},
-		"asked, 2½ hours":  {&pb.DayPlanSettings{Asked: true, DailyMinutes: &minutes, ResetEnabled: true}, true, ptr(150), true, 0},
-		"reset off at 4am": {&pb.DayPlanSettings{ResetEnabled: false, ResetHour: 4}, false, nil, false, 4},
+		"none sent":        {nil, false, nil, true, 0, false},
+		"never asked":      {&pb.DayPlanSettings{ResetEnabled: true}, false, nil, true, 0, false},
+		"asked, no budget": {&pb.DayPlanSettings{Asked: true, ResetEnabled: true}, true, nil, true, 0, false},
+		"asked, 2½ hours":  {&pb.DayPlanSettings{Asked: true, DailyMinutes: &minutes, ResetEnabled: true}, true, ptr(150), true, 0, false},
+		"reset off at 4am": {&pb.DayPlanSettings{ResetEnabled: false, ResetHour: 4}, false, nil, false, 4, false},
+		"keep on at 4am":   {&pb.DayPlanSettings{ResetEnabled: true, ResetHour: 4, ResetKeepTodos: true}, false, nil, true, 4, true},
+		"keep kept, off":   {&pb.DayPlanSettings{ResetEnabled: false, ResetKeepTodos: true}, false, nil, false, 0, true},
 	} {
 		got, err := toDayPlan(&pb.DayPlan{PlanId: uuid.NewString(), Status: "not_planned", Settings: tc.in})
 		if err != nil {
@@ -112,8 +182,8 @@ func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 		s := got.Settings
 		if s.Asked != tc.wantAsked || (s.DailyMinutes == nil) != (tc.wantMinutes == nil) ||
 			(s.DailyMinutes != nil && *s.DailyMinutes != *tc.wantMinutes) ||
-			s.ResetEnabled != tc.wantReset || s.ResetHour != tc.wantHour {
-			t.Fatalf("%s: settings = %+v, want asked %v minutes %v reset %v at %d", name, s, tc.wantAsked, tc.wantMinutes, tc.wantReset, tc.wantHour)
+			s.ResetEnabled != tc.wantReset || s.ResetHour != tc.wantHour || s.ResetKeepTodos != tc.wantKeep {
+			t.Fatalf("%s: settings = %+v, want asked %v minutes %v reset %v at %d keep %v", name, s, tc.wantAsked, tc.wantMinutes, tc.wantReset, tc.wantHour, tc.wantKeep)
 		}
 	}
 }

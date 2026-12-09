@@ -47,14 +47,18 @@ type Settings struct {
 // Reset is one user's daily reset for one plan (FS-KK5FT R1), shared by both
 // kinds of day plan. Enabled: the day starts fresh at Hour, local. Off: a
 // read carries the last stored day forward (R8). Hour is kept, unused, while
-// off (S4).
+// off (S4). Keep, keep to-dos (§Change R46): with the reset on, a new day
+// starts with the last stored day's entries, unticked; kept, and ignored,
+// while off (C4).
 type Reset struct {
 	Enabled bool
 	Hour    int
+	Keep    bool
 }
 
-// DefaultReset is the reset of a user who never saved one: on, at 12am (D2).
-var DefaultReset = Reset{Enabled: true, Hour: 0}
+// DefaultReset is the reset of a user who never saved one: on, at 12am, keep
+// off (D2, §Change C2).
+var DefaultReset = Reset{Enabled: true, Hour: 0, Keep: false}
 
 // ResetStore persists daily resets per (plan, user) (FS-KK5FT R2), apart from
 // SettingsStore: saving one never asks the hours, and the other way round.
@@ -104,24 +108,24 @@ func (s *Service) SetDayPlanSettings(ctx context.Context, planID, userID uuid.UU
 	return saved, nil
 }
 
-// SetDayPlanReset saves the caller's daily reset for the plan (FS-KK5FT R3):
-// enabled, and the hour, kept even when off (S4). It returns the caller's
-// whole setting, the hours as stored and the reset as saved. A later save
-// replaces it.
+// SetDayPlanReset saves the caller's daily reset for the plan (FS-KK5FT R3,
+// §Change R48): enabled, the hour and keep, the last two kept even when off
+// (S4, C4). It returns the caller's whole setting, the hours as stored and
+// the reset as saved. A later save replaces it.
 //
 // It refuses an hour outside 0–MaxResetHour with ErrResetHourInvalid (R4),
 // and a plan the caller cannot access is NotFound from plan-service, asked as
 // the caller. It writes nothing but the reset: no draw, no carry, no day
 // plan, tick, counter, ledger or hours row, so Asked is unchanged (R5). The
-// reset applies from the next read (D7).
-func (s *Service) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (Settings, error) {
+// reset, keep included, applies from the next read (D7, C5).
+func (s *Service) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (Settings, error) {
 	if hour < 0 || hour > MaxResetHour {
 		return Settings{}, fmt.Errorf("%w: got %d", ErrResetHourInvalid, hour)
 	}
 	if _, err := s.plans.GetPlanProfile(ctx, planID, userID); err != nil {
 		return Settings{}, fmt.Errorf("dayplan: read plan: %w", err)
 	}
-	saved, err := s.resets.SaveDayPlanReset(ctx, planID, userID, Reset{Enabled: enabled, Hour: hour})
+	saved, err := s.resets.SaveDayPlanReset(ctx, planID, userID, Reset{Enabled: enabled, Hour: hour, Keep: keep})
 	if err != nil {
 		return Settings{}, fmt.Errorf("dayplan: save reset: %w", err)
 	}

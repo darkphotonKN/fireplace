@@ -31,7 +31,7 @@ import {
   restoreEntry,
   sameReset,
   toggled,
-  type DailyReset,
+  type ResetDay,
   type ResolvedEntry,
 } from '@/lib/dayPlan';
 import { announcePlanItemsChanged } from '@/lib/planItemsChanged';
@@ -180,9 +180,9 @@ export function useDayPlans(
   // The one way settings reach the card, from a read, a draw or a save: the
   // day plan on screen carries them and the daily reset follows them, so the
   // two never disagree (FS-KK5FT R35, R42; R114). With `plan`, that plan is
-  // shown carrying them. Returns the reset they hold.
+  // shown carrying them. Returns the day part of the reset they hold (R66).
   const adoptSettings = useCallback(
-    (settings: DayPlanSettings, plan?: DayPlan): DailyReset => {
+    (settings: DayPlanSettings, plan?: DayPlan): ResetDay => {
       setDayPlan((prev) => {
         const shown = plan ?? prev;
         return shown && { ...shown, settings };
@@ -643,7 +643,7 @@ export function useDayPlans(
 
   // A save landed, from the first ask, the hours or the daily reset: what it
   // stored is the card's, and newer than any read or draw in flight.
-  const settingsSaved = (settings: DayPlanSettings): DailyReset => {
+  const settingsSaved = (settings: DayPlanSettings): ResetDay => {
     savedRef.current = { count: savedRef.current.count + 1, settings };
     return adoptSettings(settings);
   };
@@ -759,7 +759,9 @@ export function useDayPlans(
   // A saved daily reset (FS-KK5FT R42): the card's settings, the cache and
   // the timer follow it. A new plan date is read at once. Turning the reset
   // off while a plan on screen is `not_planned` reads the same date again,
-  // so the carry shows now; otherwise the plans on screen stay (D7).
+  // so the carry shows now; otherwise the plans on screen stay (D7). keep
+  // moves neither the date nor the boundary, so a save that changes only
+  // keep reads nothing, `not_planned` or not, and re-arms nothing (R65).
   const resetSaved = (settings: DayPlanSettings) => {
     const wasOn = daily.current().enabled;
     const reset = settingsSaved(settings);

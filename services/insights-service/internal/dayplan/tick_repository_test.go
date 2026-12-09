@@ -313,7 +313,7 @@ func TestRepositoryIntegration_TickAndUntickReportACarriedTick(t *testing.T) {
 	ctx := context.Background()
 	key := testKey(t, db)
 	savedPlan(t, repo, before(key, 1), "Graphs")
-	if _, err := repo.CarryForward(ctx, key, KindGenerated); err != nil {
+	if _, err := repo.CarryForward(ctx, key, KindGenerated, true); err != nil {
 		t.Fatal(err)
 	}
 	p, _, err := repo.Find(ctx, key)

@@ -21,10 +21,21 @@ func (f *fixture) daysAgo(n int) guided.DayKey {
 }
 
 func (f *fixture) resetOff() {
-	if _, err := f.svc.SetDayPlanReset(context.Background(), f.planID, f.userID, false, 4); err != nil {
+	if _, err := f.svc.SetDayPlanReset(context.Background(), f.planID, f.userID, false, 4, false); err != nil {
 		panic(err)
 	}
 }
+
+// resetOnKeep saves the reset on at 4 with keep on: the keep carry.
+func (f *fixture) resetOnKeep() {
+	if _, err := f.svc.SetDayPlanReset(context.Background(), f.planID, f.userID, true, 4, true); err != nil {
+		panic(err)
+	}
+}
+
+// carrying are the two settings under which a read carries: the full carry
+// and the keep carry (§Change R50).
+var carrying = map[string]func(*fixture){"reset off": (*fixture).resetOff, "reset on, keep on": (*fixture).resetOnKeep}
 
 // storeGenerated puts a generated plan on key, as an earlier day's draw left
 // it, with the given items ticked on key's date.
@@ -118,6 +129,62 @@ func TestGetDayPlan_ResetOffCarriesTheLatestEarlierPlanWithFreshIdsAndItsTicks(t
 	}
 }
 
+// FS-KK5FT §Change R50–R52: with the reset on and keep on, the read carries
+// the entries verbatim with fresh ids and the free draw unused, but no ticks.
+func TestGetDayPlan_ResetOnKeepOnCarriesTheEntriesUnticked(t *testing.T) {
+	tf := newTreeFixture()
+	f := newFixture(tf.items())
+	source := f.storeGenerated(f.daysAgo(2), []Group{
+		{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "Solve 3 BFS problems")}},
+		{Label: "DP", Entries: []Entry{itemEntry(tf.dp, "Dynamic programming")}},
+	}, tf.bfs, tf.dp)
+	f.resetOnKeep()
+
+	got, err := f.getDayPlan()
+	if err != nil {
+		t.Fatalf("GetDayPlan: %v", err)
+	}
+
+	if !got.Planned || got.Source != source.Source || got.FreeDrawUsed || got.DrawID == source.DrawID || got.PlanStateHash != source.PlanStateHash {
+		t.Fatalf("plan = %+v; want a planned copy of the source under a new draw, free draw unused", got)
+	}
+	for gi, g := range got.Groups {
+		for ei, e := range g.Entries {
+			was := source.Groups[gi].Entries[ei]
+			if e.ID == was.ID || g.Label != source.Groups[gi].Label || e.Text != was.Text || derefID(e.ItemID) != derefID(was.ItemID) {
+				t.Fatalf("entry %d.%d = %+v; want a copy of %+v with a fresh id", gi, ei, e, was)
+			}
+			if e.Ticked {
+				t.Fatalf("entry %d.%d is ticked; the keep carry copies no ticks", gi, ei)
+			}
+		}
+	}
+	if len(f.store.ticksFor(f.key())) != 0 || len(f.store.carried[f.key()]) != 0 {
+		t.Fatal("the keep carry wrote day ticks")
+	}
+	if f.gen.calls() != 0 || f.counter.spentFor(f.key()) != 0 || len(f.gen.attempts) != 0 {
+		t.Fatal("the keep carry called the model, spent or recorded")
+	}
+}
+
+// C4, R50: with the reset off, keep is ignored: the full carry, ticks marked
+// carried, exactly as with keep off.
+func TestGetDayPlan_ResetOffIgnoresKeep(t *testing.T) {
+	tf := newTreeFixture()
+	f := newFixture(tf.items())
+	f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "x"), itemEntry(tf.dp, "y")}}}, tf.bfs)
+	if _, err := f.setReset(false, 4, true); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := f.getDayPlan()
+
+	if err != nil || !got.Planned || !got.Groups[0].Entries[0].Ticked || got.Groups[0].Entries[1].Ticked || !f.store.carried[f.key()][tf.bfs] {
+		t.Fatalf("plan %+v err %v; want the full carry with BFS's tick carried", got, err)
+	}
+}
+
+// With the reset on and keep off (the default), nothing is ever copied.
 func TestGetDayPlan_ResetOnNeverCarries(t *testing.T) {
 	tf := newTreeFixture()
 	f := newFixture(tf.items())
@@ -165,19 +232,57 @@ func TestGetCustomDayPlan_ResetOffCarriesTheLatestEarlierCustomPlan(t *testing.T
 	}
 }
 
-func TestCarryForward_NothingEarlierIsNotPlannedAndWritesNothing(t *testing.T) {
+// R50–R52: the custom kind keep-carries the same way, its entries unticked
+// but for an item already ticked on the key's date through the other kind's
+// plan: day ticks are per item and date, so that one reads ticked.
+func TestGetCustomDayPlan_ResetOnKeepOnCarriesTheEntriesWithOnlyTodaysTicks(t *testing.T) {
 	tf := newTreeFixture()
 	f := newFixture(tf.items())
-	f.resetOff()
+	source := f.storeCustom(f.daysAgo(3), []Entry{itemEntry(tf.bfs, "BFS"), itemEntry(tf.dp, "DP")}, tf.bfs, tf.dp)
+	today := f.storeGenerated(f.key(), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "today")}}}, tf.bfs)
+	f.resetOnKeep()
 
-	p, err := f.getDayPlan()
-	c, cerr := f.getCustom()
-
-	if err != nil || cerr != nil || p.Planned || c.Planned {
-		t.Fatalf("generated planned %v err %v; custom planned %v err %v; want both not_planned", p.Planned, err, c.Planned, cerr)
+	got, err := f.getCustom()
+	if err != nil {
+		t.Fatalf("GetCustomDayPlan: %v", err)
 	}
-	if len(f.store.plans) != 0 || len(f.store.custom) != 0 || len(f.store.ticks) != 0 {
-		t.Fatal("a read with nothing to carry wrote something")
+
+	if !got.Planned || got.DrawID == source.DrawID || len(got.Entries) != 2 {
+		t.Fatalf("custom = %+v; want a planned copy of the custom plan under a new draw", got)
+	}
+	for i, e := range got.Entries {
+		if e.ID == source.Entries[i].ID || derefID(e.ItemID) != derefID(source.Entries[i].ItemID) || e.Text != source.Entries[i].Text {
+			t.Fatalf("entry %d = %+v; want a copy of %+v with a fresh id", i, e, source.Entries[i])
+		}
+	}
+	if !got.Entries[0].Ticked || got.Entries[1].Ticked {
+		t.Fatalf("ticks %v %v; want BFS ticked (today, through the generated plan) and DP's tick not carried",
+			got.Entries[0].Ticked, got.Entries[1].Ticked)
+	}
+	if len(f.store.carried[f.key()]) != 0 {
+		t.Fatal("the keep carry marked a carried tick")
+	}
+	if after, _ := f.store.stored(f.key()); after.TickVersion != today.TickVersion || after.DrawID != today.DrawID {
+		t.Fatalf("generated row tick version %d (was %d); the keep carry never moves it", after.TickVersion, today.TickVersion)
+	}
+}
+
+func TestCarryForward_NothingEarlierIsNotPlannedAndWritesNothing(t *testing.T) {
+	for name, setting := range carrying {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(newTreeFixture().items())
+			setting(f)
+
+			p, err := f.getDayPlan()
+			c, cerr := f.getCustom()
+
+			if err != nil || cerr != nil || p.Planned || c.Planned {
+				t.Fatalf("generated planned %v err %v; custom planned %v err %v; want both not_planned", p.Planned, err, c.Planned, cerr)
+			}
+			if len(f.store.plans) != 0 || len(f.store.custom) != 0 || len(f.store.ticks) != 0 {
+				t.Fatal("a read with nothing to carry wrote something")
+			}
+		})
 	}
 }
 
@@ -185,24 +290,28 @@ func TestCarryForward_NothingEarlierIsNotPlannedAndWritesNothing(t *testing.T) {
 // included, is never overwritten (R8, R13).
 func TestCarryForward_AKeyAlreadyHoldingTheKindIsServedAsStored(t *testing.T) {
 	tf := newTreeFixture()
-	f := newFixture(tf.items())
-	f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "yesterday")}}}, tf.bfs)
-	f.storeCustom(f.daysAgo(1), []Entry{itemEntry(tf.dp, "yesterday")}, tf.dp)
-	today := f.storeGenerated(f.key(), []Group{{Label: "Today", Entries: []Entry{itemEntry(tf.dp, "today")}}})
-	emptied := f.storeCustom(f.key(), []Entry{})
-	f.resetOff()
+	for name, setting := range carrying {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(tf.items())
+			f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "yesterday")}}}, tf.bfs)
+			f.storeCustom(f.daysAgo(1), []Entry{itemEntry(tf.dp, "yesterday")}, tf.dp)
+			today := f.storeGenerated(f.key(), []Group{{Label: "Today", Entries: []Entry{itemEntry(tf.dp, "today")}}})
+			emptied := f.storeCustom(f.key(), []Entry{})
+			setting(f)
 
-	p, err := f.getDayPlan()
-	c, cerr := f.getCustom()
+			p, err := f.getDayPlan()
+			c, cerr := f.getCustom()
 
-	if err != nil || p.DrawID != today.DrawID || p.Groups[0].Label != "Today" {
-		t.Fatalf("generated draw %s err %v; want today's stored plan", p.DrawID, err)
-	}
-	if cerr != nil || !c.Planned || c.DrawID != emptied.DrawID || len(c.Entries) != 0 {
-		t.Fatalf("custom %+v err %v; want today's emptied plan, planned with no entries", c, cerr)
-	}
-	if len(f.store.ticksFor(f.key())) != 0 {
-		t.Fatal("ticks were carried onto a key that was not carried")
+			if err != nil || p.DrawID != today.DrawID || p.Groups[0].Label != "Today" {
+				t.Fatalf("generated draw %s err %v; want today's stored plan", p.DrawID, err)
+			}
+			if cerr != nil || !c.Planned || c.DrawID != emptied.DrawID || len(c.Entries) != 0 {
+				t.Fatalf("custom %+v err %v; want today's emptied plan, planned with no entries", c, cerr)
+			}
+			if len(f.store.ticksFor(f.key())) != 0 {
+				t.Fatal("ticks were carried onto a key that was not carried")
+			}
+		})
 	}
 }
 
@@ -259,8 +368,9 @@ func TestPlanMyDay_OnACarriedPlanDrawsAsTheFreeDrawWithItsCarriedTicksPinned(t *
 	}
 }
 
-// R16: only the two reads carry. Every write, both saves included, leaves a
-// key with nothing stored as it would with the reset on.
+// R16, R53: only the two reads carry. Every write, both saves included,
+// leaves a key with nothing stored as it would with the reset on, under
+// either carry.
 func TestCarryForward_WritesNeverCarry(t *testing.T) {
 	tf := newTreeFixture()
 	ops := map[string]func(f *fixture, yesterdayGenerated, yesterdayCustom Entry) error{
@@ -272,30 +382,33 @@ func TestCarryForward_WritesNeverCarry(t *testing.T) {
 			return f.svc.UntickEntry(context.Background(), g.ID, f.userID)
 		},
 		"save hours": func(f *fixture, _, _ Entry) error { _, err := f.setDailyMinutes(ptr(60)); return err },
-		"save reset": func(f *fixture, _, _ Entry) error { _, err := f.setReset(false, 2); return err },
+		"save reset": func(f *fixture, _, _ Entry) error { _, err := f.setReset(false, 2, false); return err },
+		"save keep":  func(f *fixture, _, _ Entry) error { _, err := f.setReset(true, 2, true); return err },
 		"revisions":  func(f *fixture, _, _ Entry) error { return f.setRevisions(tf.bfs, false) },
 	}
-	for name, op := range ops {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(tf.items())
-			f.gen.answer(modelOutput(genGroup{Label: "DP", Entries: []genEntry{existing(tf.dp, "Dynamic programming", 45)}}))
-			g := f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "x")}}}, tf.bfs)
-			c := f.storeCustom(f.daysAgo(1), []Entry{itemEntry(tf.bfs, "x")}, tf.bfs)
-			f.resetOff()
+	for setName, setting := range carrying {
+		for name, op := range ops {
+			t.Run(setName+"/"+name, func(t *testing.T) {
+				f := newFixture(tf.items())
+				f.gen.answer(modelOutput(genGroup{Label: "DP", Entries: []genEntry{existing(tf.dp, "Dynamic programming", 45)}}))
+				g := f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "x")}}}, tf.bfs)
+				c := f.storeCustom(f.daysAgo(1), []Entry{itemEntry(tf.bfs, "x")}, tf.bfs)
+				setting(f)
 
-			if err := op(f, g.Groups[0].Entries[0], c.Entries[0]); err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
+				if err := op(f, g.Groups[0].Entries[0], c.Entries[0]); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
 
-			if p, ok := f.store.stored(f.key()); ok && (name != "plan my day" || p.Source == g.Source && p.PlanStateHash == g.PlanStateHash) {
-				t.Fatalf("%s stored a generated plan carried from yesterday", name)
-			}
-			if mine, ok := f.store.custom[f.key()]; ok && (name != "add" || len(mine.Entries) != 1) {
-				t.Fatalf("%s carried the custom plan: %+v", name, mine.Entries)
-			}
-			if len(f.store.carried[f.key()]) != 0 {
-				t.Fatalf("%s carried ticks onto today", name)
-			}
-		})
+				if p, ok := f.store.stored(f.key()); ok && (name != "plan my day" || p.Source == g.Source && p.PlanStateHash == g.PlanStateHash) {
+					t.Fatalf("%s stored a generated plan carried from yesterday", name)
+				}
+				if mine, ok := f.store.custom[f.key()]; ok && (name != "add" || len(mine.Entries) != 1) {
+					t.Fatalf("%s carried the custom plan: %+v", name, mine.Entries)
+				}
+				if len(f.store.carried[f.key()]) != 0 {
+					t.Fatalf("%s carried ticks onto today", name)
+				}
+			})
+		}
 	}
 }

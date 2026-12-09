@@ -24,7 +24,7 @@ type DayPlanService interface {
 	UntickDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error
 	SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error
 	SetDayPlanSettings(ctx context.Context, planID, userID uuid.UUID, dailyMinutes *int) (DayPlanSettingsResponse, error)
-	SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (DayPlanSettingsResponse, error)
+	SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (DayPlanSettingsResponse, error)
 }
 
 // DayPlanResponse is FS-02JBZ's DayPlan, field for field.
@@ -43,13 +43,14 @@ type DayPlanResponse struct {
 
 // DayPlanSettingsResponse is FS-02JBZ's DayPlanSettings (§Change: Hours a day):
 // one user's day plan setting for one plan. FS-KK5FT adds the daily reset
-// (R28), with no omitempty on purpose: both reset fields are always present,
-// filled with the default when the caller never saved one.
+// (R28, R59), with no omitempty on purpose: every reset field is always
+// present, filled with the default when the caller never saved one.
 type DayPlanSettingsResponse struct {
-	DailyMinutes *int `json:"dailyMinutes,omitempty" minimum:"30" maximum:"720" multipleOf:"30" doc:"The caller's daily time on this plan, in whole minutes; absent when unset, and the day plan is sized for a typical day"`
-	Asked        bool `json:"asked" doc:"true once the caller has saved a setting for this plan, a null dailyMinutes included; false until then. Saving the daily reset never changes it"`
-	ResetEnabled bool `json:"resetEnabled" doc:"The caller's daily reset for this plan, shared by the generated and the custom day plan: true, the day plans start fresh each day at resetHour; false, a day with nothing stored carries the latest stored day forward. true when the caller never saved one"`
-	ResetHour    int  `json:"resetHour" minimum:"0" maximum:"12" doc:"The local hour the new day starts at while resetEnabled is true, 0 (12am) to 12 (12pm); 0 when the caller never saved one, and kept, unused, while resetEnabled is false"`
+	DailyMinutes   *int `json:"dailyMinutes,omitempty" minimum:"30" maximum:"720" multipleOf:"30" doc:"The caller's daily time on this plan, in whole minutes; absent when unset, and the day plan is sized for a typical day"`
+	Asked          bool `json:"asked" doc:"true once the caller has saved a setting for this plan, a null dailyMinutes included; false until then. Saving the daily reset never changes it"`
+	ResetEnabled   bool `json:"resetEnabled" doc:"The caller's daily reset for this plan, shared by the generated and the custom day plan: true, the day plans start fresh each day at resetHour; false, a day with nothing stored carries the latest stored day forward. true when the caller never saved one"`
+	ResetHour      int  `json:"resetHour" minimum:"0" maximum:"12" doc:"The local hour the new day starts at while resetEnabled is true, 0 (12am) to 12 (12pm); 0 when the caller never saved one, and kept, unused, while resetEnabled is false"`
+	ResetKeepTodos bool `json:"resetKeepTodos" doc:"Keep to-dos, part of the caller's daily reset for this plan and shared by both day plans: true, while resetEnabled is true a new day starts with the latest stored day's to-dos, every one unticked; false, it starts fresh. false when the caller never saved one, and kept, unused, while resetEnabled is false"`
 }
 
 // DayPlanGroupResponse is FS-02JBZ's DayPlanGroup: a label over entries.
@@ -145,15 +146,17 @@ type SetDayPlanSettingsInput struct {
 
 type DayPlanSettingsOutput struct{ Body DayPlanSettingsResponse }
 
-// SetDayPlanResetRequest is setDayPlanReset's body (FS-KK5FT R25, R27):
-// writable fields only, all three required, identity from the JWT, never the
-// body (ADR-0005 §3). The hour's range is shape, decided here; insights-service
+// SetDayPlanResetRequest is setDayPlanReset's body (FS-KK5FT R25, R27, R58):
+// writable fields only, planId, enabled and hour required and keepTodos
+// optional (absent saves keep off), identity from the JWT, never the body
+// (ADR-0005 §3). The hour's range is shape, decided here; insights-service
 // guards the same range for any other caller. Not to be confused with
 // plan-service's vestigial per-plan daily reset flag, which is unrelated (R30).
 type SetDayPlanResetRequest struct {
-	PlanID  uuid.UUID `json:"planId" required:"true" format:"uuid" doc:"Plan id"`
-	Enabled bool      `json:"enabled" required:"true" doc:"true: the day plans start fresh each day at hour. false: a day with nothing stored carries the latest stored day forward, entries and ticks"`
-	Hour    int       `json:"hour" required:"true" minimum:"0" maximum:"12" doc:"The local hour the new day starts at, 0 (12am) to 12 (12pm); kept while enabled is false"`
+	PlanID    uuid.UUID `json:"planId" required:"true" format:"uuid" doc:"Plan id"`
+	Enabled   bool      `json:"enabled" required:"true" doc:"true: the day plans start fresh each day at hour. false: a day with nothing stored carries the latest stored day forward, entries and ticks"`
+	Hour      int       `json:"hour" required:"true" minimum:"0" maximum:"12" doc:"The local hour the new day starts at, 0 (12am) to 12 (12pm); kept while enabled is false"`
+	KeepTodos bool      `json:"keepTodos,omitempty" doc:"Optional, false when absent. true, while enabled is true a new day starts with the latest stored day's to-dos, every one unticked, so their progress resets; false, it starts fresh. Kept, and ignored, while enabled is false, which already carries to-dos and ticks"`
 }
 
 type SetDayPlanResetInput struct {
@@ -345,9 +348,11 @@ func RegisterDayPlanOperations(api huma.API, dayPlans DayPlanService, access Pla
 			"Per user on a shared plan, and shared by the caller's generated and custom day plans. enabled true " +
 			"starts both day plans fresh each day at hour, a whole local hour from 0 (12am) to 12 (12pm); enabled " +
 			"false carries the latest stored day forward to a day with nothing stored. hour is kept while enabled " +
-			"is false. A later save replaces an earlier one. Saving never plans and never carries: no model call, " +
-			"no draw, no copy, the stored day plans, refreshesRemaining and asked unchanged; the setting applies " +
-			"from the next read. A plan the caller cannot access is 404.",
+			"is false. keepTodos, optional and false when absent, keeps the to-dos while enabled is true: a new day " +
+			"starts with the latest stored day's to-dos, every one unticked, instead of fresh; enabled false ignores " +
+			"it and keeps it. A later save replaces an earlier one, keepTodos included. Saving never plans and " +
+			"never carries: no model call, no draw, no copy, the stored day plans, refreshesRemaining and asked " +
+			"unchanged; the setting applies from the next read. A plan the caller cannot access is 404.",
 		Errors: []int{
 			http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
 			http.StatusUnprocessableEntity, http.StatusServiceUnavailable,
@@ -358,7 +363,7 @@ func RegisterDayPlanOperations(api huma.API, dayPlans DayPlanService, access Pla
 		if err != nil {
 			return nil, err
 		}
-		s, err := dayPlans.SetDayPlanReset(ctx, in.Body.PlanID, userID, in.Body.Enabled, in.Body.Hour)
+		s, err := dayPlans.SetDayPlanReset(ctx, in.Body.PlanID, userID, in.Body.Enabled, in.Body.Hour, in.Body.KeepTodos)
 		if err != nil {
 			return nil, apierr.ProblemFor(op, err)
 		}
