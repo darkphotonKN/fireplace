@@ -1,20 +1,25 @@
 /**
- * A bounded milestone card (FS-FSFEC §Change: bounded milestone card): the
- * grid draws a milestone as a summary of itself. Its done steps fold into one
- * line, at most five open rows show, and the rest is one link away on the
- * milestone's page.
+ * A fit-first milestone card (FS-FSFEC §Change: fit-first milestone card): the
+ * grid draws a milestone whole while it fits, folds its done steps into a chip
+ * only when that is what makes it fit, and counts whatever still doesn't.
  *
  * The rule lives here, pure, so the card only renders what it is handed.
  */
 
 /**
  * Whether milestone cards are bounded at all (R49). Off, every card renders
- * exactly as it did before the change: a code constant, kept one flip away.
+ * exactly as it did before bounding: a code constant, kept one flip away.
  */
 export const BOUNDED_MILESTONE_CARDS = true;
 
-/** How many open rows a bounded card's window holds (R51). */
-export const BOUNDED_CARD_OPEN_ROWS = 5;
+/** The most step-area lines a bounded card draws, chip and overflow included (R64). */
+export const CARD_ROW_BUDGET = 7;
+
+/** Open rows drawn under the chip when the card still overflows (R67). */
+const OPEN_ROWS_UNDER_CHIP = CARD_ROW_BUDGET - 2;
+
+/** Folding one done step saves nothing: its chip takes the same line (R66). */
+const FOLD_FROM = 2;
 
 /** The fields a row is judged by; any step shape that has them will do. */
 export interface BoundedRow {
@@ -23,41 +28,47 @@ export interface BoundedRow {
   type?: string;
 }
 
-export interface BoundedCard<T> {
-  /** The rows the card draws: the window plus kept rows, in plan order (R55). */
+export interface CardFit<T> {
+  /** The rows the card draws, in plan order. */
   drawn: T[];
-  /** Done task steps the card does not draw: the "✓ N done" line (R53). */
+  /** Done steps folded into the chip; 0 means the card has no chip (R66, R69). */
   doneCount: number;
-  /** Open rows the card does not draw: the "+N more" link (R54). */
+  /** Rows not drawn: the "N more" line; 0 means none (R67, R68). */
   moreCount: number;
+  /** The last drawn row, faded above the overflow line; null without one (R68). */
+  fadedId: string | null;
 }
 
-/** An open row is a task step not done, or any note step (R50). */
-const isOpen = (row: BoundedRow) => (row.type ?? 'task') === 'note' || !row.done;
+/** A done row is a task step marked done; a note is never done (R64). */
+const isDone = (row: BoundedRow) => (row.type ?? 'task') !== 'note' && row.done;
 
 /**
- * A card's rows, in plan order, bounded: the window is the first open rows up
- * to the cap, never re-sorted (R51), and a kept row is drawn wherever it sits
- * and counted by neither line (R53, R54, R56).
+ * A card's rows, in plan order, fitted to the budget.
  *
- * A kept row takes no window slot, open or done: keeping a row only ever adds
- * it, so a tick lets the next open row in and nothing already drawn leaves the
- * card until the grid does (R57). Untick a kept step, or duplicate one into
- * the window, and every row on the card stays.
+ * At most `CARD_ROW_BUDGET` rows draw whole, done ones crossed out where they
+ * sit (R65). Past it, two or more done steps fold into the chip, and the open
+ * rows follow (R66); if those still overflow, the first five show and the rest
+ * are counted (R67). With one done step or none there is nothing worth
+ * folding, so the first six rows show and the rest are counted. `shown` is the
+ * card's Show toggle: every row, chip on top, no overflow (R72). It only means
+ * something on a card that has a chip.
  */
-export function boundCard<T extends BoundedRow>(
-  rows: readonly T[],
-  kept: ReadonlySet<string>
-): BoundedCard<T> {
-  const drawn: T[] = [];
-  let open = 0;
-  let doneCount = 0;
-  let moreCount = 0;
-  for (const row of rows) {
-    if (kept.has(row.id)) drawn.push(row);
-    else if (!isOpen(row)) doneCount++;
-    else if (open++ < BOUNDED_CARD_OPEN_ROWS) drawn.push(row);
-    else moreCount++;
+export function fitCard<T extends BoundedRow>(rows: readonly T[], shown: boolean): CardFit<T> {
+  if (rows.length <= CARD_ROW_BUDGET) return settle(rows.slice(), 0, 0);
+
+  const doneCount = rows.filter(isDone).length;
+  if (doneCount < FOLD_FROM) {
+    const fits = CARD_ROW_BUDGET - 1;
+    return settle(rows.slice(0, fits), 0, rows.length - fits);
   }
-  return { drawn, doneCount, moreCount };
+  if (shown) return settle(rows.slice(), doneCount, 0);
+
+  const open = rows.filter((row) => !isDone(row));
+  if (open.length <= CARD_ROW_BUDGET - 1) return settle(open, doneCount, 0);
+  return settle(open.slice(0, OPEN_ROWS_UNDER_CHIP), doneCount, open.length - OPEN_ROWS_UNDER_CHIP);
+}
+
+function settle<T extends BoundedRow>(drawn: T[], doneCount: number, moreCount: number): CardFit<T> {
+  const fadedId = moreCount > 0 ? (drawn[drawn.length - 1]?.id ?? null) : null;
+  return { drawn, doneCount, moreCount, fadedId };
 }

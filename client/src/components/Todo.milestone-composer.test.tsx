@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, within, act } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { screen, within, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   api,
@@ -353,39 +353,38 @@ describe('Todo new-milestone composer', () => {
   });
 });
 
-describe('Todo bounded card: a step added on the card stays drawn (FS-FSFEC R56)', () => {
+describe('Todo fit-first card: re-folds live when a step is added (FS-FSFEC R73)', () => {
   beforeEach(() => {
     createChecklistItem.mockImplementation(echoCreate);
-    // Faked so the one-second arrival flag can be run out without waiting it.
-    vi.useFakeTimers({ shouldAdvanceTime: true });
   });
-  afterEach(() => vi.useRealTimers());
 
-  /** A milestone P0 with exactly five open steps: a full window. */
+  /** A milestone P0 with seven open steps: it fits whole, at the budget. */
   const fullCard = () => [
     item('P0'),
-    ...['S1', 'S2', 'S3', 'S4', 'S5'].map((id) => item(id, { parentId: 'P0' })),
+    ...['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7'].map((id) => item(id, { parentId: 'P0' })),
   ];
   const moreLink = () =>
-    within(card('P0')!).queryByRole('link', { name: /more steps?: open/ });
+    within(card('P0')!).queryByRole('link', { name: /more steps: open/ });
 
-  it("should draw a step added by the card's composer to a full card, past its arrival, with no \"+N more\"", async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  it("should hide a step added past the budget at once, behind \"2 more\", with no reload", async () => {
+    const user = userEvent.setup();
     await renderTodo(fullCard());
+    expect(within(card('P0')!).getByText('item S7')).toBeTruthy();
     expect(moreLink()).toBeNull();
 
     await user.click(within(card('P0')!).getByRole('button', { name: 'add step' }));
     await user.type(
       within(card('P0')!).getByRole('textbox', { name: 'Add a step to item P0' }),
-      'Sixth step{Enter}'
+      'Eighth step{Enter}'
     );
-    expect(within(card('P0')!).getByText('Sixth step')).toBeTruthy();
 
-    // Past the second the arrival flag lasts: kept, not merely arriving.
-    act(() => vi.advanceTimersByTime(1000));
-
-    expect(within(card('P0')!).getByText('Sixth step')).toBeTruthy();
-    expect(within(card('P0')!).getByText('item S5')).toBeTruthy();
-    expect(moreLink()).toBeNull();
+    expect(await within(card('P0')!).findByRole('link', { name: /more steps: open/ }))
+      .toHaveTextContent('2 more');
+    expect(within(card('P0')!).getByText('item S6')).toBeTruthy();
+    await waitFor(() => {
+      expect(card('P0')!.querySelector('[data-folding]')).toBeNull();
+    });
+    expect(within(card('P0')!).queryByText('item S7')).toBeNull();
+    expect(within(card('P0')!).queryByText('Eighth step')).toBeNull();
   });
 });

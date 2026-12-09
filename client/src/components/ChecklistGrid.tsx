@@ -25,7 +25,8 @@ import {
   NOTE_ROW_LINES,
   NOTE_ROW_LINK,
 } from '@/lib/noteText';
-import { BOUNDED_MILESTONE_CARDS, boundCard } from '@/lib/boundedCard';
+import { BOUNDED_MILESTONE_CARDS, fitCard, type CardFit } from '@/lib/boundedCard';
+import { useFoldMotion, type CardFrame } from '@/lib/useFoldMotion';
 import type { ChecklistGroup } from '@/lib/nesting';
 import type { ChecklistItem } from '@/services/api';
 
@@ -83,8 +84,6 @@ export interface ChecklistGridProps {
   /**
    * Items just created, which fade in where they landed — the same arrival
    * the list gives a new row, so a card made from the composer is found.
-   * It also decides which steps are kept: every id seen arriving stays drawn
-   * on its bounded card for the rest of the grid's mount (R56).
    */
   arriving?: Readonly<Record<string, boolean>>;
   /**
@@ -117,17 +116,15 @@ export interface ChecklistGridProps {
    */
   onEditNote?: (id: string) => void;
   /**
-   * Whether a milestone card with a page link is bounded: done steps folded
-   * into one line, at most five open rows, the rest a link away (FS-FSFEC
-   * R48–R63). Defaults to the client flag (R49); tests pin either state.
+   * Whether a milestone card with a page link is bounded: drawn whole while
+   * it fits, done steps folded into a chip when that makes it fit, the rest a
+   * link away (FS-FSFEC R48, R64–R76). Defaults to the client flag (R49);
+   * tests pin either state.
    */
   boundedCards?: boolean;
 }
 
 const isNote = (item: ChecklistItem) => (item.type ?? 'task') === 'note';
-
-/** The done line's and overflow link's names count in the singular at one (R53, R54). */
-const stepWord = (n: number) => (n === 1 ? 'step' : 'steps');
 
 /**
  * A task step's text on a bounded card (R58): line breaks kept, a long word
@@ -136,28 +133,17 @@ const stepWord = (n: number) => (n === 1 ? 'step' : 'steps');
 const STEP_CLAMP = cn('whitespace-pre-line break-words', clampClass(NOTE_ROW_LINES));
 
 /**
- * The done line or the overflow link (R53, R54): a row of the steps list that
- * is a way to the milestone's page, quiet like the card's other chrome.
+ * A chip or overflow count (R74): when it changes it pops once. Keyed by its
+ * value so a new number remounts and replays the pulse.
  */
-function CardLine({
-  href,
-  label,
-  children,
-}: {
-  href: string;
-  label: string;
-  children: ReactNode;
-}) {
+function Count({ n, pulse }: { n: number; pulse: boolean }) {
   return (
-    <li>
-      <Link
-        href={href}
-        aria-label={label}
-        className="ml-[3px] inline-block rounded-sm py-1 text-sm leading-5 text-foreground/40 outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-ring/60"
-      >
-        {children}
-      </Link>
-    </li>
+    <span
+      key={n}
+      className={cn('inline-block tabular-nums', pulse && 'animate-countPulse motion-reduce:animate-none')}
+    >
+      {n}
+    </span>
   );
 }
 
@@ -200,19 +186,15 @@ export default function ChecklistGrid({
   const [isAdding, setIsAdding] = useState(false);
   const addInputRef = useRef<HTMLInputElement>(null);
 
-  // Steps touched on this grid during the visit stay drawn on a bounded card
-  // (R56): ticked or unticked here, or just added. Memory only, so it goes
-  // when the grid unmounts; paging only changes `groups` and keeps it.
-  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
-  const keep = (ids: string[]) =>
-    setKept((prev) =>
-      ids.every((id) => prev.has(id)) ? prev : new Set([...prev, ...ids])
-    );
-  // An add, by the card's composer, the new-milestone composer's filling or
-  // Duplicate, reaches the grid only as a moment in `arriving`: kept from the
-  // render that first sees it, so the step is never hidden even for a frame.
-  const arrived = Object.keys(arriving).filter((id) => arriving[id] && !kept.has(id));
-  if (arrived.length > 0) keep(arrived);
+  // Cards whose folded done steps are shown, by the chip's Show (R72). Memory
+  // only, so it goes when the grid unmounts; paging only changes `groups`.
+  const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleShown = (id: string) =>
+    setShown((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
   // Each card's milestone, read by the same derivation the strip uses so the
   // two can't disagree about a card's progress or whether it is complete.
@@ -224,6 +206,32 @@ export default function ChecklistGrid({
     () => new Map<string, Milestone>(reading.map((m) => [m.id, m])),
     [reading]
   );
+  // Each bounded card's fit (R48, R64–R72): a milestone with a page to point
+  // at and its steps open. Anything else draws every step, as before.
+  const fits = useMemo(() => {
+    const out = new Map<string, CardFit<ChecklistItem>>();
+    if (!boundedCards || !milestoneHref) return out;
+    for (const { item, children } of groups) {
+      if (milestones.has(item.id) && !collapsedIds.has(item.id)) {
+        out.set(item.id, fitCard(children, shown.has(item.id)));
+      }
+    }
+    return out;
+  }, [boundedCards, milestoneHref, groups, milestones, collapsedIds, shown]);
+  // What is folding in or out right now, card by card (R74–R76).
+  const motion = useFoldMotion(
+    useMemo(
+      () =>
+        new Map<string, CardFrame>(
+          [...fits].map(([id, fit]) => [
+            id,
+            { ids: fit.drawn.map((c) => c.id), done: fit.doneCount, more: fit.moreCount },
+          ])
+        ),
+      [fits]
+    )
+  );
+
   // The nudge and its memory of being waved off, shared with the milestone
   // page so the offer behaves the same wherever it is made (FS-043WP R21).
   const nudges = useCompletionNudges(reading);
@@ -360,10 +368,64 @@ export default function ChecklistGrid({
         const traced = item.id === tracedId;
         const openHref = milestone && milestoneHref?.(item.id);
         const noteOpenHref = isNote(item) && !item.archived && noteHref?.(item.id);
-        // A milestone with a page to point at draws a summary of its steps
-        // (R48); anything else draws every step, as before.
-        const bounded = boundedCards && openHref ? boundCard(children, kept) : null;
-        const drawn = bounded?.drawn ?? children;
+        const fit = fits.get(item.id) ?? null;
+        const drawn = fit?.drawn ?? children;
+        // The drawn rows, plus any still folding out, in plan order (R74).
+        const drawnIds = new Set(drawn.map((c) => c.id));
+        const rows = fit
+          ? children.filter((c) => drawnIds.has(c.id) || motion.leaving.has(c.id))
+          : children;
+        const isShown = shown.has(item.id);
+
+        // One step's row content: the same whether it is drawn or folding out.
+        const stepBody = (child: ChecklistItem, childHandle: ReactNode) => (
+          <>
+            {isNote(child) ? (
+              <span
+                aria-hidden
+                className="mt-[9px] h-1 w-1 shrink-0 rounded-full bg-foreground/30"
+              />
+            ) : (
+              <span className="mt-[2px] shrink-0">
+                <Checkbox
+                  id={`card-step-${child.id}`}
+                  checked={child.done}
+                  onCheckedChange={() => onToggleDone(child.id)}
+                  aria-label={`Mark ${child.description} done`}
+                />
+              </span>
+            )}
+            {isNote(child)
+              ? renderNoteText(child, 'row')
+              : renderText(
+                  child,
+                  cn(
+                    'text-sm leading-5',
+                    child.done ? 'text-foreground/40 line-through' : 'text-foreground/80'
+                  ),
+                  !!fit
+                )}
+            <ItemDateChip item={child} className="self-center" />
+            {childHandle && (
+              <span className="self-center" onClick={(e) => e.stopPropagation()}>
+                {childHandle}
+              </span>
+            )}
+            <span className="self-center" onClick={(e) => e.stopPropagation()}>
+              <ItemActions
+                item={child}
+                onEdit={editFor(child)}
+                onToggleType={() => onToggleType(child.id)}
+                onDuplicate={duplicateFor(child)}
+                onArchive={() => onArchive(child.id)}
+                onDelete={() => onDelete(child.id)}
+                onSetDates={(start, due) => onSetDates(child.id, start, due)}
+                onOutdent={() => onOutdent(child.id)}
+                {...moveProps(child.id)}
+              />
+            </span>
+          </>
+        );
 
         return (
           <SortableItem
@@ -545,98 +607,91 @@ export default function ChecklistGrid({
                 strategy={verticalListSortingStrategy}
               >
               <ul className="relative z-10 mt-3 space-y-0.5 border-t border-foreground/[0.07] pt-2.5">
-                {/* Done steps, folded into one line to the milestone's
-                    page (R53). */}
-                {openHref && bounded && bounded.doneCount > 0 && (
-                  <CardLine
-                    href={openHref}
-                    label={`${bounded.doneCount} done ${stepWord(bounded.doneCount)}: open ${item.description}`}
-                  >
-                    ✓ {bounded.doneCount} done
-                  </CardLine>
-                )}
-                {drawn.map((child) => (
-                  <SortableItem
-                    key={child.id}
-                    id={child.id}
-                    label={itemName(child)}
-                    disabled={!canDrag(child.id)}
-                  >
-                  {({ bind, handle: childHandle }) => (
-                  <li
-                    {...bind}
-                    className="group/row flex items-start gap-2.5 rounded-md py-1"
-                  >
-                    {isNote(child) ? (
-                      <span
-                        aria-hidden
-                        className="mt-[9px] h-1 w-1 shrink-0 rounded-full bg-foreground/30"
-                      />
-                    ) : (
-                      <span className="mt-[2px] shrink-0">
-                        <Checkbox
-                          id={`card-step-${child.id}`}
-                          checked={child.done}
-                          onCheckedChange={() => {
-                            keep([child.id]);
-                            onToggleDone(child.id);
-                          }}
-                          aria-label={`Mark ${child.description} done`}
-                        />
-                      </span>
-                    )}
-                    {isNote(child)
-                      ? renderNoteText(child, 'row')
-                      : renderText(
-                          child,
-                          cn(
-                            'text-sm leading-5',
-                            child.done
-                              ? 'text-foreground/40 line-through'
-                              : 'text-foreground/80'
-                          ),
-                          !!bounded
-                        )}
-                    <ItemDateChip item={child} className="self-center" />
-                    {childHandle && (
-                      <span
-                        className="self-center"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {childHandle}
-                      </span>
-                    )}
-                    <span
-                      className="self-center"
-                      onClick={(e) => e.stopPropagation()}
+                {/* The done chip, a way to the page, and beside it the
+                    Show / Hide toggle that waits for a hover (R69, R71). */}
+                {openHref && fit && fit.doneCount > 0 && (
+                  <li className="group/chip flex items-center gap-1.5 py-1">
+                    <Link
+                      href={openHref}
+                      aria-label={`${fit.doneCount} done steps: open ${item.description}`}
+                      className="ml-[3px] inline-flex items-center rounded-full bg-foreground/[0.06] px-2 py-px text-[11px] leading-4 text-foreground/50 outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-ring/60"
                     >
-                      <ItemActions
-                        item={child}
-                        onEdit={editFor(child)}
-                        onToggleType={() => onToggleType(child.id)}
-                        onDuplicate={duplicateFor(child)}
-                        onArchive={() => onArchive(child.id)}
-                        onDelete={() => onDelete(child.id)}
-                        onSetDates={(start, due) =>
-                          onSetDates(child.id, start, due)
-                        }
-                        onOutdent={() => onOutdent(child.id)}
-                        {...moveProps(child.id)}
-                      />
-                    </span>
+                      <Count n={fit.doneCount} pulse={motion.pulses.has(`${item.id}:done`)} />
+                      &nbsp;done
+                    </Link>
+                    <button
+                      type="button"
+                      aria-expanded={isShown}
+                      aria-label={`${isShown ? 'Hide' : 'Show'} done steps: ${item.description}`}
+                      onClick={() => toggleShown(item.id)}
+                      className="rounded-sm text-[11px] leading-4 text-foreground/40 opacity-0 outline-none transition-[opacity,color] hover:text-primary focus-visible:text-primary focus-visible:opacity-100 group-hover/chip:opacity-100 [@media(hover:none)]:opacity-100"
+                    >
+                      {isShown ? 'Hide' : 'Show'}
+                    </button>
                   </li>
-                  )}
-                  </SortableItem>
-                ))}
-                {/* Open rows past the window: a way to the page, never an
-                    inline expand (R54). */}
-                {openHref && bounded && bounded.moreCount > 0 && (
-                  <CardLine
-                    href={openHref}
-                    label={`${bounded.moreCount} more ${stepWord(bounded.moreCount)}: open ${item.description}`}
-                  >
-                    +{bounded.moreCount} more →
-                  </CardLine>
+                )}
+                {rows.map((child) =>
+                  !drawnIds.has(child.id) ? (
+                    // Folding out (R74): drawn a moment longer, inert, then gone.
+                    <li
+                      key={child.id}
+                      aria-hidden
+                      inert
+                      data-folding={child.id}
+                      className="grid animate-foldOut motion-reduce:hidden"
+                    >
+                      <div className="flex min-h-0 items-start gap-2.5 overflow-hidden rounded-md py-1 animate-rowLiftOut motion-reduce:animate-none">
+                        {stepBody(child, null)}
+                      </div>
+                    </li>
+                  ) : (
+                    <SortableItem
+                      key={child.id}
+                      id={child.id}
+                      label={itemName(child)}
+                      disabled={!canDrag(child.id)}
+                    >
+                      {({ bind, handle: childHandle }) => {
+                        const entering = motion.entering.has(child.id);
+                        return (
+                          <li
+                            {...bind}
+                            className={cn(
+                              'group/row grid',
+                              entering && 'animate-foldIn motion-reduce:animate-none'
+                            )}
+                          >
+                            <div
+                              className={cn(
+                                'flex min-h-0 items-start gap-2.5 rounded-md py-1 transition-opacity',
+                                entering &&
+                                  'overflow-hidden animate-rowLiftIn motion-reduce:animate-none',
+                                // The last row above the overflow fades, so the
+                                // list reads as going on (R68); a hover brings it back.
+                                fit?.fadedId === child.id &&
+                                  'opacity-40 focus-within:opacity-100 group-hover/row:opacity-100'
+                              )}
+                            >
+                              {stepBody(child, childHandle)}
+                            </div>
+                          </li>
+                        );
+                      }}
+                    </SortableItem>
+                  )
+                )}
+                {/* Rows that don't fit: a way to the page, never an inline
+                    expand (R68). */}
+                {openHref && fit && fit.moreCount > 0 && (
+                  <li className="flex justify-end py-1">
+                    <Link
+                      href={openHref}
+                      aria-label={`${fit.moreCount} more steps: open ${item.description}`}
+                      className="rounded-sm text-xs leading-4 text-foreground/40 outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-ring/60"
+                    >
+                      <Count n={fit.moreCount} pulse={motion.pulses.has(`${item.id}:more`)} /> more
+                    </Link>
+                  </li>
                 )}
               </ul>
               </SortableContext>
