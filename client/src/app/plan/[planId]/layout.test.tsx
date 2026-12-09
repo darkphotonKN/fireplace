@@ -14,6 +14,7 @@ const getPlan = vi.fn();
 const getSuggestedVideos = vi.fn();
 const getDayPlan = vi.fn();
 const planMyDay = vi.fn();
+const getCustomDayPlan = vi.fn();
 const fetchChecklist = vi.fn();
 const mounts = { todo: 0, calendar: 0 };
 
@@ -23,6 +24,7 @@ vi.mock('@/api/insights', () => ({
   getSuggestedVideos: (...a: unknown[]) => getSuggestedVideos(...a),
   getDayPlan: (...a: unknown[]) => getDayPlan(...a),
   planMyDay: (...a: unknown[]) => planMyDay(...a),
+  getCustomDayPlan: (...a: unknown[]) => getCustomDayPlan(...a),
 }));
 vi.mock('@/services/api', () => ({
   fetchChecklist: (...a: unknown[]) => fetchChecklist(...a),
@@ -64,10 +66,17 @@ describe('PlanLayout', () => {
       status: 'not_planned',
       refreshesRemaining: 3,
       groups: [],
-      // Asked already, so the card is the plain Plan my day (R108).
+      // Asked already (R108).
       settings: { asked: true },
     });
     planMyDay.mockReset();
+    // No My day either: the unplanned card (FS-QVWTD R25).
+    getCustomDayPlan.mockReset().mockResolvedValue({
+      planId: 'plan-1',
+      date: '2026-10-25',
+      status: 'not_planned',
+      entries: [],
+    });
     fetchChecklist.mockReset().mockResolvedValue([]);
     mounts.todo = 0;
     mounts.calendar = 0;
@@ -111,7 +120,7 @@ describe('PlanLayout', () => {
     );
 
     expect(
-      await screen.findByRole('button', { name: 'Plan my day' })
+      await screen.findByRole('button', { name: /^Cook up my day/ })
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Information about the day plan' })
@@ -152,6 +161,7 @@ describe('PlanLayout', () => {
     expect(getPlan).toHaveBeenCalledWith('plan-1');
     expect(getSuggestedVideos).toHaveBeenCalledTimes(1);
     expect(getDayPlan).toHaveBeenCalledTimes(1);
+    expect(getCustomDayPlan).toHaveBeenCalledTimes(1);
     expect(mounts).toEqual({ todo: 0, calendar: 1 });
   });
 
