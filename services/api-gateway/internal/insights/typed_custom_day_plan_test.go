@@ -1,0 +1,378 @@
+package insights
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/humatest"
+	"github.com/darkphotonKN/fireplace/common/errcode"
+	commongrpc "github.com/darkphotonKN/fireplace/common/grpcerror"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/auth"
+	plangw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/plan"
+	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+type fakeCustomDayPlans struct {
+	plan       CustomDayPlanResponse
+	candidates []DayPlanCandidateResponse
+	err        error
+
+	calls   int
+	gotPlan uuid.UUID
+	gotUser uuid.UUID
+	gotDate string
+	gotItem uuid.UUID
+	gotQ    *string
+	removed uuid.UUID
+}
+
+func (f *fakeCustomDayPlans) GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (CustomDayPlanResponse, error) {
+	f.calls++
+	f.gotPlan, f.gotUser, f.gotDate = planID, userID, date
+	return f.plan, f.err
+}
+
+func (f *fakeCustomDayPlans) AddCustomDayPlanEntry(ctx context.Context, planID, userID uuid.UUID, date string, itemID uuid.UUID) (CustomDayPlanResponse, error) {
+	f.calls++
+	f.gotPlan, f.gotUser, f.gotDate, f.gotItem = planID, userID, date, itemID
+	return f.plan, f.err
+}
+
+func (f *fakeCustomDayPlans) RemoveCustomDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error {
+	f.calls++
+	f.removed, f.gotUser = entryID, userID
+	return f.err
+}
+
+func (f *fakeCustomDayPlans) ListDayPlanCandidates(ctx context.Context, planID, userID uuid.UUID, q *string) ([]DayPlanCandidateResponse, error) {
+	f.calls++
+	f.gotPlan, f.gotUser, f.gotQ = planID, userID, q
+	return f.candidates, f.err
+}
+
+func newCustomDayPlanAPIWith(t *testing.T, c CustomDayPlanService, access PlanAccess, userID uuid.UUID) humatest.TestAPI {
+	t.Helper()
+	cfg := huma.DefaultConfig("test", "1")
+	cfg.CreateHooks = nil // as in production: no injected $schema member
+	_, api := humatest.New(t, cfg)
+	RegisterCustomDayPlanOperations(api, c, access, func(ctx huma.Context, next func(huma.Context)) {
+		next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), userID)))
+	}, nil)
+	return api.(humatest.TestAPI)
+}
+
+func newCustomDayPlanAPI(t *testing.T, c CustomDayPlanService, userID uuid.UUID) humatest.TestAPI {
+	return newCustomDayPlanAPIWith(t, c, allowAccess{}, userID)
+}
+
+const (
+	customDayPlanPath = "/api/insights/day-plan/custom"
+	customEntriesPath = customDayPlanPath + "/entries"
+	candidatesPath    = "/api/insights/day-plan/candidates"
+)
+
+func plannedCustomDayPlan(planID uuid.UUID) (CustomDayPlanResponse, uuid.UUID) {
+	item, parent := uuid.New(), uuid.New()
+	return CustomDayPlanResponse{
+		PlanID: planID, Date: "2026-10-25", Status: "planned",
+		Entries: []DayPlanEntryResponse{
+			{ID: uuid.New(), Kind: "existing_item", ItemID: &item, ParentItemID: &parent, Text: "Solve 3 BFS problems"},
+		},
+	}, item
+}
+
+func TestGetCustomDayPlan_ForwardsIdentityAndPublishesThePlan(t *testing.T) {
+	caller, planID := uuid.New(), uuid.New()
+	plan, item := plannedCustomDayPlan(planID)
+	c := &fakeCustomDayPlans{plan: plan}
+
+	resp := newCustomDayPlanAPI(t, c, caller).Get(customDayPlanPath + "?planId=" + planID.String() + "&date=2026-10-25")
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", resp.Code, resp.Body.String())
+	}
+	if c.gotUser != caller || c.gotPlan != planID || c.gotDate != "2026-10-25" {
+		t.Fatalf("service got user %s plan %s date %q", c.gotUser, c.gotPlan, c.gotDate)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body) != 4 || body["planId"] != planID.String() || body["date"] != "2026-10-25" || body["status"] != "planned" {
+		t.Fatalf("body = %s, want exactly planId, date, status, entries", resp.Body.String())
+	}
+	entry := body["entries"].([]any)[0].(map[string]any)
+	if entry["itemId"] != item.String() || entry["reason"] != "" || entry["ticked"] != false {
+		t.Fatalf("entry = %v", entry)
+	}
+	if _, has := entry["minutes"]; has {
+		t.Fatalf("custom entry carries minutes: %v", entry)
+	}
+}
+
+func TestAddCustomDayPlanEntry_ForwardsIdentityPlanDateAndItemAndPublishesThePlan(t *testing.T) {
+	caller, planID := uuid.New(), uuid.New()
+	plan, item := plannedCustomDayPlan(planID)
+	c := &fakeCustomDayPlans{plan: plan}
+
+	resp := newCustomDayPlanAPI(t, c, caller).Post(customEntriesPath,
+		map[string]any{"planId": planID.String(), "date": "2026-10-25", "itemId": item.String()})
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", resp.Code, resp.Body.String())
+	}
+	if c.gotUser != caller || c.gotPlan != planID || c.gotDate != "2026-10-25" || c.gotItem != item {
+		t.Fatalf("service got user %s plan %s date %q item %s", c.gotUser, c.gotPlan, c.gotDate, c.gotItem)
+	}
+	var body CustomDayPlanResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "planned" || len(body.Entries) != 1 || *body.Entries[0].ItemID != item {
+		t.Fatalf("body = %s, want the plan with the item", resp.Body.String())
+	}
+}
+
+// R19 and the date rule: insights-service's refusals reach the client as 400
+// with their own code; a plan it can't find is 404 and an outage is 503.
+func TestCustomDayPlan_DomainFailuresCarryTheirCode(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   errcode.Code
+		addOnly    bool
+	}{
+		{"full", commongrpc.WithCode(codes.FailedPrecondition, errcode.CustomDayPlanFull, "20 of 20"), http.StatusBadRequest, errcode.CustomDayPlanFull, true},
+		{"not pickable", commongrpc.WithCode(codes.FailedPrecondition, errcode.DayPlanItemNotPickable, "done"), http.StatusBadRequest, errcode.DayPlanItemNotPickable, true},
+		{"date out of range", commongrpc.WithCode(codes.InvalidArgument, errcode.BriefDateOutOfRange, "too far"), http.StatusBadRequest, errcode.BriefDateOutOfRange, false},
+		{"not found", status.Error(codes.NotFound, "no plan"), http.StatusNotFound, errcode.NotFound, false},
+		{"insights down", status.Error(codes.Unavailable, "down"), http.StatusServiceUnavailable, errcode.ServiceUnavailable, false},
+	}
+	ops := map[string]func(api humatest.TestAPI) *httptest.ResponseRecorder{
+		"getCustomDayPlan": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Get(customDayPlanPath + "?planId=" + uuid.NewString() + "&date=2026-10-25")
+		},
+		"addCustomDayPlanEntry": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customEntriesPath, map[string]any{"planId": uuid.NewString(), "date": "2026-10-25", "itemId": uuid.NewString()})
+		},
+	}
+	for _, tt := range tests {
+		for op, call := range ops {
+			if tt.addOnly && op != "addCustomDayPlanEntry" {
+				continue
+			}
+			t.Run(op+"/"+tt.name, func(t *testing.T) {
+				resp := call(newCustomDayPlanAPI(t, &fakeCustomDayPlans{err: tt.err}, uuid.New()))
+
+				if resp.Code != tt.wantStatus {
+					t.Fatalf("status = %d, want %d: %s", resp.Code, tt.wantStatus, resp.Body.String())
+				}
+				var p struct {
+					Code errcode.Code `json:"code"`
+				}
+				json.Unmarshal(resp.Body.Bytes(), &p)
+				if p.Code != tt.wantCode {
+					t.Fatalf("code = %q, want %q", p.Code, tt.wantCode)
+				}
+			})
+		}
+	}
+}
+
+// R18, S6: remove is entry-scoped like untick, with no plan access check at
+// the gateway; insights-service answers 404 for an entry that is not in a
+// custom day plan of the caller, and the date rule for a stale one.
+func TestRemoveCustomDayPlanEntry_ForwardsIdentityAndAnswers204(t *testing.T) {
+	caller, entryID := uuid.New(), uuid.New()
+	c := &fakeCustomDayPlans{}
+
+	resp := newCustomDayPlanAPIWith(t, c, nil, caller).Delete(customEntriesPath + "/" + entryID.String())
+
+	if resp.Code != http.StatusNoContent || resp.Body.Len() != 0 {
+		t.Fatalf("status = %d body %q, want 204 with no body", resp.Code, resp.Body.String())
+	}
+	if c.removed != entryID || c.gotUser != caller {
+		t.Fatalf("service removed %s for user %s", c.removed, c.gotUser)
+	}
+}
+
+func TestRemoveCustomDayPlanEntry_DomainFailuresCarryTheirCode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err        error
+		wantStatus int
+		wantCode   errcode.Code
+	}{
+		"not the caller's":  {status.Error(codes.NotFound, "no entry"), http.StatusNotFound, errcode.NotFound},
+		"date out of range": {commongrpc.WithCode(codes.InvalidArgument, errcode.BriefDateOutOfRange, "too far"), http.StatusBadRequest, errcode.BriefDateOutOfRange},
+		"insights down":     {status.Error(codes.Unavailable, "down"), http.StatusServiceUnavailable, errcode.ServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := newCustomDayPlanAPI(t, &fakeCustomDayPlans{err: tc.err}, uuid.New()).Delete(customEntriesPath + "/" + uuid.NewString())
+
+			var p struct {
+				Code errcode.Code `json:"code"`
+			}
+			json.Unmarshal(resp.Body.Bytes(), &p)
+			if resp.Code != tc.wantStatus || p.Code != tc.wantCode {
+				t.Fatalf("status %d code %q, want %d %q: %s", resp.Code, p.Code, tc.wantStatus, tc.wantCode, resp.Body.String())
+			}
+		})
+	}
+}
+
+func TestListDayPlanCandidates_ForwardsIdentityPlanAndQueryAndPublishesTheCandidates(t *testing.T) {
+	caller, planID, item, child, parent := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	parentText := "Graphs"
+	c := &fakeCustomDayPlans{candidates: []DayPlanCandidateResponse{
+		{ItemID: item, Text: "Read the chapter"},
+		{ItemID: child, Text: "Solve 3 BFS problems", ParentItemID: &parent, ParentText: &parentText},
+	}}
+
+	resp := newCustomDayPlanAPI(t, c, caller).Get(candidatesPath + "?planId=" + planID.String() + "&q=bfs")
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", resp.Code, resp.Body.String())
+	}
+	if c.gotUser != caller || c.gotPlan != planID || c.gotQ == nil || *c.gotQ != "bfs" {
+		t.Fatalf("service got user %s plan %s q %v", c.gotUser, c.gotPlan, c.gotQ)
+	}
+	var body struct {
+		Candidates []map[string]any `json:"candidates"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	top, kid := body.Candidates[0], body.Candidates[1]
+	if len(top) != 2 || top["itemId"] != item.String() {
+		t.Fatalf("top-level candidate = %v, want itemId and text only", top)
+	}
+	if kid["parentItemId"] != parent.String() || kid["parentText"] != "Graphs" {
+		t.Fatalf("child candidate = %v", kid)
+	}
+}
+
+// S12: q is optional; absent, nothing is forwarded, and an empty list is
+// never null.
+func TestListDayPlanCandidates_NoQueryForwardsNoneAndAnEmptyListIsNotNull(t *testing.T) {
+	c := &fakeCustomDayPlans{}
+
+	resp := newCustomDayPlanAPI(t, c, uuid.New()).Get(candidatesPath + "?planId=" + uuid.NewString())
+
+	if resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != `{"candidates":[]}` {
+		t.Fatalf("status %d body %s, want {\"candidates\":[]}", resp.Code, resp.Body.String())
+	}
+	if c.gotQ != nil {
+		t.Fatalf("q forwarded as %q, want none", *c.gotQ)
+	}
+}
+
+// ADR-0005: every shape failure is 422 at the boundary and never reaches
+// insights-service. The VALIDATION_FAILED code is the gateway-wide mapper's,
+// installed in config and pinned there.
+func TestCustomDayPlan_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
+	plan, item := uuid.NewString(), uuid.NewString()
+	for name, call := range map[string]func(api humatest.TestAPI) *httptest.ResponseRecorder{
+		"get missing date": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Get(customDayPlanPath + "?planId=" + plan)
+		},
+		"get malformed planId": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Get(customDayPlanPath + "?planId=nope&date=2026-10-25")
+		},
+		"get malformed date": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Get(customDayPlanPath + "?planId=" + plan + "&date=25-10-2026")
+		},
+		"add missing itemId": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customEntriesPath, map[string]any{"planId": plan, "date": "2026-10-25"})
+		},
+		"add malformed itemId": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customEntriesPath, map[string]any{"planId": plan, "date": "2026-10-25", "itemId": "nope"})
+		},
+		"add malformed date": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customEntriesPath, map[string]any{"planId": plan, "date": "25-10-2026", "itemId": item})
+		},
+		"add unknown member": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customEntriesPath, map[string]any{"planId": plan, "date": "2026-10-25", "itemId": item, "reason": "x"})
+		},
+		"add identity in body": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customEntriesPath, map[string]any{"planId": plan, "date": "2026-10-25", "itemId": item, "userId": uuid.NewString()})
+		},
+		"remove malformed id": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Delete(customEntriesPath + "/nope")
+		},
+		"candidates missing planId": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Get(candidatesPath)
+		},
+		"candidates q over 200": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Get(candidatesPath + "?planId=" + plan + "&q=" + strings.Repeat("a", 201))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &fakeCustomDayPlans{}
+			resp := call(newCustomDayPlanAPI(t, c, uuid.New()))
+
+			if resp.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
+			}
+			if c.calls != 0 {
+				t.Fatal("a malformed request reached insights-service")
+			}
+		})
+	}
+}
+
+// S12: 200 characters is still a valid filter.
+func TestListDayPlanCandidates_AQueryOf200IsAccepted(t *testing.T) {
+	c := &fakeCustomDayPlans{}
+	q := strings.Repeat("a", 200)
+
+	resp := newCustomDayPlanAPI(t, c, uuid.New()).Get(candidatesPath + "?planId=" + uuid.NewString() + "&q=" + q)
+
+	if resp.Code != http.StatusOK || c.gotQ == nil || *c.gotQ != q {
+		t.Fatalf("status %d q %v: %s", resp.Code, c.gotQ, resp.Body.String())
+	}
+}
+
+// R18, D9: the plan-addressed operations ask the gateway's access seam first;
+// a stranger gets 404 and the request never reaches insights-service.
+func TestCustomDayPlan_PlanAddressedOperationsRefuseAStrangerWith404(t *testing.T) {
+	for op, call := range map[string]func(api humatest.TestAPI) *httptest.ResponseRecorder{
+		"getCustomDayPlan": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Get(customDayPlanPath + "?planId=" + uuid.NewString() + "&date=2026-10-25")
+		},
+		"addCustomDayPlanEntry": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customEntriesPath, map[string]any{"planId": uuid.NewString(), "date": "2026-10-25", "itemId": uuid.NewString()})
+		},
+		"listDayPlanCandidates": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Get(candidatesPath + "?planId=" + uuid.NewString())
+		},
+	} {
+		for name, tc := range map[string]struct {
+			access     PlanAccess
+			wantStatus int
+		}{
+			"member":     {plangw.NewAccess(relations{rel: plangw.RelationMember}), http.StatusOK},
+			"stranger":   {plangw.NewAccess(relations{rel: plangw.RelationNone}), http.StatusNotFound},
+			"no checker": {nil, http.StatusForbidden},
+		} {
+			t.Run(op+"/"+name, func(t *testing.T) {
+				c := &fakeCustomDayPlans{}
+				resp := call(newCustomDayPlanAPIWith(t, c, tc.access, uuid.New()))
+
+				if resp.Code != tc.wantStatus {
+					t.Fatalf("status = %d, want %d: %s", resp.Code, tc.wantStatus, resp.Body.String())
+				}
+				if reached, allowed := c.calls > 0, tc.wantStatus == http.StatusOK; reached != allowed {
+					t.Fatalf("insights-service reached = %v, want %v", reached, allowed)
+				}
+			})
+		}
+	}
+}

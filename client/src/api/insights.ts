@@ -20,6 +20,8 @@ export type DayPlan = components["schemas"]["DayPlanResponse"];
 export type DayPlanGroup = components["schemas"]["DayPlanGroupResponse"];
 export type DayPlanEntry = components["schemas"]["DayPlanEntryResponse"];
 export type DayPlanSettings = components["schemas"]["DayPlanSettingsResponse"];
+export type CustomDayPlan = components["schemas"]["CustomDayPlanResponse"];
+export type DayPlanCandidate = components["schemas"]["DayPlanCandidateResponse"];
 
 /** Fallback preserved from services/api.ts: a failed suggestion shows copy
  *  rather than nothing. Masks the error by design — pre-existing behaviour. */
@@ -174,6 +176,89 @@ export const setDayPlanSettings = async (
   );
   if (error) throw apiErrorFrom(error, response.status);
   return data!;
+};
+
+/**
+ * The caller's custom day plan for a plan and a browser-local date (FS-QVWTD
+ * R14): the entries they added by hand, in add order, or `status: not_planned`
+ * with no entries when nothing was added for the date. A read never generates.
+ * Entries are `DayPlanEntry`s with an empty `reason` and no `minutes`.
+ *
+ * THROWS an `ApiError` on failure, as `getDayPlan` does:
+ * `BRIEF_DATE_OUT_OF_RANGE` (a client clock off by more than a day) and 503
+ * are worth a quiet retry; 404 means the plan is not the caller's to see.
+ */
+export const getCustomDayPlan = async (
+  planId: string,
+  date: string,
+): Promise<CustomDayPlan> => {
+  const { data, error, response } = await api.GET(
+    "/api/insights/day-plan/custom",
+    { params: { query: { planId, date } } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+  return data!;
+};
+
+/**
+ * Adds a pickable item to the caller's custom day plan for the date, creating
+ * the plan on the first add, and resolves to the plan (FS-QVWTD R9–R11).
+ * Adding an item already in the plan resolves to the plan unchanged.
+ *
+ * THROWS an `ApiError`. Callers switch on its `code` (ADR-0004):
+ * `CUSTOM_DAY_PLAN_FULL` (400) means the plan already holds 20 entries;
+ * `DAY_PLAN_ITEM_NOT_PICKABLE` (400) means the item is no longer an open task
+ * of the plan; `BRIEF_DATE_OUT_OF_RANGE` (400) and 503 are worth retrying.
+ */
+export const addCustomDayPlanEntry = async (
+  planId: string,
+  date: string,
+  itemId: string,
+): Promise<CustomDayPlan> => {
+  const { data, error, response } = await api.POST(
+    "/api/insights/day-plan/custom/entries",
+    { body: { planId, date, itemId } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+  return data!;
+};
+
+/**
+ * Removes an entry from the caller's custom day plan (FS-QVWTD R12). The day
+ * tick on its item stays.
+ *
+ * THROWS an `ApiError`: `NOT_FOUND` (404) means the entry is already gone,
+ * which a caller may treat as removed (S6).
+ */
+export const removeCustomDayPlanEntry = async (
+  entryId: string,
+): Promise<void> => {
+  const { error, response } = await api.DELETE(
+    "/api/insights/day-plan/custom/entries/{id}",
+    { params: { path: { id: entryId } } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+};
+
+/**
+ * Every item of the plan that can be added to a custom day plan, in tree
+ * order, each child with its parent's id and text (FS-QVWTD R16, R17). `q`
+ * filters on the server, case-insensitively, up to 200 characters; the picker
+ * fetches once with none and filters locally (D6).
+ *
+ * THROWS an `ApiError` on failure: 404 means the plan is not the caller's to
+ * see.
+ */
+export const listDayPlanCandidates = async (
+  planId: string,
+  q?: string,
+): Promise<DayPlanCandidate[]> => {
+  const { data, error, response } = await api.GET(
+    "/api/insights/day-plan/candidates",
+    { params: { query: q === undefined ? { planId } : { planId, q } } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+  return data!.candidates;
 };
 
 /**

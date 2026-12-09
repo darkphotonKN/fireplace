@@ -78,6 +78,9 @@ type APIDeps struct {
 	// DayPlans serves the day plan (FS-02JBZ), through the insights-service
 	// gRPC client.
 	DayPlans insights.DayPlanService
+	// CustomDayPlans serves the hand-built day plan and its pickable items
+	// (FS-QVWTD), through the same insights-service gRPC client.
+	CustomDayPlans insights.CustomDayPlanService
 	// NoteSummaries serves the AI note summary (FS-PGG2N R38), through the
 	// insights-service gRPC client.
 	NoteSummaries insights.NoteSummaryService
@@ -181,6 +184,7 @@ func RegisterAPI(engine *gin.Engine, deps APIDeps, protect func(huma.Context, fu
 	notes.RegisterNotesOperations(api, deps.Notes, deps.PlanAccess, protect, Secured)
 	insights.RegisterInsightsOperations(api, deps.Suggestions, deps.VideoSuggestions, deps.PlanAccess, protect, Secured)
 	insights.RegisterDayPlanOperations(api, deps.DayPlans, deps.PlanAccess, protect, Secured)
+	insights.RegisterCustomDayPlanOperations(api, deps.CustomDayPlans, deps.PlanAccess, protect, Secured)
 	insights.RegisterNoteSummaryOperations(api, deps.NoteSummaries, deps.PlanAccess, protect, Secured)
 	useranalytics.RegisterAnalyticsOperations(api, deps.Analytics, protect, Secured)
 	calendargw.RegisterCalendarOperations(api, deps.Calendar, protect, Secured)

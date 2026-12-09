@@ -306,6 +306,109 @@ func optionalUUID(field string, s *string) (*uuid.UUID, error) {
 	return &id, nil
 }
 
+// GetCustomDayPlan returns the caller's custom day plan for the plan and date,
+// or its not_planned state (FS-QVWTD R14). Refusals (BRIEF_DATE_OUT_OF_RANGE,
+// NotFound) are returned untouched for apierr to map.
+func (c *Client) GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (insightstransport.CustomDayPlanResponse, error) {
+	conn, err := c.ensureConn(ctx)
+	if err != nil {
+		return insightstransport.CustomDayPlanResponse{}, err
+	}
+	resp, err := pb.NewInsightsServiceClient(conn).GetCustomDayPlan(ctx, &pb.GetCustomDayPlanRequest{
+		PlanId: planID.String(), UserId: userID.String(), Date: date,
+	})
+	if err != nil {
+		return insightstransport.CustomDayPlanResponse{}, err
+	}
+	return toCustomDayPlan(resp.GetPlan())
+}
+
+// AddCustomDayPlanEntry adds a pickable item to the caller's custom day plan
+// for the date and returns the plan (FS-QVWTD R9–R11). CUSTOM_DAY_PLAN_FULL
+// and DAY_PLAN_ITEM_NOT_PICKABLE arrive as ErrorInfo on FailedPrecondition and
+// are returned untouched for apierr to map (400).
+func (c *Client) AddCustomDayPlanEntry(ctx context.Context, planID, userID uuid.UUID, date string, itemID uuid.UUID) (insightstransport.CustomDayPlanResponse, error) {
+	conn, err := c.ensureConn(ctx)
+	if err != nil {
+		return insightstransport.CustomDayPlanResponse{}, err
+	}
+	resp, err := pb.NewInsightsServiceClient(conn).AddCustomDayPlanEntry(ctx, &pb.AddCustomDayPlanEntryRequest{
+		PlanId: planID.String(), UserId: userID.String(), Date: date, ItemId: itemID.String(),
+	})
+	if err != nil {
+		return insightstransport.CustomDayPlanResponse{}, err
+	}
+	return toCustomDayPlan(resp.GetPlan())
+}
+
+// RemoveCustomDayPlanEntry deletes an entry from the caller's custom day plan
+// (FS-QVWTD R12). NotFound (not a custom entry of the caller) is returned
+// untouched for apierr to map.
+func (c *Client) RemoveCustomDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error {
+	conn, err := c.ensureConn(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = pb.NewInsightsServiceClient(conn).RemoveCustomDayPlanEntry(ctx, &pb.RemoveCustomDayPlanEntryRequest{
+		EntryId: entryID.String(), UserId: userID.String(),
+	})
+	return err
+}
+
+// ListDayPlanCandidates returns the plan's pickable items in tree order,
+// filtered by q when set (FS-QVWTD R16, R17).
+func (c *Client) ListDayPlanCandidates(ctx context.Context, planID, userID uuid.UUID, q *string) ([]insightstransport.DayPlanCandidateResponse, error) {
+	conn, err := c.ensureConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := pb.NewInsightsServiceClient(conn).ListDayPlanCandidates(ctx, &pb.ListDayPlanCandidatesRequest{
+		PlanId: planID.String(), UserId: userID.String(), Q: q,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return toDayPlanCandidates(resp.GetCandidates())
+}
+
+// toCustomDayPlan translates the proto custom day plan into the gateway's
+// transport mirror; entries are never nil. A malformed id is a server fault.
+func toCustomDayPlan(p *pb.CustomDayPlan) (insightstransport.CustomDayPlanResponse, error) {
+	planID, err := uuid.Parse(p.GetPlanId())
+	if err != nil {
+		return insightstransport.CustomDayPlanResponse{}, fmt.Errorf("insights gateway: custom day plan id %q: %w", p.GetPlanId(), err)
+	}
+	out := insightstransport.CustomDayPlanResponse{
+		PlanID: planID, Date: p.GetDate(), Status: p.GetStatus(),
+		Entries: make([]insightstransport.DayPlanEntryResponse, 0, len(p.GetEntries())),
+	}
+	for _, e := range p.GetEntries() {
+		entry, err := toDayPlanEntry(e)
+		if err != nil {
+			return insightstransport.CustomDayPlanResponse{}, err
+		}
+		out.Entries = append(out.Entries, entry)
+	}
+	return out, nil
+}
+
+// toDayPlanCandidates translates proto candidates; the list is never nil.
+func toDayPlanCandidates(cs []*pb.DayPlanCandidate) ([]insightstransport.DayPlanCandidateResponse, error) {
+	out := make([]insightstransport.DayPlanCandidateResponse, 0, len(cs))
+	for _, c := range cs {
+		itemID, err := uuid.Parse(c.GetItemId())
+		if err != nil {
+			return nil, fmt.Errorf("insights gateway: day plan candidate item id %q: %w", c.GetItemId(), err)
+		}
+		candidate := insightstransport.DayPlanCandidateResponse{ItemID: itemID, Text: c.GetText(), ParentText: c.ParentText}
+		if candidate.ParentItemID, err = optionalUUID("candidate parent item id", c.ParentItemId); err != nil {
+			return nil, err
+		}
+		out = append(out, candidate)
+	}
+	return out, nil
+}
+
 // SummarizeNote asks insights-service for a summary of one note's body
 // (FS-PGG2N R38). It returns the text only: nothing is stored. Refusals arrive
 // as gRPC status, ITEM_NOT_A_NOTE, LLM_BUDGET_EXHAUSTED and

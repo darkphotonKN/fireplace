@@ -127,6 +127,7 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 		Suggestions:      insightsGwClient,
 		VideoSuggestions: insightsGwClient,
 		DayPlans:         insightsGwClient,
+		CustomDayPlans:   insightsGwClient,
 		NoteSummaries:    insightsGwClient,
 		Analytics:        userAnalyticsService,
 		Calendar:         calendarGwClient,
