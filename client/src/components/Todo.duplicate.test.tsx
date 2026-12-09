@@ -128,4 +128,26 @@ describe('Todo duplicate from the grid (FS-F6AEE R14, R16, R17)', () => {
     }
     expect(fetchChecklist).toHaveBeenCalledTimes(1);
   });
+
+  it('should put a duplicated step directly after it, in the same card', async () => {
+    duplicateChecklistItem.mockResolvedValue([item('Dc', 't1')]);
+    await renderGrid();
+
+    duplicate('c1');
+
+    await screen.findByText('item Dc');
+    expect(stepIds('t1')).toEqual(['c1', 'Dc', 'c2']);
+    expect(cardIds()).toEqual(['t1', 't2']);
+  });
+
+  it("should insert nothing and show Todo's item-action error when it fails", async () => {
+    duplicateChecklistItem.mockRejectedValue(new Error('boom'));
+    await renderGrid();
+
+    duplicate('t1');
+
+    await screen.findByText('Failed to duplicate item. Please try again.');
+    expect(cardIds()).toEqual(['t1', 't2']);
+    expect(stepIds('t1')).toEqual(['c1', 'c2']);
+  });
 });
