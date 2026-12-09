@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import type { ChecklistItem } from '@/services/api';
 
 import ChecklistGrid from './ChecklistGrid';
+import { clampClass, NOTE_ROW_LINES } from '@/lib/noteText';
 
 /**
  * The blocks view: one card per top-level item, its steps inside it, and a
@@ -372,8 +373,12 @@ describe('ChecklistGrid the way into a milestone (FS-043WP R5–R7)', () => {
   it('should give note cards and steps no milestone link', () => {
     renderGrid({ milestoneHref: href });
     expect(within(card('p3')).queryByRole('link')).toBeNull();
-    // p1's only link is its own; its steps carry none.
-    expect(within(card('p1')).getAllByRole('link')).toHaveLength(1);
+    // p1's links are its own Open and, its done step being folded on the
+    // bounded card, the done line to the same page (FS-FSFEC R53); its steps
+    // carry none.
+    expect(
+      within(card('p1')).getAllByRole('link').map((a) => a.getAttribute('aria-label'))
+    ).toEqual(['Open Learn Go', '1 done step: open Learn Go']);
   });
 
   it("should offer Open in a milestone card menu, handing the milestone to the caller's navigation", () => {
@@ -383,8 +388,10 @@ describe('ChecklistGrid the way into a milestone (FS-043WP R5–R7)', () => {
     expect(onOpenMilestone).toHaveBeenCalledWith('p1');
   });
 
+  // An open step: on the bounded card p1's done step is folded and has no
+  // menu at all (FS-FSFEC R53, R55).
   it.each([
-    ['a step', 'goroutines'],
+    ['a step', 'channels'],
     ['a note card', 'Reading list'],
   ])('should not offer Open in %s menu', (_why, description) => {
     renderGrid({ milestoneHref: href });
@@ -590,5 +597,300 @@ describe('ChecklistGrid ways into a note (FS-PGG2N R12–R14)', () => {
     chooseAction('a task step', 'Rename');
     expect(onEditNote).not.toHaveBeenCalled();
     expect(screen.getByRole('textbox', { name: 'Rename a task step' })).toBeInTheDocument();
+  });
+});
+
+describe('ChecklistGrid bounded milestone card (FS-FSFEC §Change: bounded milestone card)', () => {
+  const href = (id: string) => `/plan/plan-1/m/${id}`;
+  const STEP_CLAMP = clampClass(NOTE_ROW_LINES);
+
+  /** A milestone `m` whose steps are `steps`, each `[id, done | 'note']`, in plan order. */
+  const milestone = (steps: Array<[string, boolean | 'note']>, title = 'Learn Go') => [
+    {
+      item: mk('m', title),
+      children: steps.map(([id, kind]) =>
+        mk(id, `step ${id}`, {
+          parentId: 'm',
+          ...(kind === 'note' ? { type: 'note' as const } : { done: kind }),
+        })
+      ),
+    },
+  ];
+  /** 14 done and 8 open task steps, interleaved: every third one is open. */
+  const BIG = milestone(
+    Array.from({ length: 22 }, (_, i): [string, boolean] => [`s${i}`, i % 3 !== 0])
+  );
+  const OPEN = ['s0', 's3', 's6', 's9', 's12', 's15', 's18', 's21'];
+
+  const stepTexts = () =>
+    Array.from(card('m').querySelectorAll('li'))
+      .map((li) => li.textContent ?? '')
+      .filter((t) => t.startsWith('step '));
+  const doneLink = () => within(card('m')).queryByRole('link', { name: /done steps?: open/ });
+  const moreLink = () => within(card('m')).queryByRole('link', { name: /more steps?: open/ });
+
+  it('should fold the done steps, draw the first five open ones and link the rest', () => {
+    renderGrid({ groups: BIG, milestoneHref: href });
+
+    expect(stepTexts()).toEqual(OPEN.slice(0, 5).map((id) => `step ${id}`));
+    const done = within(card('m')).getByRole('link', { name: '14 done steps: open Learn Go' });
+    const more = within(card('m')).getByRole('link', { name: '3 more steps: open Learn Go' });
+    expect(done).toHaveTextContent('✓ 14 done');
+    expect(more).toHaveTextContent('+3 more →');
+    expect(done).toHaveAttribute('href', '/plan/plan-1/m/m');
+    expect(more).toHaveAttribute('href', '/plan/plan-1/m/m');
+
+    // Done line, then the rows, then the overflow, then the composer.
+    const order = [done, screen.getByText('step s0'), screen.getByText('step s12'), more,
+      screen.getByRole('button', { name: 'add step' })];
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING)
+        .toBeTruthy();
+    }
+  });
+
+  it('should name the done line and the overflow link in the singular at one (R53, R54)', () => {
+    // 1 done, then 6 open: one folded, one past the window.
+    renderGrid({
+      groups: milestone([['d', true], ...['a', 'b', 'c', 'e', 'f', 'g'].map(
+        (id): [string, boolean] => [id, false])]),
+      milestoneHref: href,
+    });
+    expect(within(card('m')).getByRole('link', { name: '1 done step: open Learn Go' }))
+      .toHaveTextContent('✓ 1 done');
+    expect(within(card('m')).getByRole('link', { name: '1 more step: open Learn Go' }))
+      .toHaveTextContent('+1 more →');
+  });
+
+  it('should render no checkbox, menu or grip for a step it does not draw', () => {
+    renderGrid({ groups: BIG, milestoneHref: href });
+    for (const hidden of ['step s1', 'step s15']) {
+      expect(screen.queryByRole('checkbox', { name: `Mark ${hidden} done` })).toBeNull();
+      expect(screen.queryByRole('button', { name: `Actions for ${hidden}` })).toBeNull();
+      expect(screen.queryByRole('button', { name: `Reorder ${hidden}` })).toBeNull();
+    }
+    expect(screen.getByRole('button', { name: 'Reorder step s0' })).toBeInTheDocument();
+  });
+
+  it('should count note steps as open rows', () => {
+    renderGrid({
+      groups: milestone([
+        ['t1', false], ['n1', 'note'], ['t2', false], ['n2', 'note'],
+        ['n3', 'note'], ['t3', false], ['n4', 'note'],
+      ]),
+      milestoneHref: href,
+    });
+    expect(stepTexts()).toEqual(['step t1', 'step n1', 'step t2', 'step n2', 'step n3']);
+    expect(moreLink()).toHaveTextContent('+2 more →');
+    expect(doneLink()).toBeNull();
+  });
+
+  it('should draw the done line alone when five or fewer rows are open', () => {
+    renderGrid({
+      groups: milestone([['a', true], ['b', false], ['c', true], ['d', false]]),
+      milestoneHref: href,
+    });
+    expect(stepTexts()).toEqual(['step b', 'step d']);
+    expect(doneLink()).toHaveTextContent('✓ 2 done');
+    expect(moreLink()).toBeNull();
+  });
+
+  it('should draw the overflow link alone when nothing is done', () => {
+    renderGrid({
+      groups: milestone(Array.from({ length: 7 }, (_, i): [string, boolean] => [`o${i}`, false])),
+      milestoneHref: href,
+    });
+    expect(stepTexts()).toHaveLength(5);
+    expect(moreLink()).toHaveTextContent('+2 more →');
+    expect(doneLink()).toBeNull();
+  });
+
+  it('should draw every step of a small card, as today', () => {
+    renderGrid({
+      groups: milestone([['a', false], ['b', 'note'], ['c', false], ['d', false], ['e', false]]),
+      milestoneHref: href,
+    });
+    expect(stepTexts()).toEqual(['step a', 'step b', 'step c', 'step d', 'step e']);
+    expect(doneLink()).toBeNull();
+    expect(moreLink()).toBeNull();
+  });
+
+  it("should clamp a task step's text to two lines, and rename it in full", () => {
+    const long = 'a long step that runs on well past what two lines of a card can hold';
+    renderGrid({
+      groups: [{ item: mk('m', 'Learn Go'), children: [mk('s', long, { parentId: 'm' })] }],
+      milestoneHref: href,
+    });
+    const text = within(card('m')).getByText(/a long step/);
+    expect(text).toHaveClass(STEP_CLAMP, 'whitespace-pre-line', 'break-words');
+    // The milestone's own title is not clamped.
+    expect(within(card('m')).getByText('Learn Go')).not.toHaveClass(STEP_CLAMP);
+
+    fireEvent.click(text);
+    expect(screen.getByRole('textbox', { name: `Rename ${long}` })).toHaveValue(long);
+  });
+
+  it('should meter every task step, folded and hidden ones included', () => {
+    renderGrid({ groups: BIG, milestoneHref: href });
+    expect(within(card('m')).getByText('14/22')).toBeInTheDocument();
+  });
+
+  it('should fold every step of an all-done milestone and still offer to close it', () => {
+    renderGrid({ groups: milestone([['a', true], ['b', true]]), milestoneHref: href });
+    expect(stepTexts()).toEqual([]);
+    expect(doneLink()).toHaveTextContent('✓ 2 done');
+    expect(meter('m')!.getAttribute('style')).toContain('100%');
+    expect(card('m').querySelector('[data-completion-nudge]')).not.toBeNull();
+  });
+
+  it('should draw no done line or overflow on a collapsed card', () => {
+    renderGrid({ groups: BIG, milestoneHref: href, collapsedIds: new Set(['m']) });
+    expect(stepTexts()).toEqual([]);
+    expect(doneLink()).toBeNull();
+    expect(moreLink()).toBeNull();
+  });
+
+  it('should draw every step of a milestone card given no page link', () => {
+    renderGrid({ groups: BIG });
+    expect(stepTexts()).toHaveLength(22);
+    expect(doneLink()).toBeNull();
+    expect(moreLink()).toBeNull();
+  });
+
+  it('should draw every step of a note card', () => {
+    const steps = Array.from({ length: 8 }, (_, i) =>
+      mk(`n${i}`, `step n${i}`, { type: 'note', parentId: 'm' })
+    );
+    renderGrid({
+      groups: [{ item: mk('m', 'Reading list', { type: 'note' }), children: steps }],
+      milestoneHref: href,
+    });
+    expect(stepTexts()).toHaveLength(8);
+    expect(moreLink()).toBeNull();
+  });
+
+  it("should draw today's card with the flag off: every step, no lines, no clamp", () => {
+    const { unmount } = renderGrid({ groups: BIG, milestoneHref: href, boundedCards: false });
+    expect(stepTexts()).toHaveLength(22);
+    expect(doneLink()).toBeNull();
+    expect(moreLink()).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Mark step s1 done' })).toBeInTheDocument();
+    for (const id of BIG[0].children.map((c) => c.id)) {
+      const text = screen.getByText(`step ${id}`);
+      expect(text).not.toHaveClass(STEP_CLAMP);
+      expect(text).not.toHaveClass('whitespace-pre-line');
+      expect(text).not.toHaveClass('break-words');
+    }
+    // Row for row, the steps match a card with no page link, which draws as
+    // today (R48): the flag changes nothing on them.
+    const steps = card('m').querySelector('ul')!.outerHTML;
+    unmount();
+    renderGrid({ groups: BIG });
+    expect(card('m').querySelector('ul')!.outerHTML).toBe(steps);
+  });
+
+  describe('kept steps (R56, R57)', () => {
+    /** BIG with `id`'s done state set to `done`, as the caller's tick would. */
+    const bigWith = (id: string, done: boolean) => [
+      { ...BIG[0], children: BIG[0].children.map((c) => (c.id === id ? { ...c, done } : c)) },
+    ];
+    const tick = (id: string) =>
+      fireEvent.click(screen.getByRole('checkbox', { name: `Mark step ${id} done` }));
+
+    it('should keep a step ticked in the window drawn, struck through, and let the next open row in', () => {
+      const { redraw, onToggleDone } = renderGrid({ groups: BIG, milestoneHref: href });
+
+      tick('s0');
+      expect(onToggleDone).toHaveBeenCalledWith('s0');
+      redraw({ groups: bigWith('s0', true) });
+
+      expect(stepTexts()).toEqual(['s0', 's3', 's6', 's9', 's12', 's15'].map((id) => `step ${id}`));
+      expect(screen.getByText('step s0')).toHaveClass('line-through');
+      expect(moreLink()).toHaveTextContent('+2 more →');
+      // s0 is drawn, so the done line does not count it twice (R53).
+      expect(doneLink()).toHaveTextContent('✓ 14 done');
+    });
+
+    it('should keep a step drawn, as an open row, when it is unticked again or its tick fails', () => {
+      const { redraw } = renderGrid({ groups: BIG, milestoneHref: href });
+      tick('s0');
+      redraw({ groups: bigWith('s0', true) });
+      // Unticked, or the tick failed and reverted: the caller's state is back
+      // where it began, and nothing that joined the card leaves it.
+      tick('s0');
+      redraw({ groups: BIG });
+
+      expect(stepTexts()).toEqual(['s0', 's3', 's6', 's9', 's12', 's15'].map((id) => `step ${id}`));
+      expect(screen.getByRole('checkbox', { name: 'Mark step s0 done' })).not.toBeChecked();
+      expect(screen.getByText('step s0')).not.toHaveClass('line-through');
+      expect(moreLink()).toHaveTextContent('+2 more →');
+      expect(doneLink()).toHaveTextContent('✓ 14 done');
+    });
+
+    it('should keep a step the caller marks as arriving: an add or a copy, even mid-window', () => {
+      // A copy of s3 lands right after it, as Duplicate places it; the card's
+      // composer and the new-milestone composer append theirs. All arrive the
+      // same way, flagged for a moment in `arriving`.
+      const copy = mk('s3c', 'step s3c', { parentId: 'm' });
+      const children = [...BIG[0].children];
+      children.splice(children.findIndex((c) => c.id === 's3') + 1, 0, copy);
+      const withCopy = [{ ...BIG[0], children }];
+      const { redraw } = renderGrid({ groups: BIG, milestoneHref: href });
+
+      redraw({ groups: withCopy, arriving: { s3c: true } });
+      redraw({ groups: withCopy, arriving: { s3c: false } });
+
+      expect(stepTexts()).toEqual(
+        ['s0', 's3', 's3c', 's6', 's9', 's12'].map((id) => `step ${id}`)
+      );
+      expect(moreLink()).toHaveTextContent('+3 more →');
+    });
+
+    it('should remember kept steps across pages, and forget them when the grid remounts', () => {
+      // s0 ticked, and an open step appended during the visit (it arrives).
+      const ticked = bigWith('s0', true)[0];
+      const visited = [
+        { ...ticked, children: [...ticked.children, mk('sx', 'step sx', { parentId: 'm' })] },
+      ];
+      const { redraw, unmount } = renderGrid({ groups: BIG, milestoneHref: href });
+      tick('s0');
+      redraw({ groups: bigWith('s0', true) });
+      redraw({ groups: visited, arriving: { sx: true } });
+      redraw({ groups: visited, arriving: { sx: false } });
+
+      // Paging: another page's groups, then this one again, on the same grid.
+      redraw({ groups: GROUPS });
+      redraw({ groups: visited });
+      expect(stepTexts()).toContain('step s0');
+      expect(stepTexts()).toContain('step sx');
+      expect(doneLink()).toHaveTextContent('✓ 14 done');
+      expect(moreLink()).toHaveTextContent('+2 more →');
+
+      // Reload, or list view and back: a new grid, which keeps nothing, the
+      // arrived open step included: it hides behind "+N more" again.
+      unmount();
+      renderGrid({ groups: visited, milestoneHref: href });
+      expect(stepTexts()).toEqual(['s3', 's6', 's9', 's12', 's15'].map((id) => `step ${id}`));
+      expect(doneLink()).toHaveTextContent('✓ 15 done');
+      expect(moreLink()).toHaveTextContent('+3 more →');
+    });
+
+    it('should not keep a step moved with Move down: it can leave the card (R61)', () => {
+      const open = (ids: string[]) => milestone(ids.map((id): [string, boolean] => [id, false]));
+      const onMoveDown = vi.fn();
+      const { redraw } = renderGrid({
+        groups: open(['o0', 'o1', 'o2', 'o3', 'o4', 'o5', 'o6']),
+        milestoneHref: href,
+        moveProps: vi.fn((id: string) => (id === 'o4' ? { onMoveDown } : {})),
+      });
+      chooseAction('step o4', 'Move down');
+      expect(onMoveDown).toHaveBeenCalled();
+
+      // The caller swaps the window's last row with the hidden o5 below it.
+      redraw({ groups: open(['o0', 'o1', 'o2', 'o3', 'o5', 'o4', 'o6']) });
+
+      expect(stepTexts()).toEqual(['o0', 'o1', 'o2', 'o3', 'o5'].map((id) => `step ${id}`));
+      expect(moreLink()).toHaveTextContent('+2 more →');
+    });
   });
 });

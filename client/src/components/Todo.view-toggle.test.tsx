@@ -103,8 +103,14 @@ describe('Todo list / blocks toggle', () => {
     const card = document.querySelector(
       '[data-checklist-card="P0"]'
     ) as HTMLElement;
-    expect(within(card).getByText('item C0')).toBeTruthy();
+    // C0 is done, so the bounded milestone card folds it into its own done
+    // line rather than drawing it (FS-FSFEC R53): still inside P0's card, and
+    // nowhere else as a card of its own.
+    expect(
+      within(card).getByRole('link', { name: '1 done step: open item P0' })
+    ).toHaveTextContent('✓ 1 done');
     expect(within(card).getByText('1/1')).toBeTruthy();
+    expect(document.querySelector('[data-checklist-card="C0"]')).toBeNull();
   });
 
   it('should remember the view for the next visit', async () => {

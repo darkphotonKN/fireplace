@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
@@ -350,5 +350,42 @@ describe('Todo new-milestone composer', () => {
 
     expect(composerState()).toBe('resting');
     expect(traced()).toEqual([]);
+  });
+});
+
+describe('Todo bounded card: a step added on the card stays drawn (FS-FSFEC R56)', () => {
+  beforeEach(() => {
+    createChecklistItem.mockImplementation(echoCreate);
+    // Faked so the one-second arrival flag can be run out without waiting it.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** A milestone P0 with exactly five open steps: a full window. */
+  const fullCard = () => [
+    item('P0'),
+    ...['S1', 'S2', 'S3', 'S4', 'S5'].map((id) => item(id, { parentId: 'P0' })),
+  ];
+  const moreLink = () =>
+    within(card('P0')!).queryByRole('link', { name: /more steps?: open/ });
+
+  it("should draw a step added by the card's composer to a full card, past its arrival, with no \"+N more\"", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await renderTodo(fullCard());
+    expect(moreLink()).toBeNull();
+
+    await user.click(within(card('P0')!).getByRole('button', { name: 'add step' }));
+    await user.type(
+      within(card('P0')!).getByRole('textbox', { name: 'Add a step to item P0' }),
+      'Sixth step{Enter}'
+    );
+    expect(within(card('P0')!).getByText('Sixth step')).toBeTruthy();
+
+    // Past the second the arrival flag lasts: kept, not merely arriving.
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(within(card('P0')!).getByText('Sixth step')).toBeTruthy();
+    expect(within(card('P0')!).getByText('item S5')).toBeTruthy();
+    expect(moreLink()).toBeNull();
   });
 });

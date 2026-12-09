@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import {
   api,
   item as baseItem,
@@ -120,6 +120,8 @@ describe('Todo duplicate from a list row (FS-F6AEE R14–R18)', () => {
 });
 
 describe('Todo duplicate from the grid (FS-F6AEE R14, R16, R17)', () => {
+  afterEach(() => vi.useRealTimers());
+
   /** The cards on screen, left to right, by item id. */
   const cardIds = () =>
     Array.from(document.querySelectorAll('[data-checklist-card]')).map((el) =>
@@ -182,5 +184,30 @@ describe('Todo duplicate from the grid (FS-F6AEE R14, R16, R17)', () => {
     await screen.findByText('Failed to duplicate item. Please try again.');
     expect(cardIds()).toEqual(['t1', 't2']);
     expect(stepIds('t1')).toEqual(['c1', 'c2']);
+  });
+
+  it('should keep a duplicated step drawn on a bounded card, past its arrival, "+N more" unchanged (FS-FSFEC R56)', async () => {
+    duplicateChecklistItem.mockResolvedValue([item('Dc', 't1')]);
+    // Six open steps: the window holds five, and c6 is one more.
+    const steps = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'];
+    await renderGrid([item('t1'), ...steps.map((id) => item(id, 't1'))]);
+    const card = document.querySelector('[data-checklist-card="t1"]') as HTMLElement;
+    const moreLink = () => within(card).getByRole('link', { name: /more steps?: open/ });
+    /** The card's drawn step rows, by item id; the "+N more" line is no step. */
+    const drawn = () =>
+      Array.from(card.querySelectorAll('li'))
+        .map((li) => li.textContent!.match(/item (\w+)/)?.[1])
+        .filter(Boolean);
+    expect(moreLink()).toHaveTextContent('+1 more →');
+
+    // Faked so the one-second arrival flag can be run out without waiting it.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    duplicate('c1');
+    await screen.findByText('item Dc');
+    // Past the second the arrival flag lasts: kept, not merely arriving.
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(drawn()).toEqual(['c1', 'Dc', 'c2', 'c3', 'c4', 'c5']);
+    expect(moreLink()).toHaveTextContent('+1 more →');
   });
 });
