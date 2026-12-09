@@ -45,7 +45,8 @@ type Tick struct {
 // On a learning plan a new tick also moves the item's revision ladder (R42,
 // R43): it completes the rung due, or starts the ladder on the item's first
 // tick ever, and schedules the next rung. A repeated tick moves nothing (R27)
-// on a ladder its first tick already moved. The tick and the ladder are
+// on a ladder its first tick already moved; one over a carried tick neither
+// reads nor writes the ladder, and the tick stays carried (FS-KK5FT R21). The tick and the ladder are
 // separate writes: a ladder write that fails after the tick is stored is
 // returned as an error, the tick stays, and ticking again repairs the ladder.
 //
@@ -70,13 +71,16 @@ func (s *Service) TickEntry(ctx context.Context, entryID, userID uuid.UUID, item
 	if err != nil {
 		return Entry{}, err
 	}
-	if _, err := s.store.Tick(ctx, Tick{Key: p.Key, ItemID: target, EntryID: e.ID, DrawID: p.DrawID, Bind: bind}); err != nil {
+	created, carried, err := s.store.Tick(ctx, Tick{Key: p.Key, ItemID: target, EntryID: e.ID, DrawID: p.DrawID, Bind: bind})
+	if err != nil {
 		return Entry{}, fmt.Errorf("dayplan: tick: %w", err)
 	}
 	// The ladder moves on a repeated tick too: a retry after a ladder write
 	// failed must still repair it. onTick on a ladder the tick already moved
-	// changes nothing, and ApplyLadder's writes are conditional.
-	if profile.learning() {
+	// changes nothing, and ApplyLadder's writes are conditional. A carried
+	// tick moved nothing and never does, so ticking over one skips the
+	// climb (FS-KK5FT D6, R21).
+	if profile.learning() && (created || !carried) {
 		if err := s.climbLadder(ctx, p.Key, target); err != nil {
 			return Entry{}, err
 		}
@@ -95,7 +99,8 @@ func (s *Service) TickEntry(ctx context.Context, entryID, userID uuid.UUID, item
 
 // UntickEntry removes the day tick of entry entryID for its plan date (R29)
 // and undoes what that tick did to the item's revision ladder (R46, D5): the
-// rung it completed is reopened and the rung it scheduled removed. An entry
+// rung it completed is reopened and the rung it scheduled removed. A carried
+// tick is only removed: it did nothing to the ladder (FS-KK5FT R22). An entry
 // with no tick, including an unbound new step, succeeds and changes nothing,
 // except that a ladder an earlier untick failed to undo is undone now.
 // Refusals are TickEntry's ErrEntryNotFound and date window.
@@ -110,8 +115,14 @@ func (s *Service) UntickEntry(ctx context.Context, entryID, userID uuid.UUID) er
 	if e.ItemID == nil {
 		return nil
 	}
-	if _, err := s.store.Untick(ctx, p.Key, *e.ItemID); err != nil {
+	removed, carried, err := s.store.Untick(ctx, p.Key, *e.ItemID)
+	if err != nil {
 		return fmt.Errorf("dayplan: untick: %w", err)
+	}
+	// A carried tick moved nothing on the ladder, so removing it takes
+	// nothing back (FS-KK5FT D6, R22).
+	if removed && carried {
+		return nil
 	}
 	// Undone whether or not a tick was removed just now: a retry after the
 	// undo failed finds the tick gone and must still take the rungs back.

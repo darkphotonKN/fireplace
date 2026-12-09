@@ -18,7 +18,7 @@ import (
 func newDBService(db *sqlx.DB, plans PlanReader, gen Generator, refreshes guided.RefreshCounter) *Service {
 	repo := NewRepository(db)
 	return NewService(plans, gen, guided.NewSnippetSource(guided.NoRetrieval{}, noMemory{}),
-		Stores{DayPlans: repo, Revisions: repo, Settings: repo, Refreshes: refreshes, Custom: repo})
+		Stores{DayPlans: repo, Revisions: repo, Settings: repo, Resets: repo, Refreshes: refreshes, Custom: repo})
 }
 
 // Plan my day's redraws are capped by the Postgres refresh counter: the key's

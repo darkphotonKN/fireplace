@@ -408,3 +408,82 @@ func TestTickEntry_ACustomEntrysTickIsSharedWithTheGeneratedPlan(t *testing.T) {
 		t.Fatalf("ticks = %v, want none", ticks)
 	}
 }
+
+// FS-KK5FT R20–R23: a carried tick never moves the revision ladder, whether
+// ticked over or unticked; a fresh tick after it is an ordinary one.
+
+// carriedBFS carries yesterday's plan, its BFS entry ticked, onto today with
+// the reset off, and returns today's carried BFS entry. BFS's ladder holds
+// rungs.
+func carriedBFS(t *testing.T, f *fixture, tf treeFixture, rungs ...rung) Entry {
+	t.Helper()
+	f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "Solve 3 BFS problems")}}}, tf.bfs)
+	f.store.rungs[ladderKey{f.planID, f.userID, tf.bfs}] = rungs
+	f.resetOff()
+	p, err := f.getDayPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := entryFor(t, p, tf.bfs, "")
+	if !e.Ticked {
+		t.Fatal("the carried entry is not ticked")
+	}
+	return e
+}
+
+func TestTickEntry_TickingOverACarriedTickLeavesItAndTheLadderAndAFreshTickMovesIt(t *testing.T) {
+	tf := newTreeFixture()
+	f := newFixture(tf.items())
+	yesterday, today := f.daysAgo(1).Date, f.key().Date
+	open := rung{Rung: 1, ScheduledOn: yesterday, DueOn: today}
+	e := carriedBFS(t, f, tf, open)
+
+	got, err := f.tick(e.ID, nil)
+	if err != nil || !got.Ticked || got.ID != e.ID {
+		t.Fatalf("TickEntry = %+v, %v; want the carried entry, ticked", got, err)
+	}
+	if rungs := f.store.rungsOf(f.planID, f.userID, tf.bfs); len(rungs) != 1 || rungs[0] != open {
+		t.Fatalf("rungs = %+v; ticking over a carried tick moved the ladder", rungs)
+	}
+	if !f.store.carried[f.key()][tf.bfs] {
+		t.Fatal("ticking over a carried tick cleared its carried mark")
+	}
+
+	if err := f.svc.UntickEntry(context.Background(), e.ID, f.userID); err != nil {
+		t.Fatalf("UntickEntry: %v", err)
+	}
+	if len(f.store.ticksFor(f.key())) != 0 {
+		t.Fatal("unticking the carried tick left it")
+	}
+	if rungs := f.store.rungsOf(f.planID, f.userID, tf.bfs); len(rungs) != 1 || rungs[0] != open {
+		t.Fatalf("rungs = %+v; unticking a carried tick moved the ladder", rungs)
+	}
+
+	if _, err := f.tick(e.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	rungs := f.store.rungsOf(f.planID, f.userID, tf.bfs)
+	if len(rungs) != 2 || rungs[0].CompletedOn == nil || !rungs[0].CompletedOn.Equal(today) || rungs[1].Rung != 2 {
+		t.Fatalf("rungs = %+v; a fresh tick after the carried one must complete revision 1 and schedule 2", rungs)
+	}
+}
+
+// R22: whatever the ladder holds for the date, unticking a carried tick
+// neither reads nor writes it.
+func TestUntickEntry_UntickingACarriedTickNeverUndoesTheLadder(t *testing.T) {
+	tf := newTreeFixture()
+	f := newFixture(tf.items())
+	today := f.key().Date
+	completed := rung{Rung: 1, ScheduledOn: f.daysAgo(1).Date, DueOn: today, CompletedOn: &today}
+	scheduled := rung{Rung: 2, ScheduledOn: today, DueOn: today.AddDate(0, 0, 3)}
+	e := carriedBFS(t, f, tf, completed, scheduled)
+
+	if err := f.svc.UntickEntry(context.Background(), e.ID, f.userID); err != nil {
+		t.Fatalf("UntickEntry: %v", err)
+	}
+
+	rungs := f.store.rungsOf(f.planID, f.userID, tf.bfs)
+	if len(rungs) != 2 || rungs[0].CompletedOn == nil || rungs[1] != scheduled {
+		t.Fatalf("rungs = %+v; unticking a carried tick reopened or removed a rung", rungs)
+	}
+}

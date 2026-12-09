@@ -13,7 +13,8 @@ import (
 // the generated one, built an item at a time from the plan's pickable items.
 // Nothing here draws: no model call, no rules draw, no refresh counter, no
 // ledger, no day plan setting, and the generated plan's stored draw is never
-// read or written (R15, ADR-0019).
+// read or written (R15, ADR-0019). Only the read reads the daily reset, to
+// decide a carry forward (FS-KK5FT B1).
 
 var (
 	// ErrCustomDayPlanFull: the custom day plan already holds
@@ -47,8 +48,10 @@ type CustomStore interface {
 
 // GetCustomDayPlan returns the caller's custom plan for (plan, date): planned
 // with its entries in order, or not_planned with none when nothing was ever
-// added for the date (FS-QVWTD R14). date is YYYY-MM-DD within the date rule
-// (D9); a plan the caller cannot access is NotFound from plan-service.
+// added for the date (FS-QVWTD R14). With the caller's daily reset off, a key
+// with no custom plan first carries the latest earlier one forward (FS-KK5FT
+// B1, R8). date is YYYY-MM-DD within the date rule (D9); a plan the caller
+// cannot access is NotFound from plan-service.
 func (s *Service) GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (CustomDayPlan, error) {
 	key, profile, err := s.customKey(ctx, planID, userID, date)
 	if err != nil {
@@ -57,6 +60,11 @@ func (s *Service) GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID
 	p, ok, err := s.custom.FindCustom(ctx, key)
 	if err != nil {
 		return CustomDayPlan{}, fmt.Errorf("dayplan: load custom: %w", err)
+	}
+	if !ok {
+		if p, ok, err = s.findCarriedCustom(ctx, key); err != nil {
+			return CustomDayPlan{}, err
+		}
 	}
 	if !ok {
 		p = CustomDayPlan{Key: key}

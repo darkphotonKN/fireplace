@@ -27,6 +27,7 @@ const (
 	InsightsService_UntickDayPlanEntry_FullMethodName       = "/insights.InsightsService/UntickDayPlanEntry"
 	InsightsService_SetItemRevisions_FullMethodName         = "/insights.InsightsService/SetItemRevisions"
 	InsightsService_SetDayPlanSettings_FullMethodName       = "/insights.InsightsService/SetDayPlanSettings"
+	InsightsService_SetDayPlanReset_FullMethodName          = "/insights.InsightsService/SetDayPlanReset"
 	InsightsService_SummarizeNote_FullMethodName            = "/insights.InsightsService/SummarizeNote"
 	InsightsService_GetCustomDayPlan_FullMethodName         = "/insights.InsightsService/GetCustomDayPlan"
 	InsightsService_AddCustomDayPlanEntry_FullMethodName    = "/insights.InsightsService/AddCustomDayPlanEntry"
@@ -55,8 +56,10 @@ type InsightsServiceClient interface {
 	SuggestVideos(ctx context.Context, in *SuggestVideosRequest, opts ...grpc.CallOption) (*SuggestVideosResponse, error)
 	// GetDayPlan returns the stored day plan for (plan, user, date), or status
 	// "not_planned" with no groups when none is stored (FS-02JBZ R14). It never
-	// calls the model, never draws by rules and never copies another date's
-	// plan forward. A date more than one day from the server's UTC date is
+	// calls the model and never draws by rules. With the caller's daily reset
+	// off, a date with no generated plan first carries the latest earlier one
+	// forward, entries and ticks, and serves it like any stored plan (FS-KK5FT
+	// R8-R19). A date more than one day from the server's UTC date is
 	// InvalidArgument with ErrorInfo reason BRIEF_DATE_OUT_OF_RANGE.
 	GetDayPlan(ctx context.Context, in *GetDayPlanRequest, opts ...grpc.CallOption) (*GetDayPlanResponse, error)
 	// PlanMyDay draws or redraws the day plan for (plan, user, date) and returns
@@ -104,6 +107,16 @@ type InsightsServiceClient interface {
 	// Refusals: daily_minutes off the range or step is InvalidArgument; a plan
 	// the caller cannot access is NotFound.
 	SetDayPlanSettings(ctx context.Context, in *SetDayPlanSettingsRequest, opts ...grpc.CallOption) (*SetDayPlanSettingsResponse, error)
+	// SetDayPlanReset saves the caller's daily reset for a plan (FS-KK5FT
+	// R3-R5), shared by the generated and the custom day plan, and returns the
+	// caller's whole DayPlanSettings: the hours as stored and the reset as
+	// saved. enabled and hour are both taken as sent; hour, a whole local hour
+	// 0-12 (12am-12pm), is kept while off. A later save replaces an earlier
+	// one. It never draws and never carries: nothing is written but the reset,
+	// so asked is unchanged, and it applies from the next read. Refusals: an
+	// hour outside 0-12 is InvalidArgument; a plan the caller cannot access is
+	// NotFound.
+	SetDayPlanReset(ctx context.Context, in *SetDayPlanResetRequest, opts ...grpc.CallOption) (*SetDayPlanResetResponse, error)
 	// SummarizeNote writes one plain paragraph of at most 280 characters
 	// summarizing a note's body, and returns it (FS-PGG2N R38-R44). It stores
 	// nothing, writes nothing to plan-service and publishes no event: saving the
@@ -120,7 +133,8 @@ type InsightsServiceClient interface {
 	// GetCustomDayPlan returns the caller's custom day plan for (plan, date):
 	// status "planned" with its entries in order, or "not_planned" with none
 	// when nothing was ever added for the date (FS-QVWTD R14). It never calls
-	// the model. Refusals: a date more than one day from the server's UTC date
+	// the model. With the caller's daily reset off, a date with no custom plan
+	// first carries the latest earlier one forward (FS-KK5FT B1). Refusals: a date more than one day from the server's UTC date
 	// is InvalidArgument with ErrorInfo reason BRIEF_DATE_OUT_OF_RANGE; a plan
 	// the caller cannot access is NotFound.
 	GetCustomDayPlan(ctx context.Context, in *GetCustomDayPlanRequest, opts ...grpc.CallOption) (*GetCustomDayPlanResponse, error)
@@ -239,6 +253,16 @@ func (c *insightsServiceClient) SetDayPlanSettings(ctx context.Context, in *SetD
 	return out, nil
 }
 
+func (c *insightsServiceClient) SetDayPlanReset(ctx context.Context, in *SetDayPlanResetRequest, opts ...grpc.CallOption) (*SetDayPlanResetResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetDayPlanResetResponse)
+	err := c.cc.Invoke(ctx, InsightsService_SetDayPlanReset_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *insightsServiceClient) SummarizeNote(ctx context.Context, in *SummarizeNoteRequest, opts ...grpc.CallOption) (*SummarizeNoteResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SummarizeNoteResponse)
@@ -310,8 +334,10 @@ type InsightsServiceServer interface {
 	SuggestVideos(context.Context, *SuggestVideosRequest) (*SuggestVideosResponse, error)
 	// GetDayPlan returns the stored day plan for (plan, user, date), or status
 	// "not_planned" with no groups when none is stored (FS-02JBZ R14). It never
-	// calls the model, never draws by rules and never copies another date's
-	// plan forward. A date more than one day from the server's UTC date is
+	// calls the model and never draws by rules. With the caller's daily reset
+	// off, a date with no generated plan first carries the latest earlier one
+	// forward, entries and ticks, and serves it like any stored plan (FS-KK5FT
+	// R8-R19). A date more than one day from the server's UTC date is
 	// InvalidArgument with ErrorInfo reason BRIEF_DATE_OUT_OF_RANGE.
 	GetDayPlan(context.Context, *GetDayPlanRequest) (*GetDayPlanResponse, error)
 	// PlanMyDay draws or redraws the day plan for (plan, user, date) and returns
@@ -359,6 +385,16 @@ type InsightsServiceServer interface {
 	// Refusals: daily_minutes off the range or step is InvalidArgument; a plan
 	// the caller cannot access is NotFound.
 	SetDayPlanSettings(context.Context, *SetDayPlanSettingsRequest) (*SetDayPlanSettingsResponse, error)
+	// SetDayPlanReset saves the caller's daily reset for a plan (FS-KK5FT
+	// R3-R5), shared by the generated and the custom day plan, and returns the
+	// caller's whole DayPlanSettings: the hours as stored and the reset as
+	// saved. enabled and hour are both taken as sent; hour, a whole local hour
+	// 0-12 (12am-12pm), is kept while off. A later save replaces an earlier
+	// one. It never draws and never carries: nothing is written but the reset,
+	// so asked is unchanged, and it applies from the next read. Refusals: an
+	// hour outside 0-12 is InvalidArgument; a plan the caller cannot access is
+	// NotFound.
+	SetDayPlanReset(context.Context, *SetDayPlanResetRequest) (*SetDayPlanResetResponse, error)
 	// SummarizeNote writes one plain paragraph of at most 280 characters
 	// summarizing a note's body, and returns it (FS-PGG2N R38-R44). It stores
 	// nothing, writes nothing to plan-service and publishes no event: saving the
@@ -375,7 +411,8 @@ type InsightsServiceServer interface {
 	// GetCustomDayPlan returns the caller's custom day plan for (plan, date):
 	// status "planned" with its entries in order, or "not_planned" with none
 	// when nothing was ever added for the date (FS-QVWTD R14). It never calls
-	// the model. Refusals: a date more than one day from the server's UTC date
+	// the model. With the caller's daily reset off, a date with no custom plan
+	// first carries the latest earlier one forward (FS-KK5FT B1). Refusals: a date more than one day from the server's UTC date
 	// is InvalidArgument with ErrorInfo reason BRIEF_DATE_OUT_OF_RANGE; a plan
 	// the caller cannot access is NotFound.
 	GetCustomDayPlan(context.Context, *GetCustomDayPlanRequest) (*GetCustomDayPlanResponse, error)
@@ -437,6 +474,9 @@ func (UnimplementedInsightsServiceServer) SetItemRevisions(context.Context, *Set
 }
 func (UnimplementedInsightsServiceServer) SetDayPlanSettings(context.Context, *SetDayPlanSettingsRequest) (*SetDayPlanSettingsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetDayPlanSettings not implemented")
+}
+func (UnimplementedInsightsServiceServer) SetDayPlanReset(context.Context, *SetDayPlanResetRequest) (*SetDayPlanResetResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetDayPlanReset not implemented")
 }
 func (UnimplementedInsightsServiceServer) SummarizeNote(context.Context, *SummarizeNoteRequest) (*SummarizeNoteResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SummarizeNote not implemented")
@@ -618,6 +658,24 @@ func _InsightsService_SetDayPlanSettings_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InsightsService_SetDayPlanReset_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetDayPlanResetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).SetDayPlanReset(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_SetDayPlanReset_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).SetDayPlanReset(ctx, req.(*SetDayPlanResetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _InsightsService_SummarizeNote_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SummarizeNoteRequest)
 	if err := dec(in); err != nil {
@@ -746,6 +804,10 @@ var InsightsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetDayPlanSettings",
 			Handler:    _InsightsService_SetDayPlanSettings_Handler,
+		},
+		{
+			MethodName: "SetDayPlanReset",
+			Handler:    _InsightsService_SetDayPlanReset_Handler,
 		},
 		{
 			MethodName: "SummarizeNote",

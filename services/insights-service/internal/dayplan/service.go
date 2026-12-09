@@ -57,17 +57,26 @@ type Store interface {
 	// Tick records t in one step, binding the entry first when t.Bind is set,
 	// and moves the key's tick version (DrawRef) on both of its plans
 	// (FS-QVWTD R7). created is false when the item was already ticked for the
-	// date (R27). A bind that finds the entry no longer an unbound new step of
-	// the key's draw, or the item already bound to another entry of it, fails
-	// with ErrEntryNotTickable.
-	Tick(ctx context.Context, t Tick) (created bool, err error)
+	// date (R27), and carried then says that tick is a carried one, left as
+	// it is (FS-KK5FT R21). A bind that finds the entry no longer an unbound
+	// new step of the key's draw, or the item already bound to another entry
+	// of it, fails with ErrEntryNotTickable.
+	Tick(ctx context.Context, t Tick) (created, carried bool, err error)
 	// Untick removes the day tick on item for key, in one step with moving
-	// the key's tick version; removed is false when there was none (R29).
-	Untick(ctx context.Context, key guided.DayKey, itemID uuid.UUID) (removed bool, err error)
+	// the key's tick version; removed is false when there was none (R29), and
+	// carried says the removed tick was a carried one (FS-KK5FT R22).
+	Untick(ctx context.Context, key guided.DayKey, itemID uuid.UUID) (removed, carried bool, err error)
+
+	// CarryForward copies the user's latest stored plan of kind dated before
+	// key's date to key, in one step, if key holds no plan of kind (FS-KK5FT
+	// R9–R14): see carry.go. carried is false when nothing earlier is stored
+	// or key already holds one, and then nothing is written.
+	CarryForward(ctx context.Context, key guided.DayKey, kind Kind) (carried bool, err error)
 }
 
-// Service serves day plans: GetDayPlan only reads; PlanMyDay is the one
-// operation that draws (D7).
+// Service serves day plans: GetDayPlan only reads, but for a carry forward
+// with the daily reset off (FS-KK5FT A1); PlanMyDay is the one operation that
+// draws (D7).
 type Service struct {
 	plans     PlanReader
 	gen       Generator
@@ -75,6 +84,7 @@ type Service struct {
 	store     Store
 	revisions RevisionStore
 	settings  SettingsStore
+	resets    ResetStore
 	refreshes guided.RefreshCounter
 	custom    CustomStore
 	now       func() time.Time
@@ -87,6 +97,7 @@ type Stores struct {
 	DayPlans  Store
 	Revisions RevisionStore
 	Settings  SettingsStore
+	Resets    ResetStore
 	Refreshes guided.RefreshCounter
 	Custom    CustomStore
 }
@@ -94,16 +105,18 @@ type Stores struct {
 func NewService(plans PlanReader, gen Generator, snippets guided.SnippetSource, stores Stores) *Service {
 	return &Service{
 		plans: plans, gen: gen, snippets: snippets,
-		store: stores.DayPlans, revisions: stores.Revisions, settings: stores.Settings, refreshes: stores.Refreshes,
+		store: stores.DayPlans, revisions: stores.Revisions, settings: stores.Settings, resets: stores.Resets, refreshes: stores.Refreshes,
 		custom: stores.Custom,
 		now:    time.Now,
 	}
 }
 
 // GetDayPlan returns the stored day plan for (plan, user, date), or the
-// not_planned state when there is none (R14). It never calls the model, never
-// draws by rules and never copies another date's plan forward (ADR-0019).
-// date is YYYY-MM-DD, within one day of the server's UTC date (R22).
+// not_planned state when there is none (R14). It never calls the model and
+// never draws by rules (ADR-0019). With the caller's daily reset off, a key
+// with no generated plan first carries the latest earlier one forward
+// (FS-KK5FT A1, R8); with it on, nothing is ever copied. date is YYYY-MM-DD,
+// within one day of the server's UTC date (R22).
 //
 // A stored plan with existing_item entries also reads the plan's type, since
 // only a learning plan's entries carry the revisions switch (R49).
@@ -115,6 +128,11 @@ func (s *Service) GetDayPlan(ctx context.Context, planID, userID uuid.UUID, date
 	p, ok, err := s.store.Find(ctx, key)
 	if err != nil {
 		return DayPlan{}, fmt.Errorf("dayplan: load: %w", err)
+	}
+	if !ok {
+		if p, ok, err = s.findCarried(ctx, key); err != nil {
+			return DayPlan{}, err
+		}
 	}
 	if !ok {
 		return s.present(ctx, DayPlan{Key: key}, false)
@@ -425,7 +443,8 @@ func (s *Service) returnRefresh(ctx context.Context, key guided.DayKey) {
 // present fills what is derived rather than stored: refreshesRemaining comes
 // from the refresh counter (R19), revisionsEnabled from the revisions
 // switches when the plan is a learning plan (R49), settings from the user's
-// day plan setting for the plan (R101), and groups are never nil.
+// day plan setting and daily reset for the plan (R101, FS-KK5FT R6), and
+// groups are never nil.
 func (s *Service) present(ctx context.Context, p DayPlan, learning bool) (DayPlan, error) {
 	if p.Groups == nil {
 		p.Groups = []Group{}
@@ -439,8 +458,8 @@ func (s *Service) present(ctx context.Context, p DayPlan, learning bool) (DayPla
 		return DayPlan{}, fmt.Errorf("dayplan: refreshes remaining: %w", err)
 	}
 	p.RefreshesRemaining = left
-	if p.Settings, err = s.settings.DayPlanSettings(ctx, p.Key.PlanID, p.Key.UserID); err != nil {
-		return DayPlan{}, fmt.Errorf("dayplan: settings: %w", err)
+	if p.Settings, err = s.dayPlanSettings(ctx, p.Key.PlanID, p.Key.UserID); err != nil {
+		return DayPlan{}, err
 	}
 	return p, nil
 }

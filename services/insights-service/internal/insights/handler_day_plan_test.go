@@ -36,6 +36,8 @@ type fakeDayPlans struct {
 	settings    dayplan.Settings
 	gotMinutes  *int
 	setSettings bool
+	gotReset    dayplan.Reset
+	setReset    bool
 
 	custom   dayplan.CustomDayPlan
 	pickable []dayplan.PickableItem
@@ -604,5 +606,102 @@ func TestHandlerCustomDayPlan_MapsErrors(t *testing.T) {
 	bad := &pb.AddCustomDayPlanEntryRequest{PlanId: id, UserId: uuid.NewString(), Date: "2026-10-25", ItemId: "nope"}
 	if _, err := NewHandler(nil, &fakeDayPlans{}, nil).AddCustomDayPlanEntry(ctx, bad); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("malformed item id: code = %s, want InvalidArgument", status.Code(err))
+	}
+}
+
+func (f *fakeDayPlans) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (dayplan.Settings, error) {
+	f.gotPlan, f.gotUser, f.gotReset, f.setReset = planID, userID, dayplan.Reset{Enabled: enabled, Hour: hour}, true
+	return f.settings, f.err
+}
+
+// FS-KK5FT R6, R29: the reset is filled on every DayPlanSettings the handler
+// maps, the hours save's response included.
+func TestHandlerDayPlan_MapsTheResetOnEverySetting(t *testing.T) {
+	key := guided.DayKey{PlanID: uuid.New(), UserID: uuid.New(), Date: time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC)}
+	for _, reset := range []dayplan.Reset{dayplan.DefaultReset, {Enabled: false, Hour: 7}} {
+		settings := dayplan.Settings{Asked: true, Reset: reset}
+		plans := &fakeDayPlans{plan: dayplan.DayPlan{Key: key, Groups: []dayplan.Group{}, Settings: settings}, settings: settings}
+		h := NewHandler(nil, plans, nil)
+		planID, userID := key.PlanID.String(), key.UserID.String()
+
+		get, err := h.GetDayPlan(context.Background(), &pb.GetDayPlanRequest{PlanId: planID, UserId: userID, Date: "2026-10-25"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		draw, err := h.PlanMyDay(context.Background(), &pb.PlanMyDayRequest{PlanId: planID, UserId: userID, Date: "2026-10-25"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hours, err := h.SetDayPlanSettings(context.Background(), &pb.SetDayPlanSettingsRequest{PlanId: planID, UserId: userID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for op, s := range map[string]*pb.DayPlanSettings{
+			"GetDayPlan": get.GetDayPlan().GetSettings(), "PlanMyDay": draw.GetDayPlan().GetSettings(), "SetDayPlanSettings": hours.GetSettings(),
+		} {
+			if s.GetResetEnabled() != reset.Enabled || s.GetResetHour() != int32(reset.Hour) {
+				t.Fatalf("%s: reset %v at %d, want %+v", op, s.GetResetEnabled(), s.GetResetHour(), reset)
+			}
+		}
+	}
+}
+
+func TestHandlerSetDayPlanReset_ForwardsTheCallAndMapsTheWholeSetting(t *testing.T) {
+	planID, userID := uuid.New(), uuid.New()
+	saved := dayplan.Settings{Asked: true, DailyMinutes: ptrTo(120), Reset: dayplan.Reset{Enabled: false, Hour: 4}}
+	plans := &fakeDayPlans{settings: saved}
+
+	resp, err := NewHandler(nil, plans, nil).SetDayPlanReset(context.Background(), &pb.SetDayPlanResetRequest{
+		PlanId: planID.String(), UserId: userID.String(), Enabled: false, Hour: 4,
+	})
+
+	if err != nil || !plans.setReset || plans.gotPlan != planID || plans.gotUser != userID || plans.gotReset != saved.Reset {
+		t.Fatalf("err %v; service called %v with plan %s user %s reset %+v", err, plans.setReset, plans.gotPlan, plans.gotUser, plans.gotReset)
+	}
+	s := resp.GetSettings()
+	if !s.GetAsked() || !equalInt32(s.DailyMinutes, ptrTo(int32(120))) || s.GetResetEnabled() || s.GetResetHour() != 4 {
+		t.Fatalf("settings = %v, want the hours and the reset off at 4", s)
+	}
+}
+
+func TestHandlerSetDayPlanReset_MapsErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		svcErr   error
+		req      func(*pb.SetDayPlanResetRequest)
+		wantCode codes.Code
+	}{
+		{"reset hour invalid", fmt.Errorf("x: %w", dayplan.ErrResetHourInvalid), nil, codes.InvalidArgument},
+		{"plan not accessible", fmt.Errorf("x: %w", commonconstants.ErrNotFound), nil, codes.NotFound},
+		{"malformed plan id", nil, func(r *pb.SetDayPlanResetRequest) { r.PlanId = "nope" }, codes.InvalidArgument},
+		{"malformed user id", nil, func(r *pb.SetDayPlanResetRequest) { r.UserId = "nope" }, codes.InvalidArgument},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &pb.SetDayPlanResetRequest{PlanId: uuid.NewString(), UserId: uuid.NewString(), Hour: 4}
+			if tt.req != nil {
+				tt.req(req)
+			}
+			_, err := NewHandler(nil, &fakeDayPlans{err: tt.svcErr}, nil).SetDayPlanReset(context.Background(), req)
+
+			if status.Code(err) != tt.wantCode {
+				t.Fatalf("code = %s, want %s (err %v)", status.Code(err), tt.wantCode, err)
+			}
+		})
+	}
+}
+
+// R4: any gRPC caller sending an hour outside 0–12 is refused with
+// InvalidArgument by the real service, before anything is read or stored.
+func TestHandlerSetDayPlanReset_TheRealServiceRefusesAnHourOutsideZeroToTwelve(t *testing.T) {
+	h := NewHandler(nil, dayplan.NewService(nil, nil, guided.SnippetSource{}, dayplan.Stores{}), nil)
+	for _, hour := range []int32{-1, 13, 23, 24} {
+		_, err := h.SetDayPlanReset(context.Background(), &pb.SetDayPlanResetRequest{
+			PlanId: uuid.NewString(), UserId: uuid.NewString(), Enabled: true, Hour: hour,
+		})
+
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%d: code = %s, want InvalidArgument (err %v)", hour, status.Code(err), err)
+		}
 	}
 }

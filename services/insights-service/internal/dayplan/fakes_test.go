@@ -123,6 +123,12 @@ type memStore struct {
 	// custom are the custom day plans per key, beside the generated ones in
 	// plans, as day_plans' kind keeps them apart (FS-QVWTD R1).
 	custom map[guided.DayKey]CustomDayPlan
+	// resets are the daily resets per (plan, user), as day_plan_resets holds
+	// them (FS-KK5FT R2); no entry is the default.
+	resets map[settingsKey]Reset
+	// carried marks the ticks a carry copied, per key and item, as
+	// day_ticks.carried does (FS-KK5FT R20).
+	carried map[guided.DayKey]map[uuid.UUID]bool
 }
 
 type settingsKey struct{ planID, userID uuid.UUID }
@@ -151,6 +157,8 @@ func newMemStore() *memStore {
 		rungs: map[ladderKey][]rung{}, switches: map[ladderKey]bool{},
 		settings: map[settingsKey]*int{},
 		custom:   map[guided.DayKey]CustomDayPlan{},
+		resets:   map[settingsKey]Reset{},
+		carried:  map[guided.DayKey]map[uuid.UUID]bool{},
 	}
 }
 
@@ -288,7 +296,7 @@ func (m *memStore) RemoveCustomEntry(ctx context.Context, key guided.DayKey, ent
 
 // Tick moves the key's tick version first, as the repository does, then
 // binds and ticks.
-func (m *memStore) Tick(ctx context.Context, t Tick) (bool, error) {
+func (m *memStore) Tick(ctx context.Context, t Tick) (bool, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p, ok := m.plans[t.Key]; ok {
@@ -298,7 +306,7 @@ func (m *memStore) Tick(ctx context.Context, t Tick) (bool, error) {
 	if t.Bind {
 		if p, ok := m.plans[t.Key]; ok {
 			if other, taken := p.entryForItem(t.ItemID); taken && other.ID != t.EntryID {
-				return false, ErrEntryNotTickable
+				return false, false, ErrEntryNotTickable
 			}
 		}
 		p, ok := m.plans[t.Key]
@@ -313,20 +321,20 @@ func (m *memStore) Tick(ctx context.Context, t Tick) (bool, error) {
 			}
 		}
 		if !bound {
-			return false, ErrEntryNotTickable
+			return false, false, ErrEntryNotTickable
 		}
 	}
 	if m.ticks[t.Key] == nil {
 		m.ticks[t.Key] = map[uuid.UUID]uuid.UUID{}
 	}
 	if _, ok := m.ticks[t.Key][t.ItemID]; ok {
-		return false, nil
+		return false, m.carried[t.Key][t.ItemID], nil
 	}
 	m.ticks[t.Key][t.ItemID] = t.EntryID
-	return true, nil
+	return true, false, nil
 }
 
-func (m *memStore) Untick(ctx context.Context, key guided.DayKey, itemID uuid.UUID) (bool, error) {
+func (m *memStore) Untick(ctx context.Context, key guided.DayKey, itemID uuid.UUID) (bool, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p, ok := m.plans[key]; ok {
@@ -334,10 +342,12 @@ func (m *memStore) Untick(ctx context.Context, key guided.DayKey, itemID uuid.UU
 		m.plans[key] = p
 	}
 	if _, ok := m.ticks[key][itemID]; !ok {
-		return false, nil
+		return false, false, nil
 	}
+	carried := m.carried[key][itemID]
 	delete(m.ticks[key], itemID)
-	return true, nil
+	delete(m.carried[key], itemID)
+	return true, carried, nil
 }
 
 func (m *memStore) Ladder(ctx context.Context, key guided.DayKey, itemID uuid.UUID) (ladderState, error) {
@@ -449,6 +459,115 @@ func (m *memStore) SaveDayPlanSettings(ctx context.Context, planID, userID uuid.
 	return Settings{DailyMinutes: dailyMinutes, Asked: true}, nil
 }
 
+func (m *memStore) DayPlanReset(ctx context.Context, planID, userID uuid.UUID) (Reset, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r, ok := m.resets[settingsKey{planID, userID}]; ok {
+		return r, nil
+	}
+	return DefaultReset, nil
+}
+
+func (m *memStore) SaveDayPlanReset(ctx context.Context, planID, userID uuid.UUID, r Reset) (Reset, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resets[settingsKey{planID, userID}] = r
+	return r, nil
+}
+
+// CarryForward applies the repository's carry under the lock: nothing when
+// key holds a plan of kind or nothing earlier is stored; otherwise the latest
+// earlier plan of kind copied with fresh entry ids, the source date's ticks on
+// its items copied as carried where key has none, and the other kind's tick
+// version moved when a tick was copied.
+func (m *memStore) CarryForward(ctx context.Context, key guided.DayKey, kind Kind) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var src guided.DayKey
+	var entries []Entry
+	found := false
+	latest := func(k guided.DayKey) bool {
+		return k.PlanID == key.PlanID && k.UserID == key.UserID && k.Date.Before(key.Date) && (!found || k.Date.After(src.Date))
+	}
+	switch kind {
+	case KindGenerated:
+		if _, ok := m.plans[key]; ok {
+			return false, nil
+		}
+		for k, p := range m.plans {
+			if latest(k) {
+				src, found = k, true
+				entries = nil
+				for _, g := range p.Groups {
+					entries = append(entries, g.Entries...)
+				}
+			}
+		}
+	case KindCustom:
+		if _, ok := m.custom[key]; ok {
+			return false, nil
+		}
+		for k, c := range m.custom {
+			if latest(k) {
+				src, found, entries = k, true, c.Entries
+			}
+		}
+	}
+	if !found {
+		return false, nil
+	}
+
+	fresh := map[uuid.UUID]uuid.UUID{} // source entry id -> copy's
+	copyEntries := func(in []Entry) []Entry {
+		out := slices.Clone(in)
+		for i := range out {
+			out[i].ID = uuid.New()
+			fresh[in[i].ID] = out[i].ID
+		}
+		return out
+	}
+	if kind == KindGenerated {
+		p := m.plans[src]
+		groups := make([]Group, len(p.Groups))
+		for gi, g := range p.Groups {
+			groups[gi] = Group{Label: g.Label, Entries: copyEntries(g.Entries)}
+		}
+		m.plans[key] = DayPlan{
+			Key: key, Planned: true, Source: p.Source, GeneratedAt: p.GeneratedAt, PlanStateHash: p.PlanStateHash,
+			DrawID: uuid.New(), Groups: groups,
+		}
+	} else {
+		m.custom[key] = CustomDayPlan{Key: key, Planned: true, DrawID: uuid.New(), Entries: copyEntries(entries)}
+	}
+
+	ticked := 0
+	for _, e := range entries {
+		if e.ItemID == nil {
+			continue
+		}
+		if _, ok := m.ticks[src][*e.ItemID]; !ok {
+			continue
+		}
+		if _, ok := m.ticks[key][*e.ItemID]; ok {
+			continue
+		}
+		if m.ticks[key] == nil {
+			m.ticks[key] = map[uuid.UUID]uuid.UUID{}
+		}
+		if m.carried[key] == nil {
+			m.carried[key] = map[uuid.UUID]bool{}
+		}
+		m.ticks[key][*e.ItemID] = fresh[e.ID]
+		m.carried[key][*e.ItemID] = true
+		ticked++
+	}
+	if p, ok := m.plans[key]; ticked > 0 && kind == KindCustom && ok {
+		p.TickVersion++
+		m.plans[key] = p
+	}
+	return true, nil
+}
+
 // ticksFor is the ticked items of key.
 func (m *memStore) ticksFor(key guided.DayKey) []uuid.UUID {
 	m.mu.Lock()
@@ -528,7 +647,7 @@ func newFixture(items []guided.PlanItem) *fixture {
 		counter: newMemCounter(),
 	}
 	f.svc = NewService(f.plans, f.gen, guided.NewSnippetSource(guided.NoRetrieval{}, noMemory{}),
-		Stores{DayPlans: f.store, Revisions: f.store, Settings: f.store, Refreshes: f.counter, Custom: f.store})
+		Stores{DayPlans: f.store, Revisions: f.store, Settings: f.store, Resets: f.store, Refreshes: f.counter, Custom: f.store})
 	f.svc.now = func() time.Time { return today }
 	return f
 }

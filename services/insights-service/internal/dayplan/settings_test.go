@@ -175,3 +175,144 @@ func TestSetDayPlanSettings_OneMembersSaveDoesNotChangeAnothers(t *testing.T) {
 		t.Fatalf("another member's settings = %+v err %v, want not asked", other.Settings, err)
 	}
 }
+
+// FS-KK5FT R1–R6: the daily reset per (user, plan), stored apart from the
+// hours, returned beside them on every setting and saved without drawing or
+// carrying.
+
+func (f *fixture) setReset(enabled bool, hour int) (Settings, error) {
+	return f.svc.SetDayPlanReset(context.Background(), f.planID, f.userID, enabled, hour)
+}
+
+func TestDayPlanSettings_ANeverSavedResetIsOnAtMidnightInEveryState(t *testing.T) {
+	tf := newTreeFixture()
+	f := newFixture(tf.items())
+	f.gen.answer(modelOutput(genGroup{Label: "Graphs", Entries: []genEntry{existing(tf.bfs, "x", 30)}}))
+
+	fresh, err := f.getDayPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned, err := f.planMyDay()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := f.getDayPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, p := range map[string]DayPlan{"not planned": fresh, "plan my day": planned, "planned read": read} {
+		if p.Settings.Reset != DefaultReset || !DefaultReset.Enabled || DefaultReset.Hour != 0 {
+			t.Fatalf("%s: reset = %+v, want on at 0", name, p.Settings.Reset)
+		}
+	}
+}
+
+func TestSetDayPlanReset_ReturnsTheWholeSettingAndChangesNothingElse(t *testing.T) {
+	tf := newTreeFixture()
+	f := newFixture(tf.items())
+	if _, err := f.setDailyMinutes(ptr(120)); err != nil {
+		t.Fatal(err)
+	}
+	f.storeGenerated(f.daysAgo(1), []Group{{Label: "Graphs", Entries: []Entry{itemEntry(tf.bfs, "x")}}}, tf.bfs)
+	calls, saves := f.gen.calls(), f.store.saves
+
+	saved, err := f.setReset(false, 4)
+	if err != nil {
+		t.Fatalf("SetDayPlanReset: %v", err)
+	}
+
+	want := Settings{DailyMinutes: ptr(120), Asked: true, Reset: Reset{Enabled: false, Hour: 4}}
+	if saved.Reset != want.Reset || !saved.Asked || !equalMinutes(saved.DailyMinutes, want.DailyMinutes) {
+		t.Fatalf("saved = %+v, want hours as stored and the reset off at 4", saved)
+	}
+	if f.gen.calls() != calls || f.store.saves != saves || f.counter.spentFor(f.key()) != 0 {
+		t.Fatal("a reset save drew, stored a plan or spent")
+	}
+	if _, ok := f.store.stored(f.key()); ok || len(f.store.ticksFor(f.key())) != 0 {
+		t.Fatal("a reset save carried: saving never carries (R5)")
+	}
+	read, err := f.getDayPlan()
+	if err != nil || read.Settings.Reset != want.Reset || !read.Settings.Asked {
+		t.Fatalf("next read settings = %+v err %v, want the saved reset beside the hours", read.Settings, err)
+	}
+}
+
+func TestSetDayPlanReset_LeavesANeverAskedUserNotAsked(t *testing.T) {
+	f := newFixture(nil)
+
+	saved, err := f.setReset(true, 6)
+
+	if err != nil || saved.Asked || saved.DailyMinutes != nil || saved.Reset != (Reset{Enabled: true, Hour: 6}) {
+		t.Fatalf("saved = %+v err %v, want not asked with the reset on at 6", saved, err)
+	}
+	if len(f.store.settings) != 0 {
+		t.Fatal("a reset save wrote the hours setting")
+	}
+}
+
+func TestSetDayPlanSettings_ReturnsTheStoredResetAndNeverWritesIt(t *testing.T) {
+	f := newFixture(nil)
+	if _, err := f.setReset(false, 9); err != nil {
+		t.Fatal(err)
+	}
+
+	saved, err := f.setDailyMinutes(ptr(60))
+
+	if err != nil || saved.Reset != (Reset{Enabled: false, Hour: 9}) {
+		t.Fatalf("saved = %+v err %v, want the stored reset beside the hours", saved, err)
+	}
+	g := newFixture(nil)
+	if _, err := g.setDailyMinutes(ptr(60)); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.store.resets) != 0 {
+		t.Fatal("an hours save wrote a reset")
+	}
+}
+
+// The reset hour is 0 (12am) to 12 (12pm); anything else is InvalidInput,
+// refused before plan-service or the store is reached.
+func TestSetDayPlanReset_AnHourOutsideZeroToTwelveIsInvalidInput(t *testing.T) {
+	for _, hour := range []int{-1, 13, 23, 24} {
+		f := newFixture(nil)
+
+		_, err := f.setReset(true, hour)
+
+		if !errors.Is(err, ErrResetHourInvalid) || !errors.Is(err, commonconstants.ErrInvalidInput) {
+			t.Fatalf("%d: err = %v, want ErrResetHourInvalid (an InvalidInput)", hour, err)
+		}
+		if f.plans.reads != 0 || len(f.store.resets) != 0 {
+			t.Fatalf("%d: a refused hour reached plan-service or the store", hour)
+		}
+	}
+	for _, hour := range []int{0, 1, 11, 12} {
+		if _, err := newFixture(nil).setReset(false, hour); err != nil {
+			t.Fatalf("%d refused: %v", hour, err)
+		}
+	}
+}
+
+func TestSetDayPlanReset_APlanTheCallerCannotAccessIsNotFoundAndNothingIsSaved(t *testing.T) {
+	f := newFixture(nil)
+	f.plans.err = fmt.Errorf("insights: plan client: get plan: %w", commonconstants.ErrNotFound)
+
+	_, err := f.setReset(false, 4)
+
+	if !errors.Is(err, commonconstants.ErrNotFound) || len(f.store.resets) != 0 {
+		t.Fatalf("err = %v, resets %v; want NotFound with nothing saved", err, f.store.resets)
+	}
+}
+
+func TestSetDayPlanReset_OneMembersSaveDoesNotChangeAnothers(t *testing.T) {
+	f := newFixture(nil)
+	if _, err := f.setReset(false, 4); err != nil {
+		t.Fatal(err)
+	}
+
+	other, err := f.svc.GetDayPlan(context.Background(), f.planID, uuid.New(), todayDate)
+
+	if err != nil || other.Settings.Reset != DefaultReset {
+		t.Fatalf("another member's reset = %+v err %v, want the default", other.Settings.Reset, err)
+	}
+}
