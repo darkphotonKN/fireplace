@@ -596,7 +596,7 @@ Not decided on the owner's behalf.
   new decision.
 
 ## Change: Keep the same to-dos, and an hour dropdown that drops down
-Status: work-order
+Status: shipped
 Date: 2026-12-10
 
 Two asks from the owner after FS-KK5FT shipped (PR #81). First, a toggle for whether the daily reset
