@@ -249,6 +249,16 @@ touches the revision ladder: ticking an item that holds one changes nothing, and
 removes it. A new tick on the item after that is an ordinary one and moves the ladder. Not a first
 tick: it always copies an earlier tick.
 
+**Keep To-dos** — the third field of the **daily reset**, per (user, plan), off by default
+(FS-KK5FT §Change: Keep the same to-dos). With the reset **on** and keep on, a read of a key with no
+day plan of its kind makes the **keep carry**: a carry forward of the entries only. It copies the
+kind's latest earlier stored plan's entries (fresh ids, free draw unused, no model call), but not its
+day ticks, so the to-dos stay and their progress resets. A tick on a kept entry is an ordinary tick and
+moves the revision ladder. With the reset off, keep is stored but ignored, because the reset off
+already carries entries and ticks. Saving keep never carries; only reads do. Stored as
+`day_plan_resets.keep_entries`; the wire says `keepTodos` / `resetKeepTodos`. Not a carried tick (a
+keep carry writes none). Not a recurring item or the retired daily scope: nothing on the item changes.
+
 **Usage Ledger** — one row per generation (kind, model, input / cached input / output tokens).
 FS-DF4ZB introduced it; FS-02JBZ makes it load-bearing: every model call this service makes is
 recorded, including the single checklist suggestion (`checklist_suggestion`) and video search

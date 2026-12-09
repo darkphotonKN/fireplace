@@ -67,7 +67,7 @@
 - [ ] Suggested next milestone → FS-DF4ZB
 - [ ] Day plan on the plan page → FS-02JBZ
 - [x] Hand-built day plan beside the AI one → FS-QVWTD
-- [ ] Daily reset settings for both day plans → FS-KK5FT
+- [x] Daily reset settings for both day plans → FS-KK5FT
 
 ## Project Overview
 
