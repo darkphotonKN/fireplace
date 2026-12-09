@@ -20,7 +20,8 @@ var (
 	// MaxCustomEntries entries (FS-QVWTD R9, D4).
 	ErrCustomDayPlanFull = errors.New("dayplan: custom day plan full")
 	// ErrItemNotPickable: the item may not be added to a custom day plan: not
-	// an open, non-archived, long-term task of the plan (FS-QVWTD R16, D5).
+	// a non-archived, long-term task of the plan, done or not (FS-QVWTD R16,
+	// §Change: My day keeps its own state).
 	ErrItemNotPickable = errors.New("dayplan: item not pickable")
 )
 
@@ -168,11 +169,12 @@ func (s *Service) RemoveCustomDayPlanEntry(ctx context.Context, entryID, userID 
 	return nil
 }
 
-// pickable reports whether it may be added to a custom plan: an open item of
-// the plan tree, so a non-archived, long-term task, top-level or child
-// (FS-QVWTD R16). A done item is not, even with a revision due.
+// pickable reports whether it may be added to a custom plan: an item of the
+// plan tree, so a non-archived, long-term task, top-level or child, done or
+// not (FS-QVWTD R16, §Change: My day keeps its own state). A custom entry is a
+// snapshot with its own day tick, so the item's done does not bar it.
 func pickable(it guided.PlanItem) bool {
-	return it.InPlanTree() && !it.Done
+	return it.InPlanTree()
 }
 
 // findPickable is the item of items with id, when it is pickable. An id not

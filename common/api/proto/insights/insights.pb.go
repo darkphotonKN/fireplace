@@ -1852,8 +1852,8 @@ func (x *CustomDayPlan) GetEntries() []*DayPlanEntry {
 	return nil
 }
 
-// DayPlanCandidate is one pickable item of a plan: an open, non-archived,
-// long-term task, top-level or child.
+// DayPlanCandidate is one pickable item of a plan: a non-archived, long-term
+// task, top-level or child, done or not.
 type DayPlanCandidate struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	ItemId string                 `protobuf:"bytes,1,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`

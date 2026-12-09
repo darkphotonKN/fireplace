@@ -312,6 +312,60 @@ describe('DayPlanSection', () => {
       expect(planMyDay).not.toHaveBeenCalled();
     });
 
+    describe('a snapshot with its own state (FS-QVWTD §Change: My day keeps its own state)', () => {
+      it("should not cross out a row whose to-do is done in the plan: only My day's tick marks it", async () => {
+        getCustomDayPlan.mockResolvedValue(myDay([MINE_DONE]));
+        getDayPlan.mockResolvedValue(notPlanned());
+        mount();
+        await screen.findByRole('list', { name: 'My day' });
+
+        const text = within(myDayList()).getByText('Fix the login bug');
+        expect(text.className).not.toMatch(/line-through/);
+        expect(
+          within(myDayList()).getByRole('checkbox', { name: 'Done for today: Fix the login bug' })
+        ).not.toBeChecked();
+      });
+
+      it('should show the text the entry was added with, not a later edit of the to-do', async () => {
+        getCustomDayPlan.mockResolvedValue(myDay([{ ...MINE, text: 'Write the notes' }]));
+        getDayPlan.mockResolvedValue(notPlanned());
+        mount();
+        await screen.findByRole('list', { name: 'My day' });
+
+        expect(within(myDayList()).getByText('Write the notes')).toBeTruthy();
+        expect(within(myDayList()).queryByText('Write the release notes')).toBeNull();
+      });
+
+      it("should tick a done to-do's row for today without offering to mark it done again", async () => {
+        getDayPlan.mockResolvedValue(notPlanned());
+        getCustomDayPlan.mockResolvedValue(myDay([MINE_DONE]));
+        tickDayPlanEntry.mockResolvedValue({ ...MINE_DONE, ticked: true });
+        mount();
+        await screen.findByRole('list', { name: 'My day' });
+
+        await userEvent.click(
+          within(myDayList()).getByRole('checkbox', { name: 'Done for today: Fix the login bug' })
+        );
+
+        expect(tickDayPlanEntry).toHaveBeenCalledWith('c-3', undefined);
+        expect(
+          within(myDayList()).getByRole('checkbox', { name: 'Done for today: Fix the login bug' })
+        ).toBeChecked();
+        expect(screen.queryByText(/Also mark/)).toBeNull();
+      });
+
+      it('should still hide a row whose to-do no longer exists', async () => {
+        getCustomDayPlan.mockResolvedValue(
+          myDay([MINE, { ...MINE, id: 'c-9', itemId: 'GONE', text: 'Deleted one' }])
+        );
+        getDayPlan.mockResolvedValue(notPlanned());
+        mount();
+        await screen.findByRole('list', { name: 'My day' });
+
+        expect(rowTexts()).toEqual(['Write the release notes']);
+      });
+    });
+
     it('should default to FireIntelligence when both exist, remember a switch, and keep the cog to FireIntelligence', async () => {
       getCustomDayPlan.mockResolvedValue(myDay([MINE]));
       const first = await renderSection();

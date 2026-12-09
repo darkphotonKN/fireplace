@@ -12,8 +12,9 @@ import (
 // PickableItem is an item that may be added to a custom day plan, as offered
 // to the picker (FS-QVWTD R16, R17; CONTEXT.md "Pickable Item"): its id and
 // description, and for a child its parent's id and description, whatever the
-// parent's state. Not the rules draw's candidate (rules.go): a done item with
-// a revision due is one of those but never pickable.
+// parent's state. Not the rules draw's candidate (rules.go): that is the
+// model's input and excludes done items without a revision due; a pickable
+// item is any item of the plan tree, done or not.
 type PickableItem struct {
 	ItemID       uuid.UUID
 	Text         string

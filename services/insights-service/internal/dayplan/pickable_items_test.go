@@ -45,7 +45,7 @@ func TestListPickableItems_PickableItemsInTreeOrderFilteredByQ(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListPickableItems: %v", err)
 	}
-	want := "[Graphs Graphs > Solve 3 BFS problems Dynamic programming Sorting > Merge sort]"
+	want := "[Graphs Graphs > Solve 3 BFS problems Graphs > Read the DFS chapter Dynamic programming Sorting Sorting > Merge sort Sorting > Quick sort]"
 	if got := pickableTexts(all); fmt.Sprint(got) != want {
 		t.Fatalf("pickable items = %v, want %s", got, want)
 	}
@@ -58,8 +58,8 @@ func TestListPickableItems_PickableItemsInTreeOrderFilteredByQ(t *testing.T) {
 
 	for q, want := range map[string]string{
 		"bfs":      "[Graphs > Solve 3 BFS problems]",
-		" GRAPHS ": "[Graphs Graphs > Solve 3 BFS problems]",
-		"sort":     "[Sorting > Merge sort]",
+		" GRAPHS ": "[Graphs Graphs > Solve 3 BFS problems Graphs > Read the DFS chapter]",
+		"sort":     "[Sorting Sorting > Merge sort Sorting > Quick sort]",
 		"nothing":  "[]",
 	} {
 		got, err := f.pickable(q)

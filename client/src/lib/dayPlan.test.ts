@@ -7,6 +7,7 @@ import {
   hoursInWords,
   mergeAddedEntries,
   resolveDayPlan,
+  resolveMyDay,
   restoreEntry,
   type CandidateSource,
   type DayPlanEntrySource,
@@ -55,6 +56,38 @@ const ITEMS = [
 
 const one = (entry: DayPlanEntrySource) =>
   resolveDayPlan([{ label: 'L', entries: [entry] }], ITEMS);
+
+describe('resolveMyDay (FS-QVWTD §Change: My day keeps its own state)', () => {
+  const mine = (id: string, itemId: string, text: string, ticked = false): DayPlanEntrySource => ({
+    id,
+    kind: 'existing_item',
+    itemId,
+    text,
+    reason: '',
+    ticked,
+  });
+
+  it("should keep each entry's own text and tick, never the to-do's done", () => {
+    const got = resolveMyDay(
+      [mine('c1', 'S2', 'Fix login'), mine('c2', 'S1', 'Write the notes', true)],
+      ITEMS
+    );
+
+    expect(got.map((e) => [e.text, e.done, e.ticked, e.milestoneTitle])).toEqual([
+      ['Fix login', false, false, 'Ship the beta'],
+      ['Write the notes', false, true, 'Ship the beta'],
+    ]);
+  });
+
+  it('should hide an entry whose to-do is archived or deleted, in order otherwise', () => {
+    const got = resolveMyDay(
+      [mine('c1', 'S3', 'Archived'), mine('c2', 'GONE', 'Deleted'), mine('c3', 'MC', 'Closed milestone')],
+      ITEMS
+    );
+
+    expect(got.map((e) => e.id)).toEqual(['c3']);
+  });
+});
 
 describe('resolveDayPlan', () => {
   const cases: {
