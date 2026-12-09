@@ -43,6 +43,7 @@ The api-gateway is the **only HTTP surface** in the Fireplace platform — the e
 - [ ] Guided-suggestion and feedback endpoints → FS-DF4ZB
 - [ ] Day plan endpoints → FS-02JBZ
 - [x] Custom day plan and pickable-item endpoints → FS-QVWTD
+- [ ] Daily reset setting endpoint → FS-KK5FT
 
 <!--
 LEGACY BELOW: every section from here down predates the thin format and still carries

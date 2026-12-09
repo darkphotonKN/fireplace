@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest';
+import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import type { MilestoneSourceItem } from './milestones';
 import {
   hoursInWords,
@@ -7,6 +7,11 @@ import {
   findAddedStep,
   groupCandidates,
   mergeAddedEntries,
+  nextBoundary,
+  parseCachedReset,
+  planDate,
+  RESET_HOURS,
+  resetHourLabel,
   resolveDayPlan,
   resolveMyDay,
   restoreEntry,
@@ -317,5 +322,117 @@ describe('restoreEntry', () => {
 
   it('does nothing when the entry is already back', () => {
     expect(ids(restoreEntry([e('a'), e('b')], e('b'), ['a']))).toEqual(['a', 'b']);
+  });
+});
+
+// The card's plan date under the daily reset (FS-KK5FT R33, D4): on at H,
+// the local date, a day earlier before H:00; off, the plain local date. All on
+// the local wall clock. Dates are built from local fields, so these hold in
+// any zone the suite runs in.
+describe('planDate', () => {
+  const at = (y: number, m: number, d: number, h: number, min = 0) =>
+    new Date(y, m - 1, d, h, min);
+  const on = (hour: number) => ({ enabled: true, hour });
+  const off = (hour: number) => ({ enabled: false, hour });
+
+  it.each([
+    ['on at 4am, 3:59', on(4), at(2026, 10, 25, 3, 59), '2026-10-24'],
+    ['on at 4am, 4:00', on(4), at(2026, 10, 25, 4, 0), '2026-10-25'],
+    ['off (hour kept at 4), 3:59', off(4), at(2026, 10, 25, 3, 59), '2026-10-25'],
+    ['on at 12am, just after midnight', on(0), at(2026, 10, 25, 0, 0), '2026-10-25'],
+    ['on at 12am, just before midnight', on(0), at(2026, 10, 25, 23, 59), '2026-10-25'],
+    ['on at 12pm, 11:59am', on(12), at(2026, 10, 25, 11, 59), '2026-10-24'],
+    ['on at 12pm, noon', on(12), at(2026, 10, 25, 12, 0), '2026-10-25'],
+    ['on at 4am, across a month', on(4), at(2026, 11, 1, 1), '2026-10-31'],
+    ['on at 4am, across a year', on(4), at(2027, 1, 1, 1), '2026-12-31'],
+    ['on at 4am, across a leap day', on(4), at(2028, 3, 1, 1), '2028-02-29'],
+  ])('%s', (_when, reset, now, want) => {
+    expect(planDate(reset, now)).toBe(want);
+  });
+});
+
+// When the card's day next turns over (FS-KK5FT R36): the next local H:00
+// with the reset on, the next local midnight with it off.
+describe('nextBoundary', () => {
+  const at = (y: number, m: number, d: number, h: number, min = 0) =>
+    new Date(y, m - 1, d, h, min);
+
+  it.each([
+    ['on at 4am, before 4am: today at 4am', { enabled: true, hour: 4 }, at(2026, 10, 25, 3, 59), at(2026, 10, 25, 4)],
+    ['on at 4am, at 4am: tomorrow at 4am', { enabled: true, hour: 4 }, at(2026, 10, 25, 4), at(2026, 10, 26, 4)],
+    ['on at 12am: the next midnight', { enabled: true, hour: 0 }, at(2026, 10, 25, 13), at(2026, 10, 26, 0)],
+    ['on at 12pm, morning: today at noon', { enabled: true, hour: 12 }, at(2026, 10, 25, 9), at(2026, 10, 25, 12)],
+    ['off (hour kept at 4): the next midnight', { enabled: false, hour: 4 }, at(2026, 10, 25, 2), at(2026, 10, 26, 0)],
+    ['across a year', { enabled: true, hour: 4 }, at(2026, 12, 31, 5), at(2027, 1, 1, 4)],
+  ])('%s', (_when, reset, now, want) => {
+    expect(nextBoundary(reset, now)).toEqual(want);
+  });
+
+  // A zone with daylight saving, pinned so the suite proves it wherever it
+  // runs. US clocks spring forward 2026-03-08 02:00 and fall back
+  // 2026-11-01 02:00.
+  describe('on a daylight-saving day (America/New_York)', () => {
+    const zone = process.env.TZ;
+    beforeAll(() => {
+      process.env.TZ = 'America/New_York';
+    });
+    afterAll(() => {
+      process.env.TZ = zone;
+    });
+
+    it('keeps the boundary on 4am local wall clock when the clocks spring forward overnight', () => {
+      const next = nextBoundary({ enabled: true, hour: 4 }, at(2026, 3, 8, 1));
+      expect([next.getDate(), next.getHours(), next.getMinutes()]).toEqual([8, 4, 0]);
+      // A 23-hour night: 1am to 4am is two real hours, not three.
+      expect(next.getTime() - at(2026, 3, 8, 1).getTime()).toBe(2 * 3_600_000);
+      expect(planDate({ enabled: true, hour: 4 }, at(2026, 3, 8, 3, 59))).toBe('2026-03-07');
+      expect(planDate({ enabled: true, hour: 4 }, next)).toBe('2026-03-08');
+    });
+
+    it('keeps the boundary on 4am local wall clock when the clocks fall back overnight', () => {
+      const next = nextBoundary({ enabled: true, hour: 4 }, at(2026, 11, 1, 1));
+      expect([next.getDate(), next.getHours(), next.getMinutes()]).toEqual([1, 4, 0]);
+      expect(planDate({ enabled: true, hour: 4 }, next)).toBe('2026-11-01');
+    });
+
+    it('turns the day over at the first real instant past an hour the clocks skip', () => {
+      // 2am does not exist on 2026-03-08: the day turns at 3am, when the
+      // local hour first reads 2 or later.
+      const next = nextBoundary({ enabled: true, hour: 2 }, at(2026, 3, 8, 1, 30));
+      expect(next.getHours()).toBe(3);
+      expect(planDate({ enabled: true, hour: 2 }, next)).toBe('2026-03-08');
+    });
+  });
+});
+
+// The select's 13 options, 12am to 12pm (FS-KK5FT R40, D3).
+describe('RESET_HOURS and resetHourLabel', () => {
+  it('should offer 12am to 12pm, by the hour', () => {
+    expect(RESET_HOURS.map(resetHourLabel)).toEqual([
+      '12am', '1am', '2am', '3am', '4am', '5am', '6am',
+      '7am', '8am', '9am', '10am', '11am', '12pm',
+    ]);
+  });
+});
+
+// The per-plan cache (FS-KK5FT R34): anything but a well-formed setting is
+// the default, on at 12am.
+describe('parseCachedReset', () => {
+  const DEFAULT = { enabled: true, hour: 0 };
+
+  it.each<[string, string | null, { enabled: boolean; hour: number }]>([
+    ['absent', null, DEFAULT],
+    ['not JSON', '{oops', DEFAULT],
+    ['not an object', '4', DEFAULT],
+    ['null', 'null', DEFAULT],
+    ['no hour', '{"enabled":false}', DEFAULT],
+    ['an hour past 12pm', '{"enabled":true,"hour":13}', DEFAULT],
+    ['a negative hour', '{"enabled":true,"hour":-1}', DEFAULT],
+    ['a fractional hour', '{"enabled":true,"hour":4.5}', DEFAULT],
+    ['enabled not a boolean', '{"enabled":"yes","hour":4}', DEFAULT],
+    ['on at 4am', '{"enabled":true,"hour":4}', { enabled: true, hour: 4 }],
+    ['off, hour kept', '{"enabled":false,"hour":12}', { enabled: false, hour: 12 }],
+  ])('%s', (_what, raw, want) => {
+    expect(parseCachedReset(raw)).toEqual(want);
   });
 });

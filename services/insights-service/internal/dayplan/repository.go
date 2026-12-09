@@ -263,17 +263,19 @@ func (r *Repository) FindByEntry(ctx context.Context, entryID, userID uuid.UUID)
 // (ErrEntryNotTickable otherwise; under the row lock, a concurrent bind of the
 // item has committed before this statement reads). Then the tick is
 // inserted, doing nothing if the item is already ticked for the date (created
-// false, R27).
-func (r *Repository) Tick(ctx context.Context, t Tick) (bool, error) {
+// false, R27); carried then reports whether that tick is a carried one
+// (FS-KK5FT R21), read in the same transaction, which a concurrent untick of
+// the item waits behind on the key's row lock.
+func (r *Repository) Tick(ctx context.Context, t Tick) (bool, bool, error) {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return false, commonhelpers.WrapDBErr("day_ticks", "begin", err)
+		return false, false, commonhelpers.WrapDBErr("day_ticks", "begin", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
 	date := t.Key.Date.Format(guided.DateLayout)
 	if err := bumpTickVersion(ctx, tx, t.Key); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if t.Bind {
 		res, err := tx.ExecContext(ctx, `
@@ -287,10 +289,10 @@ func (r *Repository) Tick(ctx context.Context, t Tick) (bool, error) {
 				SELECT 1 FROM day_plan_entries o WHERE o.draw_id = $1 AND o.item_id = $3
 			)`, t.DrawID, t.EntryID, t.ItemID, t.Key.PlanID, t.Key.UserID, date)
 		if err != nil {
-			return false, commonhelpers.WrapDBErr("day_plan_entries", "bind", err)
+			return false, false, commonhelpers.WrapDBErr("day_plan_entries", "bind", err)
 		}
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return false, fmt.Errorf("%w: entry %s is no longer an unbound new step of the plan, or item %s has an entry", ErrEntryNotTickable, t.EntryID, t.ItemID)
+			return false, false, fmt.Errorf("%w: entry %s is no longer an unbound new step of the plan, or item %s has an entry", ErrEntryNotTickable, t.EntryID, t.ItemID)
 		}
 	}
 
@@ -302,42 +304,53 @@ func (r *Repository) Tick(ctx context.Context, t Tick) (bool, error) {
 		RETURNING id`, t.Key.UserID, t.Key.PlanID, t.ItemID, date, t.EntryID)
 	created := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, commonhelpers.WrapDBErr("day_ticks", "insert", err)
+		return false, false, commonhelpers.WrapDBErr("day_ticks", "insert", err)
+	}
+	carried := false
+	if !created {
+		if err := tx.GetContext(ctx, &carried, `
+			SELECT COALESCE(bool_or(carried), false) FROM day_ticks
+			WHERE user_id = $1 AND plan_id = $2 AND plan_date = $3::date AND item_id = $4`,
+			t.Key.UserID, t.Key.PlanID, date, t.ItemID); err != nil {
+			return false, false, commonhelpers.WrapDBErr("day_ticks", "read carried", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return false, commonhelpers.WrapDBErr("day_ticks", "commit", err)
+		return false, false, commonhelpers.WrapDBErr("day_ticks", "commit", err)
 	}
-	return created, nil
+	return created, carried, nil
 }
 
 // Untick deletes the day tick on itemID for key, in one transaction with
 // moving the key's tick_version (as Tick does); removed is false when there
-// was none.
-func (r *Repository) Untick(ctx context.Context, key guided.DayKey, itemID uuid.UUID) (bool, error) {
+// was none, and carried reports whether the deleted tick was a carried one
+// (FS-KK5FT R22).
+func (r *Repository) Untick(ctx context.Context, key guided.DayKey, itemID uuid.UUID) (bool, bool, error) {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return false, commonhelpers.WrapDBErr("day_ticks", "begin", err)
+		return false, false, commonhelpers.WrapDBErr("day_ticks", "begin", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
 	if err := bumpTickVersion(ctx, tx, key); err != nil {
-		return false, err
+		return false, false, err
 	}
-	res, err := tx.ExecContext(ctx, `
+	var carried bool
+	err = tx.GetContext(ctx, &carried, `
 		DELETE FROM day_ticks
-		WHERE user_id = $1 AND plan_id = $2 AND plan_date = $3::date AND item_id = $4`,
+		WHERE user_id = $1 AND plan_id = $2 AND plan_date = $3::date AND item_id = $4
+		RETURNING carried`,
 		key.UserID, key.PlanID, key.Date.Format(guided.DateLayout), itemID)
-	if err != nil {
-		return false, commonhelpers.WrapDBErr("day_ticks", "delete", err)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
 	}
-	n, err := res.RowsAffected()
 	if err != nil {
-		return false, commonhelpers.WrapDBErr("day_ticks", "delete", err)
+		return false, false, commonhelpers.WrapDBErr("day_ticks", "delete", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return false, commonhelpers.WrapDBErr("day_ticks", "commit", err)
+		return false, false, commonhelpers.WrapDBErr("day_ticks", "commit", err)
 	}
-	return n > 0, nil
+	return true, carried, nil
 }
 
 // bumpTickVersion moves key's tick_version inside tx, taking the key's row

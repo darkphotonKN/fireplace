@@ -38,7 +38,7 @@ func TestRevisionRepositoryIntegration_LadderRoundTrip(t *testing.T) {
 	day2 := onDate(key, oct(21))
 
 	// The first tick ever: no tick on another date, no rungs.
-	if _, err := repo.Tick(ctx, Tick{Key: day1, ItemID: item, EntryID: uuid.New()}); err != nil {
+	if _, _, err := repo.Tick(ctx, Tick{Key: day1, ItemID: item, EntryID: uuid.New()}); err != nil {
 		t.Fatal(err)
 	}
 	st, err := repo.Ladder(ctx, day1, item)
@@ -62,7 +62,7 @@ func TestRevisionRepositoryIntegration_LadderRoundTrip(t *testing.T) {
 	}
 
 	// Ticking it on day 2: not a first tick any more; completes 1, schedules 2.
-	if _, err := repo.Tick(ctx, Tick{Key: day2, ItemID: item, EntryID: uuid.New()}); err != nil {
+	if _, _, err := repo.Tick(ctx, Tick{Key: day2, ItemID: item, EntryID: uuid.New()}); err != nil {
 		t.Fatal(err)
 	}
 	st, err = repo.Ladder(ctx, day2, item)

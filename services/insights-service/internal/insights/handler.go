@@ -26,8 +26,9 @@ type InsightsService interface {
 
 // DayPlanService is the day plan (FS-02JBZ) the handler serves: a read that
 // never generates, Plan my day, the day tick on an entry, the per-item
-// revisions switch, and the per (user, plan) day plan setting; and the custom
-// day plan beside it (FS-QVWTD): its read, add, remove and pickable items.
+// revisions switch, and the per (user, plan) day plan setting and daily reset
+// (FS-KK5FT); and the custom day plan beside it (FS-QVWTD): its read, add,
+// remove and pickable items.
 type DayPlanService interface {
 	GetDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.DayPlan, error)
 	PlanMyDay(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.DayPlan, error)
@@ -35,6 +36,7 @@ type DayPlanService interface {
 	UntickEntry(ctx context.Context, entryID, userID uuid.UUID) error
 	SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error
 	SetDayPlanSettings(ctx context.Context, planID, userID uuid.UUID, dailyMinutes *int) (dayplan.Settings, error)
+	SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (dayplan.Settings, error)
 
 	GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.CustomDayPlan, error)
 	AddCustomDayPlanEntry(ctx context.Context, planID, userID uuid.UUID, date string, itemID uuid.UUID) (dayplan.CustomDayPlan, error)
@@ -218,6 +220,22 @@ func (h *Handler) SetDayPlanSettings(ctx context.Context, req *pb.SetDayPlanSett
 		return nil, commongrpc.Fail(ctx, op, err)
 	}
 	return &pb.SetDayPlanSettingsResponse{Settings: toPBSettings(saved)}, nil
+}
+
+// SetDayPlanReset serves FS-KK5FT's daily reset (R3-R5): the caller's whole
+// setting back. An hour outside 0-12 is InvalidArgument (R4); a plan the
+// caller cannot access is NotFound.
+func (h *Handler) SetDayPlanReset(ctx context.Context, req *pb.SetDayPlanResetRequest) (*pb.SetDayPlanResetResponse, error) {
+	const op = "insights: set day plan reset"
+	planID, userID, err := parseIDs(req.GetPlanId(), req.GetUserId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	saved, err := h.dayPlans.SetDayPlanReset(ctx, planID, userID, req.GetEnabled(), int(req.GetHour()))
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	return &pb.SetDayPlanResetResponse{Settings: toPBSettings(saved)}, nil
 }
 
 // GetCustomDayPlan serves FS-QVWTD's read of the caller's custom day plan
@@ -441,9 +459,10 @@ func toPBCustomDayPlan(p dayplan.CustomDayPlan) *pb.CustomDayPlan {
 	return out
 }
 
-// toPBSettings maps a day plan setting; unset daily minutes stay unset.
+// toPBSettings maps a day plan setting; unset daily minutes stay unset, and
+// the reset is always filled (FS-KK5FT R29).
 func toPBSettings(s dayplan.Settings) *pb.DayPlanSettings {
-	out := &pb.DayPlanSettings{Asked: s.Asked}
+	out := &pb.DayPlanSettings{Asked: s.Asked, ResetEnabled: s.Reset.Enabled, ResetHour: int32(s.Reset.Hour)}
 	if s.DailyMinutes != nil {
 		m := int32(*s.DailyMinutes)
 		out.DailyMinutes = &m

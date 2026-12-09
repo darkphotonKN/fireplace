@@ -167,7 +167,7 @@ func TestRepositoryIntegration_RemoveClosesTheGapAndLeavesTheTick(t *testing.T) 
 	}
 	gone := added[1]
 	p, _, _ := repo.FindCustom(ctx, key)
-	if _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *gone.ItemID, EntryID: gone.ID, DrawID: p.DrawID}); err != nil {
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *gone.ItemID, EntryID: gone.ID, DrawID: p.DrawID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -270,7 +270,7 @@ func TestRepositoryIntegration_ATickThroughACustomEntryIsSharedAndMovesBothRows(
 		t.Fatalf("custom entry = %+v ok %v", found, ok)
 	}
 	started, _, _ := repo.Find(ctx, key)
-	if _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *e.ItemID, EntryID: e.ID, DrawID: custom.DrawID}); err != nil {
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *e.ItemID, EntryID: e.ID, DrawID: custom.DrawID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -285,7 +285,7 @@ func TestRepositoryIntegration_ATickThroughACustomEntryIsSharedAndMovesBothRows(
 	if err := db.Select(&versions, `SELECT tick_version FROM day_plans WHERE plan_id = $1 ORDER BY kind`, key.PlanID); err != nil || fmt.Sprint(versions) != "[1 1]" {
 		t.Fatalf("tick versions = %v (%v), want both rows moved", versions, err)
 	}
-	if removed, err := repo.Untick(ctx, key, *shared.ItemID); err != nil || !removed {
+	if removed, _, err := repo.Untick(ctx, key, *shared.ItemID); err != nil || !removed {
 		t.Fatalf("untick from the generated side = %v, %v", removed, err)
 	}
 	if c, _, _ := repo.FindCustom(ctx, key); c.Entries[0].Ticked {

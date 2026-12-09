@@ -29,6 +29,8 @@ var rpcClasses = map[string]string{
 	"SetItemRevisions":   rpcWrite,
 	// FS-02JBZ R103: saving the day plan setting never draws.
 	"SetDayPlanSettings": rpcWrite,
+	// FS-KK5FT R5: saving the daily reset never draws and never carries.
+	"SetDayPlanReset": rpcWrite,
 	// FS-PGG2N R44: a model call made only on the user's press.
 	"SummarizeNote": rpcGenerate,
 	// FS-QVWTD R15: the custom day plan never draws, on read or write.

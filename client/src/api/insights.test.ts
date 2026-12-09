@@ -14,6 +14,7 @@ import {
   getCustomDayPlan,
   listDayPlanCandidates,
   removeCustomDayPlanEntry,
+  setDayPlanReset,
   setDayPlanSettings,
 } from './insights';
 
@@ -45,6 +46,23 @@ describe('setDayPlanSettings', () => {
   it('should throw the problem with its code', async () => {
     api.PUT.mockResolvedValue({ data: undefined, error: { code: 'NOT_FOUND' }, response: { status: 404 } });
     await expect(setDayPlanSettings('plan-1', 60)).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
+  });
+});
+
+/** FS-KK5FT R44, §API surface: setDayPlanReset. */
+describe('setDayPlanReset', () => {
+  it('should put the plan, the switch and the hour and resolve to the saved setting', async () => {
+    const saved = { asked: false, resetEnabled: false, resetHour: 4 };
+    api.PUT.mockResolvedValue({ data: saved, error: undefined, response: { status: 200 } });
+    await expect(setDayPlanReset('plan-1', false, 4)).resolves.toEqual(saved);
+    expect(api.PUT).toHaveBeenCalledWith('/api/insights/day-plan/reset', {
+      body: { planId: 'plan-1', enabled: false, hour: 4 },
+    });
+  });
+
+  it('should throw the problem with its code', async () => {
+    api.PUT.mockResolvedValue({ data: undefined, error: { code: 'NOT_FOUND' }, response: { status: 404 } });
+    await expect(setDayPlanReset('plan-1', true, 0)).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
   });
 });
 

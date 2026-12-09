@@ -51,3 +51,45 @@ func settingsFrom(minutes sql.NullInt32) Settings {
 	}
 	return s
 }
+
+// The daily reset's storage (day_plan_resets), per plan and user (FS-KK5FT
+// R2): no row is DefaultReset. Never day_plan_settings, whose row is "asked".
+
+// DayPlanReset returns the user's reset for the plan; DefaultReset when
+// there is no row.
+func (r *Repository) DayPlanReset(ctx context.Context, planID, userID uuid.UUID) (Reset, error) {
+	var row resetRow
+	err := r.db.GetContext(ctx, &row, `
+		SELECT enabled, reset_hour FROM day_plan_resets WHERE plan_id = $1 AND user_id = $2`,
+		planID, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DefaultReset, nil
+	}
+	if err != nil {
+		return Reset{}, commonhelpers.WrapDBErr("day_plan_resets", "get", err)
+	}
+	return row.reset(), nil
+}
+
+// SaveDayPlanReset upserts the user's reset for the plan, replacing any
+// earlier one, and returns what is stored.
+func (r *Repository) SaveDayPlanReset(ctx context.Context, planID, userID uuid.UUID, reset Reset) (Reset, error) {
+	var row resetRow
+	if err := r.db.GetContext(ctx, &row, `
+		INSERT INTO day_plan_resets (plan_id, user_id, enabled, reset_hour) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (plan_id, user_id) DO UPDATE SET enabled = EXCLUDED.enabled, reset_hour = EXCLUDED.reset_hour
+		RETURNING enabled, reset_hour`,
+		planID, userID, reset.Enabled, reset.Hour); err != nil {
+		return Reset{}, commonhelpers.WrapDBErr("day_plan_resets", "save", err)
+	}
+	return row.reset(), nil
+}
+
+type resetRow struct {
+	Enabled bool `db:"enabled"`
+	Hour    int  `db:"reset_hour"`
+}
+
+func (row resetRow) reset() Reset {
+	return Reset{Enabled: row.Enabled, Hour: row.Hour}
+}

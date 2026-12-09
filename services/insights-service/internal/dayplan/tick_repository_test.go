@@ -38,11 +38,11 @@ func TestRepositoryIntegration_TickIsReadOntoTheEntryOnceAndUntickRemovesIt(t *t
 	e := p.Groups[0].Entries[0]
 	tick := Tick{Key: key, ItemID: *e.ItemID, EntryID: e.ID, DrawID: p.DrawID}
 
-	created, err := repo.Tick(ctx, tick)
+	created, _, err := repo.Tick(ctx, tick)
 	if err != nil || !created {
 		t.Fatalf("Tick = %v, %v; want created", created, err)
 	}
-	if again, err := repo.Tick(ctx, tick); err != nil || again {
+	if again, _, err := repo.Tick(ctx, tick); err != nil || again {
 		t.Fatalf("re-Tick = %v, %v; want nothing created", again, err)
 	}
 	got, _, err := repo.Find(ctx, key)
@@ -57,14 +57,14 @@ func TestRepositoryIntegration_TickIsReadOntoTheEntryOnceAndUntickRemovesIt(t *t
 	// not this user's (FS-12ZMF).
 	other := key
 	other.UserID = uuid.New()
-	if removed, err := repo.Untick(ctx, other, *e.ItemID); err != nil || removed {
+	if removed, _, err := repo.Untick(ctx, other, *e.ItemID); err != nil || removed {
 		t.Fatalf("other user's Untick = %v, %v; want nothing removed", removed, err)
 	}
 
-	if removed, err := repo.Untick(ctx, key, *e.ItemID); err != nil || !removed {
+	if removed, _, err := repo.Untick(ctx, key, *e.ItemID); err != nil || !removed {
 		t.Fatalf("Untick = %v, %v; want removed", removed, err)
 	}
-	if removed, err := repo.Untick(ctx, key, *e.ItemID); err != nil || removed {
+	if removed, _, err := repo.Untick(ctx, key, *e.ItemID); err != nil || removed {
 		t.Fatalf("second Untick = %v, %v; want nothing removed", removed, err)
 	}
 	if got, _, _ := repo.Find(ctx, key); got.Groups[0].Entries[0].Ticked {
@@ -123,10 +123,10 @@ func TestRepositoryIntegration_BindTurnsANewStepIntoAnExistingItemOnceOnTheCurre
 	}
 	created := uuid.New()
 
-	if _, err := repo.Tick(ctx, Tick{Key: key, ItemID: created, EntryID: step.ID, DrawID: uuid.New(), Bind: true}); !errors.Is(err, ErrEntryNotTickable) {
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: created, EntryID: step.ID, DrawID: uuid.New(), Bind: true}); !errors.Is(err, ErrEntryNotTickable) {
 		t.Fatalf("bind on a draw the key does not serve = %v, want ErrEntryNotTickable", err)
 	}
-	if ok, err := repo.Tick(ctx, Tick{Key: key, ItemID: created, EntryID: step.ID, DrawID: p.DrawID, Bind: true}); err != nil || !ok {
+	if ok, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: created, EntryID: step.ID, DrawID: p.DrawID, Bind: true}); err != nil || !ok {
 		t.Fatalf("bind = %v, %v; want ticked", ok, err)
 	}
 	got, _, err := repo.Find(ctx, key)
@@ -138,7 +138,7 @@ func TestRepositoryIntegration_BindTurnsANewStepIntoAnExistingItemOnceOnTheCurre
 		bound.Text != step.Text || bound.Reason != step.Reason || *bound.ParentItemID != *step.ParentItemID {
 		t.Fatalf("bound = %+v, want an existing item for the created item keeping text, reason and parent", bound)
 	}
-	if _, err := repo.Tick(ctx, Tick{Key: key, ItemID: uuid.New(), EntryID: step.ID, DrawID: p.DrawID, Bind: true}); !errors.Is(err, ErrEntryNotTickable) {
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: uuid.New(), EntryID: step.ID, DrawID: p.DrawID, Bind: true}); !errors.Is(err, ErrEntryNotTickable) {
 		t.Fatalf("second bind = %v, want ErrEntryNotTickable", err)
 	}
 }
@@ -163,7 +163,7 @@ func TestRepositoryIntegration_ATickOrUntickMakesAnInFlightRedrawLose(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *e.ItemID, EntryID: e.ID, DrawID: p.DrawID}); err != nil {
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *e.ItemID, EntryID: e.ID, DrawID: p.DrawID}); err != nil {
 		t.Fatal(err)
 	}
 	stored, won, err := repo.Save(ctx, testPlan(key, "Trees"), started.Ref())
@@ -179,7 +179,7 @@ func TestRepositoryIntegration_ATickOrUntickMakesAnInFlightRedrawLose(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if removed, err := repo.Untick(ctx, key, *e.ItemID); err != nil || !removed {
+	if removed, _, err := repo.Untick(ctx, key, *e.ItemID); err != nil || !removed {
 		t.Fatalf("Untick = %v, %v", removed, err)
 	}
 	if _, won, err := repo.Save(ctx, testPlan(key, "Trees"), started.Ref()); err != nil || won {
@@ -230,10 +230,10 @@ func TestRepositoryIntegration_BindRefusesAnItemAnotherEntryOfTheDrawHolds(t *te
 	p, a, b := twoSteps(t, repo, key)
 	item := uuid.New()
 
-	if _, err := repo.Tick(ctx, Tick{Key: key, ItemID: item, EntryID: a.ID, DrawID: p.DrawID, Bind: true}); err != nil {
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: item, EntryID: a.ID, DrawID: p.DrawID, Bind: true}); err != nil {
 		t.Fatalf("first bind: %v", err)
 	}
-	if _, err := repo.Tick(ctx, Tick{Key: key, ItemID: item, EntryID: b.ID, DrawID: p.DrawID, Bind: true}); !errors.Is(err, ErrEntryNotTickable) {
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: item, EntryID: b.ID, DrawID: p.DrawID, Bind: true}); !errors.Is(err, ErrEntryNotTickable) {
 		t.Fatalf("second entry's bind to the same item = %v, want ErrEntryNotTickable", err)
 	}
 	got, _, err := repo.Find(ctx, key)
@@ -260,7 +260,7 @@ func TestRepositoryIntegration_ConcurrentBindsOfOneItemBindOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = repo.Tick(context.Background(), Tick{Key: key, ItemID: item, EntryID: e.ID, DrawID: p.DrawID, Bind: true})
+			_, _, errs[i] = repo.Tick(context.Background(), Tick{Key: key, ItemID: item, EntryID: e.ID, DrawID: p.DrawID, Bind: true})
 		}()
 	}
 	wg.Wait()
@@ -301,5 +301,44 @@ func TestRepositoryIntegration_DrawIDIsUniqueAcrossDayPlans(t *testing.T) {
 	dup.DrawID = p.DrawID
 	if _, _, err := repo.Save(context.Background(), dup, DrawRef{}); err == nil {
 		t.Fatal("a second plan with the same draw id was stored")
+	}
+}
+
+// FS-KK5FT R21–R23: Tick reports a repeated tick that is carried, and leaves
+// it carried; Untick reports that the tick it deleted was carried; a tick
+// after that is an ordinary one.
+func TestRepositoryIntegration_TickAndUntickReportACarriedTick(t *testing.T) {
+	db := openCarryDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	savedPlan(t, repo, before(key, 1), "Graphs")
+	if _, err := repo.CarryForward(ctx, key, KindGenerated); err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := repo.Find(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := p.Groups[0].Entries[0]
+	tick := Tick{Key: key, ItemID: *e.ItemID, EntryID: e.ID, DrawID: p.DrawID}
+
+	if created, carried, err := repo.Tick(ctx, tick); err != nil || created || !carried {
+		t.Fatalf("Tick over a carried tick = created %v carried %v, %v; want not created, carried", created, carried, err)
+	}
+	if ticks := ticksOn(t, db, key); len(ticks) != 1 || !ticks[0].Carried {
+		t.Fatalf("ticks = %+v; want the carried tick kept carried", ticks)
+	}
+	if removed, carried, err := repo.Untick(ctx, key, *e.ItemID); err != nil || !removed || !carried {
+		t.Fatalf("Untick = removed %v carried %v, %v; want the carried tick removed", removed, carried, err)
+	}
+	if created, carried, err := repo.Tick(ctx, tick); err != nil || !created || carried {
+		t.Fatalf("fresh Tick = created %v carried %v, %v; want an ordinary tick", created, carried, err)
+	}
+	if _, carried, err := repo.Tick(ctx, tick); err != nil || carried {
+		t.Fatalf("repeated ordinary Tick carried %v, %v; want not carried", carried, err)
+	}
+	if removed, carried, err := repo.Untick(ctx, key, *e.ItemID); err != nil || !removed || carried {
+		t.Fatalf("Untick of an ordinary tick = removed %v carried %v, %v", removed, carried, err)
 	}
 }

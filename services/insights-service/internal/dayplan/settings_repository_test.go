@@ -107,3 +107,80 @@ func deref(m *int) any {
 	}
 	return *m
 }
+
+// FS-KK5FT R2: the daily reset's storage, per (plan, user), apart from the
+// hours. Skipped when migration 000016 has not run.
+
+func openResetDB(t *testing.T) *sqlx.DB {
+	t.Helper()
+	db := openSettingsDB(t)
+	var exists bool
+	if err := db.Get(&exists, `SELECT to_regclass('public.day_plan_resets') IS NOT NULL`); err != nil || !exists {
+		t.Skip("day_plan_resets not migrated in the test database")
+	}
+	return db
+}
+
+// resetPlan is a fresh plan id whose reset and settings rows are removed after the test.
+func resetPlan(t *testing.T, db *sqlx.DB) uuid.UUID {
+	t.Helper()
+	planID := settingsPlan(t, db)
+	t.Cleanup(func() {
+		if _, err := db.Exec(`DELETE FROM day_plan_resets WHERE plan_id = $1`, planID); err != nil {
+			t.Errorf("cleanup day_plan_resets: %v", err)
+		}
+	})
+	return planID
+}
+
+func TestResetRepositoryIntegration_DefaultThenSavedAndReplacedPerMemberApartFromTheHours(t *testing.T) {
+	db := openResetDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	planID, owner, member := resetPlan(t, db), uuid.New(), uuid.New()
+
+	if got, err := repo.DayPlanReset(ctx, planID, owner); err != nil || got != DefaultReset {
+		t.Fatalf("never saved = %+v, %v; want the default", got, err)
+	}
+	for _, want := range []Reset{{Enabled: false, Hour: 4}, {Enabled: true, Hour: 12}, {Enabled: false, Hour: 0}} {
+		saved, err := repo.SaveDayPlanReset(ctx, planID, owner, want)
+		if err != nil {
+			t.Fatalf("SaveDayPlanReset(%+v): %v", want, err)
+		}
+		read, err := repo.DayPlanReset(ctx, planID, owner)
+		if err != nil || saved != want || read != want {
+			t.Fatalf("saved %+v read %+v, %v; want %+v", saved, read, err, want)
+		}
+	}
+	if got, err := repo.DayPlanReset(ctx, planID, member); err != nil || got != DefaultReset {
+		t.Fatalf("member's reset = %+v, %v; want untouched by the owner's save", got, err)
+	}
+	if s, err := repo.DayPlanSettings(ctx, planID, owner); err != nil || s.Asked {
+		t.Fatalf("hours = %+v, %v; a reset save must not ask the hours", s, err)
+	}
+	if _, err := repo.SaveDayPlanSettings(ctx, planID, member, ptr(60)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.DayPlanReset(ctx, planID, member); err != nil || got != DefaultReset {
+		t.Fatalf("member's reset after an hours save = %+v, %v; want the default", got, err)
+	}
+}
+
+// The migration's CHECK refuses what ErrResetHourInvalid does, whoever writes it.
+func TestResetMigrationIntegration_CheckRefusesAnHourOutsideZeroToTwelve(t *testing.T) {
+	db := openResetDB(t)
+	planID := resetPlan(t, db)
+
+	for _, hour := range []int{-1, 13, 23, 24} {
+		if _, err := db.Exec(`INSERT INTO day_plan_resets (plan_id, user_id, enabled, reset_hour) VALUES ($1, $2, true, $3)`,
+			planID, uuid.New(), hour); err == nil {
+			t.Errorf("reset_hour %d was stored, want the CHECK to refuse it", hour)
+		}
+	}
+	for _, hour := range []int{0, 6, 12} {
+		if _, err := db.Exec(`INSERT INTO day_plan_resets (plan_id, user_id, enabled, reset_hour) VALUES ($1, $2, false, $3)`,
+			planID, uuid.New(), hour); err != nil {
+			t.Errorf("reset_hour %d refused: %v", hour, err)
+		}
+	}
+}

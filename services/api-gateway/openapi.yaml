@@ -486,7 +486,7 @@ components:
       additionalProperties: false
       properties:
         asked:
-          description: true once the caller has saved a setting for this plan, a null dailyMinutes included; false until then
+          description: true once the caller has saved a setting for this plan, a null dailyMinutes included; false until then. Saving the daily reset never changes it
           type: boolean
         dailyMinutes:
           description: The caller's daily time on this plan, in whole minutes; absent when unset, and the day plan is sized for a typical day
@@ -495,8 +495,19 @@ components:
           minimum: 30
           multipleOf: 30
           type: integer
+        resetEnabled:
+          description: "The caller's daily reset for this plan, shared by the generated and the custom day plan: true, the day plans start fresh each day at resetHour; false, a day with nothing stored carries the latest stored day forward. true when the caller never saved one"
+          type: boolean
+        resetHour:
+          description: The local hour the new day starts at while resetEnabled is true, 0 (12am) to 12 (12pm); 0 when the caller never saved one, and kept, unused, while resetEnabled is false
+          format: int64
+          maximum: 12
+          minimum: 0
+          type: integer
       required:
         - asked
+        - resetEnabled
+        - resetHour
       type: object
     ErrorDetail:
       additionalProperties: false
@@ -853,6 +864,27 @@ components:
         - id
         - name
         - similarity
+      type: object
+    SetDayPlanResetRequest:
+      additionalProperties: false
+      properties:
+        enabled:
+          description: "true: the day plans start fresh each day at hour. false: a day with nothing stored carries the latest stored day forward, entries and ticks"
+          type: boolean
+        hour:
+          description: The local hour the new day starts at, 0 (12am) to 12 (12pm); kept while enabled is false
+          format: int64
+          maximum: 12
+          minimum: 0
+          type: integer
+        planId:
+          description: Plan id
+          format: uuid
+          type: string
+      required:
+        - planId
+        - enabled
+        - hour
       type: object
     SetDayPlanSettingsRequest:
       additionalProperties: false
@@ -1883,6 +1915,62 @@ paths:
       security:
         - bearerAuth: []
       summary: Switch revisions for an item
+  /api/insights/day-plan/reset:
+    put:
+      description: "Saves the caller's daily reset for the plan and returns the caller's whole day plan setting. Per user on a shared plan, and shared by the caller's generated and custom day plans. enabled true starts both day plans fresh each day at hour, a whole local hour from 0 (12am) to 12 (12pm); enabled false carries the latest stored day forward to a day with nothing stored. hour is kept while enabled is false. A later save replaces an earlier one. Saving never plans and never carries: no model call, no draw, no copy, the stored day plans, refreshesRemaining and asked unchanged; the setting applies from the next read. A plan the caller cannot access is 404."
+      operationId: setDayPlanReset
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetDayPlanResetRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DayPlanSettingsResponse"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Save the daily reset for a plan
   /api/insights/day-plan/settings:
     put:
       description: "Saves the caller's day plan setting for the plan and returns it: dailyMinutes, the time a day the caller spends on this plan, or null to go back to the default, a typical day. Per user on a shared plan. Any save marks the plan asked for the caller, a null included; a later save replaces an earlier one. Saving never plans: no model call, no draw, the stored day plan and refreshesRemaining unchanged; the setting applies the next time the caller plans their day. A plan the caller cannot access is 404."

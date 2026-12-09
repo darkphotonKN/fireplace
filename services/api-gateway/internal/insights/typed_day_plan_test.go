@@ -40,6 +40,9 @@ type fakeDayPlans struct {
 	settings    DayPlanSettingsResponse
 	gotMinutes  *int
 	setSettings bool
+
+	gotHour  int
+	setReset bool
 }
 
 func (f *fakeDayPlans) SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error {
@@ -472,15 +475,17 @@ func (f *fakeDayPlans) SetDayPlanSettings(ctx context.Context, planID, userID uu
 
 const settingsPath = dayPlanPath + "/settings"
 
-// FS-02JBZ R101: settings are always on the day plan, dailyMinutes only when set.
+// FS-02JBZ R101: settings are always on the day plan, dailyMinutes only when
+// set. FS-KK5FT R28: the reset fields always, a reset that is off included.
 func TestDayPlan_SettingsAreAlwaysPresentAndMinutesOnlyWhenSet(t *testing.T) {
 	for name, tc := range map[string]struct {
 		settings DayPlanSettingsResponse
 		want     string
 	}{
-		"never asked": {DayPlanSettingsResponse{}, `"settings":{"asked":false}`},
-		"no budget":   {DayPlanSettingsResponse{Asked: true}, `"settings":{"asked":true}`},
-		"2 hours":     {DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120)}, `"settings":{"dailyMinutes":120,"asked":true}`},
+		"never asked": {DayPlanSettingsResponse{ResetEnabled: true}, `"settings":{"asked":false,"resetEnabled":true,"resetHour":0}`},
+		"no budget":   {DayPlanSettingsResponse{Asked: true, ResetEnabled: true}, `"settings":{"asked":true,"resetEnabled":true,"resetHour":0}`},
+		"2 hours":     {DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true}, `"settings":{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0}`},
+		"reset off":   {DayPlanSettingsResponse{ResetEnabled: false, ResetHour: 4}, `"settings":{"asked":false,"resetEnabled":false,"resetHour":4}`},
 	} {
 		plan := DayPlanResponse{PlanID: uuid.New(), Date: "2026-10-25", Status: "not_planned", RefreshesRemaining: 3, Settings: tc.settings}
 		api := newDayPlanAPI(t, &fakeDayPlans{plan: plan}, uuid.New())
@@ -503,8 +508,8 @@ func TestSetDayPlanSettings_ForwardsIdentityPlanAndMinutesAndPublishesTheSetting
 		settings DayPlanSettingsResponse
 		wantBody string
 	}{
-		"120":  {120, ptrInt(120), DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120)}, `{"dailyMinutes":120,"asked":true}`},
-		"null": {nil, nil, DayPlanSettingsResponse{Asked: true}, `{"asked":true}`},
+		"120":  {120, ptrInt(120), DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true}, `{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0}`},
+		"null": {nil, nil, DayPlanSettingsResponse{Asked: true, ResetEnabled: true}, `{"asked":true,"resetEnabled":true,"resetHour":0}`},
 	} {
 		caller, planID := uuid.New(), uuid.New()
 		d := &fakeDayPlans{settings: tc.settings}
@@ -589,6 +594,104 @@ func TestSetDayPlanSettings_APlanTheCallerCannotAccessIs404NotFound(t *testing.T
 			}
 			if d.setSettings != tc.reached {
 				t.Fatalf("insights-service reached = %v, want %v", d.setSettings, tc.reached)
+			}
+		})
+	}
+}
+
+func (f *fakeDayPlans) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (DayPlanSettingsResponse, error) {
+	f.calls++
+	f.gotPlan, f.gotUser, f.gotEnabled, f.gotHour, f.setReset = planID, userID, &enabled, hour, true
+	return f.settings, f.err
+}
+
+const resetPath = dayPlanPath + "/reset"
+
+// FS-KK5FT R25, R28: the caller's reset is forwarded with their identity and
+// the whole DayPlanSettings comes back, the reset fields always present.
+func TestSetDayPlanReset_ForwardsIdentityPlanAndResetAndPublishesTheSetting(t *testing.T) {
+	caller, planID := uuid.New(), uuid.New()
+	d := &fakeDayPlans{settings: DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: false, ResetHour: 4}}
+
+	resp := newDayPlanAPI(t, d, caller).Put(resetPath, map[string]any{"planId": planID.String(), "enabled": false, "hour": 4})
+
+	want := `{"dailyMinutes":120,"asked":true,"resetEnabled":false,"resetHour":4}`
+	if resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != want {
+		t.Fatalf("status %d body %s, want 200 %s", resp.Code, resp.Body.String(), want)
+	}
+	if !d.setReset || d.gotUser != caller || d.gotPlan != planID || d.gotEnabled == nil || *d.gotEnabled || d.gotHour != 4 {
+		t.Fatalf("service called %v with user %s plan %s enabled %v hour %d", d.setReset, d.gotUser, d.gotPlan, d.gotEnabled, d.gotHour)
+	}
+}
+
+// R27: shape failures are 422 at the boundary and never forwarded. The
+// VALIDATION_FAILED code is the mounted gateway's:
+// TestMount_SetDayPlanResetShapeFailuresAreValidationFailed.
+func TestSetDayPlanReset_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
+	plan := uuid.NewString()
+	for name, body := range map[string]map[string]any{
+		"hour -1":          {"planId": plan, "enabled": true, "hour": -1},
+		"hour 13":          {"planId": plan, "enabled": true, "hour": 13},
+		"hour 24":          {"planId": plan, "enabled": true, "hour": 24},
+		"hour 4.5":         {"planId": plan, "enabled": true, "hour": 4.5},
+		"hour a string":    {"planId": plan, "enabled": true, "hour": "4"},
+		"enabled a string": {"planId": plan, "enabled": "false", "hour": 4},
+		"missing enabled":  {"planId": plan, "hour": 4},
+		"missing hour":     {"planId": plan, "enabled": true},
+		"missing planId":   {"enabled": true, "hour": 4},
+		"malformed planId": {"planId": "nope", "enabled": true, "hour": 4},
+		"unknown member":   {"planId": plan, "enabled": true, "hour": 4, "minute": 30},
+		"identity in body": {"planId": plan, "enabled": true, "hour": 4, "userId": uuid.NewString()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := &fakeDayPlans{}
+			resp := newDayPlanAPI(t, d, uuid.New()).Put(resetPath, body)
+
+			if resp.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
+			}
+			if d.calls != 0 {
+				t.Fatal("a malformed request reached insights-service")
+			}
+		})
+	}
+}
+
+// R25, R32, Edge States "Plan not accessible": a plan the caller can't access
+// is 404 whether the gateway refuses it or insights-service does; insights
+// unreachable is 503.
+func TestSetDayPlanReset_RefusalsCarryTheirCode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		access     PlanAccess
+		svcErr     error
+		wantStatus int
+		wantCode   errcode.Code
+		reached    bool
+	}{
+		"stranger at the gateway": {plangw.NewAccess(relations{rel: plangw.RelationNone}), nil, http.StatusNotFound, errcode.NotFound, false},
+		"refused downstream":      {allowAccess{}, status.Error(codes.NotFound, "no plan"), http.StatusNotFound, errcode.NotFound, true},
+		"insights down":           {allowAccess{}, status.Error(codes.Unavailable, "down"), http.StatusServiceUnavailable, errcode.ServiceUnavailable, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := &fakeDayPlans{err: tc.svcErr}
+			cfg := huma.DefaultConfig("test", "1")
+			cfg.CreateHooks = nil
+			_, api := humatest.New(t, cfg)
+			RegisterDayPlanOperations(api, d, tc.access, func(ctx huma.Context, next func(huma.Context)) {
+				next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), uuid.New())))
+			}, nil)
+
+			resp := api.(humatest.TestAPI).Put(resetPath, map[string]any{"planId": uuid.NewString(), "enabled": true, "hour": 0})
+
+			var p struct {
+				Code errcode.Code `json:"code"`
+			}
+			json.Unmarshal(resp.Body.Bytes(), &p)
+			if resp.Code != tc.wantStatus || p.Code != tc.wantCode {
+				t.Fatalf("status %d code %q, want %d %q: %s", resp.Code, p.Code, tc.wantStatus, tc.wantCode, resp.Body.String())
+			}
+			if d.setReset != tc.reached {
+				t.Fatalf("insights-service reached = %v, want %v", d.setReset, tc.reached)
 			}
 		})
 	}

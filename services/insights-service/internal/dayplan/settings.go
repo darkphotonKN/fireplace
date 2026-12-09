@@ -22,13 +22,49 @@ const (
 var ErrDailyMinutesInvalid = fmt.Errorf("%w: daily minutes must be %d-%d in steps of %d",
 	commonconstants.ErrInvalidInput, MinDailyMinutes, MaxDailyMinutes, DailyMinutesStep)
 
+// MaxResetHour bounds the reset hour (FS-KK5FT R1): a whole local hour, 0
+// (12am) to 12 (12pm). A later hour would put the plan date outside the date
+// rule's window for part of the day west of UTC.
+const MaxResetHour = 12
+
+// ErrResetHourInvalid: a reset hour outside 0–MaxResetHour (FS-KK5FT R4). It
+// is an InvalidInput, so the shared mapper answers InvalidArgument.
+var ErrResetHourInvalid = fmt.Errorf("%w: reset hour must be 0-%d",
+	commonconstants.ErrInvalidInput, MaxResetHour)
+
 // Settings is one user's day plan setting for one plan (R93, R94).
 // DailyMinutes is the user's daily time on the plan, nil when unset. Asked is
 // true once the user has saved anything for the plan, a nil DailyMinutes
-// included; the zero Settings is a user who never has.
+// included; the zero DailyMinutes and Asked are a user who never has. Reset
+// is the user's daily reset for the plan, stored apart from the rest and
+// never touching Asked (FS-KK5FT D8, R6).
 type Settings struct {
 	DailyMinutes *int
 	Asked        bool
+	Reset        Reset
+}
+
+// Reset is one user's daily reset for one plan (FS-KK5FT R1), shared by both
+// kinds of day plan. Enabled: the day starts fresh at Hour, local. Off: a
+// read carries the last stored day forward (R8). Hour is kept, unused, while
+// off (S4).
+type Reset struct {
+	Enabled bool
+	Hour    int
+}
+
+// DefaultReset is the reset of a user who never saved one: on, at 12am (D2).
+var DefaultReset = Reset{Enabled: true, Hour: 0}
+
+// ResetStore persists daily resets per (plan, user) (FS-KK5FT R2), apart from
+// SettingsStore: saving one never asks the hours, and the other way round.
+type ResetStore interface {
+	// DayPlanReset returns the user's reset for the plan; DefaultReset when
+	// they never saved one.
+	DayPlanReset(ctx context.Context, planID, userID uuid.UUID) (Reset, error)
+	// SaveDayPlanReset stores r as the user's reset for the plan, replacing
+	// any earlier one, and returns what is stored.
+	SaveDayPlanReset(ctx context.Context, planID, userID uuid.UUID, r Reset) (Reset, error)
 }
 
 // SettingsStore persists day plan settings per (plan, user) (R95).
@@ -43,7 +79,8 @@ type SettingsStore interface {
 
 // SetDayPlanSettings saves the caller's day plan setting for the plan (R102):
 // dailyMinutes, or nil to go back to the default, and returns the saved
-// setting, asked from then on. A later save replaces it.
+// setting, asked from then on, with the stored daily reset beside it, which
+// it never writes (FS-KK5FT R5, R6). A later save replaces it.
 //
 // It refuses daily minutes off the range or step with ErrDailyMinutesInvalid
 // (R105), and a plan the caller cannot access is NotFound from plan-service,
@@ -61,7 +98,52 @@ func (s *Service) SetDayPlanSettings(ctx context.Context, planID, userID uuid.UU
 	if err != nil {
 		return Settings{}, fmt.Errorf("dayplan: save settings: %w", err)
 	}
+	if saved.Reset, err = s.resets.DayPlanReset(ctx, planID, userID); err != nil {
+		return Settings{}, fmt.Errorf("dayplan: reset: %w", err)
+	}
 	return saved, nil
+}
+
+// SetDayPlanReset saves the caller's daily reset for the plan (FS-KK5FT R3):
+// enabled, and the hour, kept even when off (S4). It returns the caller's
+// whole setting, the hours as stored and the reset as saved. A later save
+// replaces it.
+//
+// It refuses an hour outside 0–MaxResetHour with ErrResetHourInvalid (R4),
+// and a plan the caller cannot access is NotFound from plan-service, asked as
+// the caller. It writes nothing but the reset: no draw, no carry, no day
+// plan, tick, counter, ledger or hours row, so Asked is unchanged (R5). The
+// reset applies from the next read (D7).
+func (s *Service) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int) (Settings, error) {
+	if hour < 0 || hour > MaxResetHour {
+		return Settings{}, fmt.Errorf("%w: got %d", ErrResetHourInvalid, hour)
+	}
+	if _, err := s.plans.GetPlanProfile(ctx, planID, userID); err != nil {
+		return Settings{}, fmt.Errorf("dayplan: read plan: %w", err)
+	}
+	saved, err := s.resets.SaveDayPlanReset(ctx, planID, userID, Reset{Enabled: enabled, Hour: hour})
+	if err != nil {
+		return Settings{}, fmt.Errorf("dayplan: save reset: %w", err)
+	}
+	settings, err := s.settings.DayPlanSettings(ctx, planID, userID)
+	if err != nil {
+		return Settings{}, fmt.Errorf("dayplan: settings: %w", err)
+	}
+	settings.Reset = saved
+	return settings, nil
+}
+
+// dayPlanSettings is the user's whole setting for the plan: the hours and the
+// reset, each its default when never saved (R101, FS-KK5FT R6).
+func (s *Service) dayPlanSettings(ctx context.Context, planID, userID uuid.UUID) (Settings, error) {
+	settings, err := s.settings.DayPlanSettings(ctx, planID, userID)
+	if err != nil {
+		return Settings{}, fmt.Errorf("dayplan: settings: %w", err)
+	}
+	if settings.Reset, err = s.resets.DayPlanReset(ctx, planID, userID); err != nil {
+		return Settings{}, fmt.Errorf("dayplan: reset: %w", err)
+	}
+	return settings, nil
 }
 
 // validDailyMinutes reports whether m is unset or within R94's range and step.

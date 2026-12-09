@@ -24,8 +24,10 @@ service InsightsService {
 
   // GetDayPlan returns the stored day plan for (plan, user, date), or status
   // "not_planned" with no groups when none is stored (FS-02JBZ R14). It never
-  // calls the model, never draws by rules and never copies another date's
-  // plan forward. A date more than one day from the server's UTC date is
+  // calls the model and never draws by rules. With the caller's daily reset
+  // off, a date with no generated plan first carries the latest earlier one
+  // forward, entries and ticks, and serves it like any stored plan (FS-KK5FT
+  // R8-R19). A date more than one day from the server's UTC date is
   // InvalidArgument with ErrorInfo reason BRIEF_DATE_OUT_OF_RANGE.
   rpc GetDayPlan(GetDayPlanRequest) returns (GetDayPlanResponse);
 
@@ -79,6 +81,17 @@ service InsightsService {
   // the caller cannot access is NotFound.
   rpc SetDayPlanSettings(SetDayPlanSettingsRequest) returns (SetDayPlanSettingsResponse);
 
+  // SetDayPlanReset saves the caller's daily reset for a plan (FS-KK5FT
+  // R3-R5), shared by the generated and the custom day plan, and returns the
+  // caller's whole DayPlanSettings: the hours as stored and the reset as
+  // saved. enabled and hour are both taken as sent; hour, a whole local hour
+  // 0-12 (12am-12pm), is kept while off. A later save replaces an earlier
+  // one. It never draws and never carries: nothing is written but the reset,
+  // so asked is unchanged, and it applies from the next read. Refusals: an
+  // hour outside 0-12 is InvalidArgument; a plan the caller cannot access is
+  // NotFound.
+  rpc SetDayPlanReset(SetDayPlanResetRequest) returns (SetDayPlanResetResponse);
+
   // SummarizeNote writes one plain paragraph of at most 280 characters
   // summarizing a note's body, and returns it (FS-PGG2N R38-R44). It stores
   // nothing, writes nothing to plan-service and publishes no event: saving the
@@ -96,7 +109,8 @@ service InsightsService {
   // GetCustomDayPlan returns the caller's custom day plan for (plan, date):
   // status "planned" with its entries in order, or "not_planned" with none
   // when nothing was ever added for the date (FS-QVWTD R14). It never calls
-  // the model. Refusals: a date more than one day from the server's UTC date
+  // the model. With the caller's daily reset off, a date with no custom plan
+  // first carries the latest earlier one forward (FS-KK5FT B1). Refusals: a date more than one day from the server's UTC date
   // is InvalidArgument with ErrorInfo reason BRIEF_DATE_OUT_OF_RANGE; a plan
   // the caller cannot access is NotFound.
   rpc GetCustomDayPlan(GetCustomDayPlanRequest) returns (GetCustomDayPlanResponse);
@@ -225,14 +239,35 @@ message SetDayPlanSettingsResponse {
   DayPlanSettings settings = 1;
 }
 
+message SetDayPlanResetRequest {
+  string plan_id = 1;
+  // user_id is the caller's verified identity, forwarded by the gateway.
+  string user_id = 2;
+  // enabled: the day plans start fresh each day at hour; off, a read carries
+  // the last stored day forward.
+  bool enabled = 3;
+  // hour is the reset hour, a whole local hour 0-12; kept while off.
+  int32 hour = 4;
+}
+
+message SetDayPlanResetResponse {
+  DayPlanSettings settings = 1;
+}
+
 // DayPlanSettings is one user's day plan setting for one plan.
 message DayPlanSettings {
   // daily_minutes is the user's daily time on the plan, 30-720 in steps of
   // 30; unset when they have not given one.
   optional int32 daily_minutes = 1;
   // asked is true once the user has saved a setting for the plan, an unset
-  // daily_minutes included.
+  // daily_minutes included. Saving the reset never changes it.
   bool asked = 2;
+  // reset_enabled is the user's daily reset for the plan, shared by both day
+  // plans; always filled, true when they never saved one (FS-KK5FT R6).
+  bool reset_enabled = 3;
+  // reset_hour is the reset hour, 0-12; always filled, 0 (12am) when they
+  // never saved one, and kept while reset_enabled is false.
+  int32 reset_hour = 4;
 }
 
 // DayPlan is up to 6 entries in up to 3 groups for one user on one plan for
