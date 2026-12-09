@@ -592,3 +592,130 @@ change is cheap to reverse (R49).
 - Clamping the milestone's own title.
 - A per-user setting for the cap or the flag; the flag is a code constant.
 - Any API, gRPC, data or route change.
+
+## Change: fit-first milestone card
+Status: work-order
+Date: 2026-12-10
+
+The bounded card (§Change: bounded milestone card) folded done steps as soon as there was one,
+so a card that would have fit whole showed "3 done" and one step, saving space for nothing. Its
+kept-step rule also meant ticking left rows crossed out in place, and a step added past the cap
+stayed drawn, so the card only snapped to its bound after a reload. This change makes the card
+fit first: everything is drawn while it fits, done steps fold only when that is what makes it fit,
+and the card re-folds live, with a short fold-up animation, the moment a break point is crossed.
+The done summary becomes a chip with a hover show/hide toggle, and the overflow becomes a faded
+last row with a count. Picked in two rounds of `/variants`: D3 (chip) + M4 (fade and count),
+then A1 (fold up) + T3 (show / hide, small, beside the chip).
+
+Client only, in `ChecklistGrid.tsx` and the pure helper in `client/src/lib/boundedCard.ts`.
+**Superseded** from the previous change: R50–R57 and R59 (rows, window, done line, overflow link,
+drawn rows, kept steps, small card), and the acceptance criteria and edge states that quote them.
+**Standing:** R48 (which cards), R49 (the flag; off is today's full card), R58 (2-line step
+clamp), R60 (only drawn rows drag), R61 (Move up/down), R62 (unchanged parts), R63 (client only).
+
+### Requirements
+
+#### Fit
+
+- **R64.** A card's **rows** are its children in the grid's input, task and note steps alike, in
+  plan order. A note is never done. The **row budget** is **7**: the most step-area lines a bounded
+  card draws, counting the chip and the overflow line as one each. Rows count one each whatever
+  their text length; the 2-line clamp (R58) bounds a long one. *(Default. Reason: 7 is the tallest
+  the bounded card already was, chip plus 5 rows plus overflow.)*
+- **R65.** **Fits:** with at most 7 rows the card draws every row in plan order, done steps
+  crossed out in place, with no chip and no overflow. *(User: "try to get everything to fit, and
+  only if it can't it shows more.")*
+- **R66.** **Fold:** with more than 7 rows and **at least 2** done task steps, every done step
+  folds into the **done chip**, and the card draws the chip, then its open rows in plan order. One
+  done step never folds: a chip reading "1 done" takes the same line the step does. *(User: a
+  single item is not worth collapsing. Folding is all or nothing: never some done steps crossed
+  out and the rest in the chip.)*
+- **R67.** **Overflow:** if the folded card still needs more than 7 lines (more than 6 open rows),
+  it draws the chip, the first **5** open rows and the overflow line. A card with at most 1 done
+  step and more than 7 rows draws its first **6** rows in plan order (a done one crossed out) and
+  the overflow line. Either way the card is 7 lines.
+- **R68.** The **overflow line** reads "N more", right-aligned and quiet, where N counts the rows
+  not drawn. It links to the milestone's page, named "N more steps: open ‹title›". N is always
+  at least 2, because a line that stood for one row would take that row's place. The last drawn
+  row above it is faded, so the list reads as continuing. It never
+  expands the card inline.
+- **R69.** The **done chip** is a small pill reading "N done", N counting the folded done steps. The
+  chip links to the milestone's page, named "N done steps: open ‹title›". N is at least 2 (R66).
+- **R70.** Order on a bounded card: the chip, the drawn rows, the overflow line, then the add-step
+  composer as today.
+
+#### Show and hide
+
+- **R71.** Beside the chip sits a **show/hide toggle**: a small text button, the chip's size and
+  colour, reading "Show" or "Hide", no border or fill. It appears while the pointer is over the
+  chip's line or it has focus, and always on devices without hover. *(User: "small with a slicker
+  design that fits the theme, right next to it".)*
+- **R72.** **Show** draws every row in plan order, done ones crossed out, with the chip (and its
+  "Hide") still on top and no overflow line: the card may then run past 7 lines, by choice.
+  **Hide** returns to R66–R67. The shown state is per card, in the grid only, and forgotten when the
+  grid unmounts. No storage, no server state.
+
+#### Live re-fold and motion
+
+- **R73.** The card re-folds **live**. Ticking, unticking, adding, duplicating, deleting,
+  archiving, outdenting or converting a step re-applies R65–R67 at once; nothing waits for a
+  reload, and no step is kept drawn past its rule. *(User: "x more should be fixed to be hidden".
+  This removes the previous change's kept steps.)* Ticking an open row on a folded card sends it
+  into the chip and lets the next hidden open row in.
+- **R74.** Crossing a break point animates: a row leaving the drawn set **folds up** (its height
+  closes while it fades and lifts slightly), and a row joining **unfolds** the same way in
+  reverse, about 300 ms. When the chip's or the overflow's count changes, the number pulses once.
+  A leaving row is inert while it folds. *(Picked: A1 fold up.)*
+- **R75.** Under `prefers-reduced-motion` nothing moves: rows appear and disappear at once, and no
+  pulse plays.
+- **R76.** Motion plays only for a card that was already on screen with its steps open. First
+  render, paging to a card, expanding a collapsed card and a card's own arrival draw it at rest.
+
+### Acceptance Criteria
+
+- [ ] 3 done + 4 open (7 rows): all seven drawn, done ones crossed out; no chip, no overflow.
+- [ ] 1 done + 6 open (7 rows): all seven drawn.
+- [ ] 3 done + 5 open (8 rows): chip "3 done", then the 5 open rows; no overflow.
+- [ ] 3 done + 6 open: chip, the 6 open rows, no overflow (7 lines).
+- [ ] 14 done + 8 open: chip "14 done", the first 5 open rows, "3 more"; the 5th row is faded.
+- [ ] 1 done + 8 open: the first 6 rows (the done one crossed out where it sits), "3 more".
+- [ ] 0 done + 9 open: the first 6 rows, "3 more".
+- [ ] Notes count as open rows in every rule above.
+- [ ] Chip and overflow link to `/plan/‹planId›/m/‹milestoneId›` with the names in R68–R69.
+- [ ] "Show" draws every row with the chip and "Hide" on top and no overflow; "Hide" folds back.
+      The toggle is hidden at rest and shown on hover or focus of the chip's line.
+- [ ] Ticking an open row on a folded card: it leaves the drawn rows, the chip reads one more, the
+      next hidden open row joins, the overflow reads one less, with no reload.
+- [ ] Adding a step that takes a card from 7 to 8 rows folds its done steps (when there are 2 or
+      more) without a reload.
+- [ ] A leaving row is rendered inert during its fold, then removed; reduced motion skips it.
+- [ ] The flag off still draws today's full card (R49).
+- [ ] The helper is pure and unit-tested: budget, fold, overflow, one-done, notes, shown.
+- [ ] Client test suite, lint and build pass.
+
+### Edge States
+
+| Situation | Behavior |
+| --- | --- |
+| No steps | As today. |
+| Exactly 7 rows | Fits: all drawn (R65). |
+| 8th row added, 2+ done | Done steps fold into the chip, animated (R66, R74). |
+| 8th row added, 0–1 done | First 6 rows and "2 more" (R67). |
+| All task steps done, 8+ rows, no notes | Chip, no rows, full meter, nudge. |
+| Shown, then a step ticked | Stays shown; the step crosses out in place. |
+| Shown, then rows drop to 7 or fewer | Fits; chip and toggle go; the shown state no longer matters. |
+| Untick a step while shown | Stays shown; the chip count drops by one. |
+| Last done step unticked so done < 2 | Unfolds: the done one is drawn crossed out in place (R67). |
+| Drawn step deleted | It goes; the next hidden row joins, animated. |
+| Ticking several steps quickly | Each fold runs on its own; the counts are always current. |
+| Collapsed card | Draws no steps, chip or overflow, as today (R62). |
+| Paging away and back | The card draws at rest; the shown state survives on the same mount. |
+| Reduced motion | No animation (R75). |
+| Flag off | Today's full card (R49). |
+
+### Out of Scope
+
+- Measuring rendered height: the budget counts rows (R64).
+- Remembering the shown state across reloads.
+- Animating cards among cards, or the list view.
+- Any API, gRPC, data or route change.
