@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronRight, Maximize2, Plus } from 'lucide-react';
 import {
@@ -22,8 +22,10 @@ import {
   itemName,
   NOTE_CARD_LINES,
   NOTE_ROW_CHIP,
+  NOTE_ROW_LINES,
   NOTE_ROW_LINK,
 } from '@/lib/noteText';
+import { BOUNDED_MILESTONE_CARDS, boundCard } from '@/lib/boundedCard';
 import type { ChecklistGroup } from '@/lib/nesting';
 import type { ChecklistItem } from '@/services/api';
 
@@ -81,6 +83,8 @@ export interface ChecklistGridProps {
   /**
    * Items just created, which fade in where they landed — the same arrival
    * the list gives a new row, so a card made from the composer is found.
+   * It also decides which steps are kept: every id seen arriving stays drawn
+   * on its bounded card for the rest of the grid's mount (R56).
    */
   arriving?: Readonly<Record<string, boolean>>;
   /**
@@ -112,9 +116,50 @@ export interface ChecklistGridProps {
    * stays with the caller, as the URLs do.
    */
   onEditNote?: (id: string) => void;
+  /**
+   * Whether a milestone card with a page link is bounded: done steps folded
+   * into one line, at most five open rows, the rest a link away (FS-FSFEC
+   * R48–R63). Defaults to the client flag (R49); tests pin either state.
+   */
+  boundedCards?: boolean;
 }
 
 const isNote = (item: ChecklistItem) => (item.type ?? 'task') === 'note';
+
+/** The done line's and overflow link's names count in the singular at one (R53, R54). */
+const stepWord = (n: number) => (n === 1 ? 'step' : 'steps');
+
+/**
+ * A task step's text on a bounded card (R58): line breaks kept, a long word
+ * wrapping, clamped to the note row's lines.
+ */
+const STEP_CLAMP = cn('whitespace-pre-line break-words', clampClass(NOTE_ROW_LINES));
+
+/**
+ * The done line or the overflow link (R53, R54): a row of the steps list that
+ * is a way to the milestone's page, quiet like the card's other chrome.
+ */
+function CardLine({
+  href,
+  label,
+  children,
+}: {
+  href: string;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <li>
+      <Link
+        href={href}
+        aria-label={label}
+        className="ml-[3px] inline-block rounded-sm py-1 text-sm leading-5 text-foreground/40 outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-ring/60"
+      >
+        {children}
+      </Link>
+    </li>
+  );
+}
 
 /** done / total over the task children only; notes never count as progress. */
 function taskProgress(children: ChecklistItem[]) {
@@ -143,6 +188,7 @@ export default function ChecklistGrid({
   onDuplicate,
   noteHref,
   onEditNote,
+  boundedCards = BOUNDED_MILESTONE_CARDS,
 }: ChecklistGridProps) {
   // Rename and add live here rather than in the list's shared edit state: the
   // two views are never on screen together, and a card's input has nothing to
@@ -153,6 +199,20 @@ export default function ChecklistGrid({
   const [addText, setAddText] = useState('');
   const [isAdding, setIsAdding] = useState(false);
   const addInputRef = useRef<HTMLInputElement>(null);
+
+  // Steps touched on this grid during the visit stay drawn on a bounded card
+  // (R56): ticked or unticked here, or just added. Memory only, so it goes
+  // when the grid unmounts; paging only changes `groups` and keeps it.
+  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
+  const keep = (ids: string[]) =>
+    setKept((prev) =>
+      ids.every((id) => prev.has(id)) ? prev : new Set([...prev, ...ids])
+    );
+  // An add, by the card's composer, the new-milestone composer's filling or
+  // Duplicate, reaches the grid only as a moment in `arriving`: kept from the
+  // render that first sees it, so the step is never hidden even for a frame.
+  const arrived = Object.keys(arriving).filter((id) => arriving[id] && !kept.has(id));
+  if (arrived.length > 0) keep(arrived);
 
   // Each card's milestone, read by the same derivation the strip uses so the
   // two can't disagree about a card's progress or whether it is complete.
@@ -219,13 +279,14 @@ export default function ChecklistGrid({
     />
   );
 
-  const renderText = (item: ChecklistItem, className: string) =>
+  /** `clamp` bounds the shown text only; renaming always edits it in full (R58). */
+  const renderText = (item: ChecklistItem, className: string, clamp = false) =>
     editingId === item.id ? (
       renderInput(item, className)
     ) : (
       <span
         onClick={() => startEdit(item)}
-        className={cn(className, 'min-w-0 flex-1 cursor-text')}
+        className={cn(className, 'min-w-0 flex-1 cursor-text', clamp && STEP_CLAMP)}
       >
         {item.description}
       </span>
@@ -299,6 +360,10 @@ export default function ChecklistGrid({
         const traced = item.id === tracedId;
         const openHref = milestone && milestoneHref?.(item.id);
         const noteOpenHref = isNote(item) && !item.archived && noteHref?.(item.id);
+        // A milestone with a page to point at draws a summary of its steps
+        // (R48); anything else draws every step, as before.
+        const bounded = boundedCards && openHref ? boundCard(children, kept) : null;
+        const drawn = bounded?.drawn ?? children;
 
         return (
           <SortableItem
@@ -474,12 +539,23 @@ export default function ChecklistGrid({
             {/* Steps. Folded away with the same state the list folds with, so
                 a block collapsed here is collapsed there. */}
             {children.length > 0 && !collapsed && (
+              // Only drawn steps are drag sources and drop targets (R60).
               <SortableContext
-                items={children.map((c) => c.id)}
+                items={drawn.map((c) => c.id)}
                 strategy={verticalListSortingStrategy}
               >
               <ul className="relative z-10 mt-3 space-y-0.5 border-t border-foreground/[0.07] pt-2.5">
-                {children.map((child) => (
+                {/* Done steps, folded into one line to the milestone's
+                    page (R53). */}
+                {openHref && bounded && bounded.doneCount > 0 && (
+                  <CardLine
+                    href={openHref}
+                    label={`${bounded.doneCount} done ${stepWord(bounded.doneCount)}: open ${item.description}`}
+                  >
+                    ✓ {bounded.doneCount} done
+                  </CardLine>
+                )}
+                {drawn.map((child) => (
                   <SortableItem
                     key={child.id}
                     id={child.id}
@@ -501,7 +577,10 @@ export default function ChecklistGrid({
                         <Checkbox
                           id={`card-step-${child.id}`}
                           checked={child.done}
-                          onCheckedChange={() => onToggleDone(child.id)}
+                          onCheckedChange={() => {
+                            keep([child.id]);
+                            onToggleDone(child.id);
+                          }}
                           aria-label={`Mark ${child.description} done`}
                         />
                       </span>
@@ -515,7 +594,8 @@ export default function ChecklistGrid({
                             child.done
                               ? 'text-foreground/40 line-through'
                               : 'text-foreground/80'
-                          )
+                          ),
+                          !!bounded
                         )}
                     <ItemDateChip item={child} className="self-center" />
                     {childHandle && (
@@ -548,6 +628,16 @@ export default function ChecklistGrid({
                   )}
                   </SortableItem>
                 ))}
+                {/* Open rows past the window: a way to the page, never an
+                    inline expand (R54). */}
+                {openHref && bounded && bounded.moreCount > 0 && (
+                  <CardLine
+                    href={openHref}
+                    label={`${bounded.moreCount} more ${stepWord(bounded.moreCount)}: open ${item.description}`}
+                  >
+                    +{bounded.moreCount} more →
+                  </CardLine>
+                )}
               </ul>
               </SortableContext>
             )}
