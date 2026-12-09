@@ -53,11 +53,17 @@ type PlanTree struct {
 	Items []TreeItem
 }
 
+// InPlanTree reports whether it belongs in the plan tree: a non-archived,
+// long-term task, done or not.
+func (it PlanItem) InPlanTree() bool {
+	return !it.Archived && it.Type == itemTypeTask && it.Scope == scopeLongterm
+}
+
 // NewPlanTree builds the plan tree from plan-service's items.
 func NewPlanTree(items []PlanItem) PlanTree {
 	out := make([]TreeItem, 0, len(items))
 	for _, it := range items {
-		if it.Archived || it.Type != itemTypeTask || it.Scope != scopeLongterm {
+		if !it.InPlanTree() {
 			continue
 		}
 		out = append(out, TreeItem{

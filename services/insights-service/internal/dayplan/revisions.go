@@ -158,17 +158,23 @@ func (s *Service) withRevisionSwitches(ctx context.Context, p DayPlan, learning 
 	// A copy, so the plan the store handed over is not written through.
 	groups := make([]Group, len(p.Groups))
 	for gi, g := range p.Groups {
-		groups[gi] = Group{Label: g.Label, Entries: slices.Clone(g.Entries)}
-		for ei := range groups[gi].Entries {
-			e := &groups[gi].Entries[ei]
-			if e.Kind == EntryExistingItem {
-				enabled := !off[*e.ItemID]
-				e.RevisionsEnabled = &enabled
-			}
-		}
+		groups[gi] = Group{Label: g.Label, Entries: withSwitches(g.Entries, off)}
 	}
 	p.Groups = groups
 	return p, nil
+}
+
+// withSwitches is a copy of entries with revisionsEnabled set on each
+// existing_item entry from off, the user's items switched off (R49).
+func withSwitches(entries []Entry, off map[uuid.UUID]bool) []Entry {
+	out := slices.Clone(entries)
+	for i := range out {
+		if e := &out[i]; e.Kind == EntryExistingItem {
+			enabled := !off[*e.ItemID]
+			e.RevisionsEnabled = &enabled
+		}
+	}
+	return out
 }
 
 func hasExistingItems(p DayPlan) bool {

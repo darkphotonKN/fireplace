@@ -198,3 +198,143 @@ export function hoursInWords(minutes: number): string {
   const half = minutes % 60 >= 30 ? '½' : '';
   return whole === 1 && !half ? '1 hour' : `${whole}${half} hours`;
 }
+
+/**
+ * The two plans the Day plan card holds (FS-QVWTD R23): FireIntelligence's,
+ * the generated one, and My day, the one the user builds.
+ */
+export type DayPlanView = 'fireIntelligence' | 'myDay';
+
+/**
+ * Which plan the card shows, or null for the unplanned card (FS-QVWTD R25,
+ * R26, R28, S9). The plan that exists wins; with both, the last choice stored
+ * on this browser, else FireIntelligence. A choice made on the switch this
+ * visit wins over either. With neither, the card is unplanned unless Build it
+ * myself was pressed, which opens My day before anything is stored.
+ */
+export function dayPlanView({
+  generated,
+  custom,
+  picked,
+  stored,
+  building,
+}: {
+  /** FireIntelligence's plan exists for the date. */
+  generated: boolean;
+  /** My day exists for the date (its first add happened). */
+  custom: boolean;
+  /** Chosen on the switch this visit. */
+  picked: DayPlanView | null;
+  /** The last choice stored on this browser. */
+  stored: DayPlanView | null;
+  building: boolean;
+}): DayPlanView | null {
+  if (!generated && !custom) return building ? 'myDay' : null;
+  if (picked) return picked;
+  if (generated && custom) return stored ?? 'fireIntelligence';
+  return generated ? 'fireIntelligence' : 'myDay';
+}
+
+/** The fields a picker row needs. Structural, so the generated API type fits. */
+export interface CandidateSource {
+  itemId: string;
+  text: string;
+  parentItemId?: string;
+  parentText?: string;
+}
+
+/** One milestone's rows in the picker, headed by the milestone's text. */
+export interface CandidateGroup {
+  /** The milestone's item id. */
+  id: string;
+  heading: string;
+  rows: CandidateSource[];
+}
+
+/**
+ * The picker's list (FS-QVWTD R33, R34): the candidates whose text or parent's
+ * text contains `query` (case- and whitespace-insensitive; blank keeps all),
+ * grouped by milestone in the order they came. A milestone that is itself
+ * pickable is its group's first row; a step whose milestone is not pickable
+ * still sits under its milestone's heading.
+ */
+export function groupCandidates(
+  candidates: readonly CandidateSource[],
+  query: string
+): CandidateGroup[] {
+  const wanted = normalize(query);
+  const groups = new Map<string, CandidateGroup>();
+  for (const c of candidates) {
+    const matches =
+      !wanted ||
+      normalize(c.text).includes(wanted) ||
+      (c.parentText !== undefined && normalize(c.parentText).includes(wanted));
+    if (!matches) continue;
+    const id = c.parentItemId ?? c.itemId;
+    let group = groups.get(id);
+    if (!group) {
+      group = { id, heading: c.parentText ?? c.text, rows: [] };
+      groups.set(id, group);
+    }
+    if (c.itemId === id) group.rows.unshift(c);
+    else group.rows.push(c);
+  }
+  return [...groups.values()];
+}
+
+/** My day's cap (FS-QVWTD D4): the 21st add is refused. */
+export const MY_DAY_MAX = 20;
+
+/** `ids` with `id` added (`on`) or removed. */
+export function toggled(
+  ids: ReadonlySet<string>,
+  id: string,
+  on: boolean
+): ReadonlySet<string> {
+  const next = new Set(ids);
+  if (on) next.add(id);
+  else next.delete(id);
+  return next;
+}
+
+/**
+ * My day's entries once an add's response lands (FS-QVWTD R35). The response
+ * was read on the server when the add got there, so anything this tab did to
+ * My day since is newer: an entry already on screen keeps its own copy (a
+ * tick confirmed meanwhile stays ticked), and an entry removed here never
+ * comes back. What the response adds goes in its place in the server's order;
+ * an entry on screen it doesn't know of (an add that landed first) stays, at
+ * the end.
+ */
+export function mergeAddedEntries<E extends { id: string }>(
+  onScreen: readonly E[],
+  added: readonly E[],
+  removed: ReadonlySet<string>
+): E[] {
+  const mine = new Map(onScreen.map((e) => [e.id, e]));
+  const merged = added
+    .filter((e) => !removed.has(e.id))
+    .map((e) => mine.get(e.id) ?? e);
+  const seen = new Set(merged.map((e) => e.id));
+  return [...merged, ...onScreen.filter((e) => !seen.has(e.id))];
+}
+
+/**
+ * `entries` with `entry` back where it stood (FS-QVWTD R31): after the last
+ * of the entries that stood before it (`before`, in order) that is still
+ * there, or first when none is. Entries added since come later in My day's
+ * order, so they stay after it.
+ */
+export function restoreEntry<E extends { id: string }>(
+  entries: readonly E[],
+  entry: E,
+  before: readonly string[]
+): E[] {
+  if (entries.some((e) => e.id === entry.id)) return [...entries];
+  const earlier = new Set(before);
+  let at = 0;
+  entries.forEach((e, i) => {
+    if (earlier.has(e.id)) at = i + 1;
+  });
+  return [...entries.slice(0, at), entry, ...entries.slice(at)];
+}

@@ -68,6 +68,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/insights/day-plan/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the items that can be added to a custom day plan
+         * @description Returns every pickable item of the plan (an open, non-archived, long-term task, top-level or child) in tree order, each child with its parent's id and text. q, when sent, keeps the items whose own or parent's text contains it, case-insensitively; blank filters nothing, and over 200 characters is a validation failure. Reads only; takes no date. A plan the caller cannot access is 404.
+         */
+        get: operations["listDayPlanCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/insights/day-plan/custom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the custom day plan for a plan
+         * @description Returns the day plan the caller built by hand for the plan and date: up to twenty entries in the order they were added, or status not_planned with no entries when nothing was added for the date. A read never generates anything. A date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404.
+         */
+        get: operations["getCustomDayPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/insights/day-plan/custom/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an item to the custom day plan
+         * @description Adds a pickable item of the plan (an open, non-archived, long-term task, top-level or child) to the end of the caller's custom day plan for the date, creating the plan on the first add, and returns the plan. An item already in the plan returns the plan unchanged, even when it is full. An item that is not pickable (done, archived, a note, deleted, or another plan's) is refused with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding twenty entries with CUSTOM_DAY_PLAN_FULL; a date more than one day from the server's UTC date with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404. Adding never generates anything and never touches the generated day plan.
+         */
+        post: operations["addCustomDayPlanEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/insights/day-plan/custom/entries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an entry from the custom day plan
+         * @description Deletes the entry from the caller's custom day plan; the entries after it move up. The plan stays planned, even when emptied. The day tick on the entry's item is left as it is. An entry that is not in a custom day plan of the caller (unknown, already removed, another user's, or a generated day plan's) is 404. A day plan date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE.
+         */
+        delete: operations["removeCustomDayPlanEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/insights/day-plan/entries/{id}/tick": {
         parameters: {
             query?: never;
@@ -755,6 +835,23 @@ export interface components {
             generatedFrom: string;
             sourceContext: string;
         };
+        AddCustomDayPlanEntryRequest: {
+            /**
+             * Format: date
+             * @description The caller's local calendar date, YYYY-MM-DD. Must be within one day of the server's UTC date
+             */
+            date: string;
+            /**
+             * Format: uuid
+             * @description The plan's item to add; it must be pickable
+             */
+            itemId: string;
+            /**
+             * Format: uuid
+             * @description Plan id
+             */
+            planId: string;
+        };
         AddPlanMemberReq: {
             /**
              * Format: email
@@ -893,6 +990,45 @@ export interface components {
             name: string;
             planType: string;
         };
+        CustomDayPlanResponse: {
+            /**
+             * Format: date
+             * @description The custom day plan's date as sent, YYYY-MM-DD
+             */
+            date: string;
+            /** @description Zero to twenty existing_item entries in the order they were added; never null, empty when not_planned. reason is always empty and minutes absent on these entries */
+            entries: components["schemas"]["DayPlanEntryResponse"][];
+            /**
+             * Format: uuid
+             * @description Plan id
+             */
+            planId: string;
+            /**
+             * @description planned from the first add for this date on, even when every entry was removed since; not_planned until then
+             * @enum {string}
+             */
+            status: "planned" | "not_planned";
+        };
+        DayPlanCandidateResponse: {
+            /**
+             * Format: uuid
+             * @description A pickable item: an open, non-archived, long-term task of the plan
+             */
+            itemId: string;
+            /**
+             * Format: uuid
+             * @description The item's parent; present iff the item is a child
+             */
+            parentItemId?: string;
+            /** @description The parent's description; present iff parentItemId is */
+            parentText?: string;
+            /** @description The item's description */
+            text: string;
+        };
+        DayPlanCandidatesResponse: {
+            /** @description Every pickable item of the plan in tree order, filtered by q when sent; never null */
+            candidates: components["schemas"]["DayPlanCandidateResponse"][];
+        };
         DayPlanEntryResponse: {
             /**
              * Format: uuid
@@ -911,7 +1047,7 @@ export interface components {
             kind: "existing_item" | "new_step";
             /**
              * Format: int64
-             * @description Rough minutes estimate; absent on rules entries
+             * @description Rough minutes estimate; absent on rules entries and on a custom day plan's entries
              */
             minutes?: number;
             /**
@@ -919,7 +1055,7 @@ export interface components {
              * @description For new_step, the parent item the step goes under; for existing_item, the item's parent if it has one
              */
             parentItemId?: string;
-            /** @description One line: why today */
+            /** @description One line: why today. Always empty on a custom day plan's entries, which carry no reason */
             reason: string;
             /**
              * Format: int64
@@ -1679,6 +1815,344 @@ export interface operations {
             };
             /** @description Too Many Requests */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listDayPlanCandidates: {
+        parameters: {
+            query: {
+                /** @description Plan id */
+                planId: string;
+                /** @description Optional filter: a case-insensitive substring of the item's or its parent's text, trimmed; blank or absent filters nothing */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayPlanCandidatesResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getCustomDayPlan: {
+        parameters: {
+            query: {
+                /** @description Plan id */
+                planId: string;
+                /** @description The caller's local calendar date, YYYY-MM-DD. Must be within one day of the server's UTC date */
+                date: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomDayPlanResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addCustomDayPlanEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddCustomDayPlanEntryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomDayPlanResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeCustomDayPlanEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Entry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

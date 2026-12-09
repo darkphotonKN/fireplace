@@ -42,6 +42,7 @@ The api-gateway is the **only HTTP surface** in the Fireplace platform — the e
 - [x] Suggestion endpoints proxied to insights-service → FS-none
 - [ ] Guided-suggestion and feedback endpoints → FS-DF4ZB
 - [ ] Day plan endpoints → FS-02JBZ
+- [ ] Custom day plan and pickable-item endpoints → FS-QVWTD
 
 <!--
 LEGACY BELOW: every section from here down predates the thin format and still carries

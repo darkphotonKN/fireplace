@@ -91,6 +91,19 @@ const (
 	// detail on FailedPrecondition.
 	DayPlanEntryNotTickable Code = "DAY_PLAN_ENTRY_NOT_TICKABLE"
 
+	// CustomDayPlanFull (400): the caller's custom day plan for the date
+	// already holds its 20 entries, so the item was not added (FS-QVWTD R9,
+	// D4). Adding an item already in the plan is never refused with it.
+	// Decided by insights-service and sent as an ErrorInfo detail on
+	// FailedPrecondition.
+	CustomDayPlanFull Code = "CUSTOM_DAY_PLAN_FULL"
+	// DayPlanItemNotPickable (400): the item may not be added to a custom day
+	// plan: it is not an open, non-archived, long-term task of the plan (done,
+	// archived, a note, deleted, or another plan's), a done item with a
+	// revision due included (FS-QVWTD R16). Decided by insights-service and
+	// sent as an ErrorInfo detail on FailedPrecondition.
+	DayPlanItemNotPickable Code = "DAY_PLAN_ITEM_NOT_PICKABLE"
+
 	// ItemNotANote (400): the item is a task, milestones included, and the
 	// request needs a note: only a note has a body to summarize (FS-PGG2N R39,
 	// decided by insights-service) or comments to list or add (FS-65B3N R3,

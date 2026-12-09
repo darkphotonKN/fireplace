@@ -363,3 +363,48 @@ func TestUntickEntry_RetryAfterALadderFailureRemovesTheRung(t *testing.T) {
 		t.Fatalf("ladder after a clean re-untick = %+v, want still empty", rungs)
 	}
 }
+
+// A custom plan's entry ticks and unticks as a generated one does, and the
+// tick is the item's one day tick (FS-QVWTD R13, D8): the generated plan's
+// entry for the item reads it, an untick from either side removes it, and on
+// a learning plan it moves the ladder.
+func TestTickEntry_ACustomEntrysTickIsSharedWithTheGeneratedPlan(t *testing.T) {
+	tf := newTreeFixture()
+	f := newFixture(tf.items())
+	p := drawn(t, f, genGroup{Label: "Graphs", Entries: []genEntry{existing(tf.bfs, "x", 30)}})
+	generated := entryFor(t, p, tf.bfs, "")
+	custom, err := f.add(tf.bfs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := custom.Entries[0]
+
+	got, err := f.tick(mine.ID, nil)
+
+	if err != nil || !got.Ticked || got.ID != mine.ID || got.Reason != "" {
+		t.Fatalf("TickEntry = %+v, %v; want the custom entry, ticked", got, err)
+	}
+	read, _ := f.getDayPlan()
+	if e := entryFor(t, read, tf.bfs, ""); !e.Ticked {
+		t.Fatalf("generated entry = %+v, want it to read the custom entry's tick", e)
+	}
+	if len(f.store.rungsOf(f.planID, f.userID, tf.bfs)) == 0 {
+		t.Fatal("ladder did not move on a learning plan's custom tick")
+	}
+
+	if err := f.svc.UntickEntry(context.Background(), generated.ID, f.userID); err != nil {
+		t.Fatalf("untick from the generated side: %v", err)
+	}
+	if mineNow, _ := f.getCustom(); mineNow.Entries[0].Ticked {
+		t.Fatal("custom entry still ticked after the generated side unticked")
+	}
+	if _, err := f.tick(generated.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.UntickEntry(context.Background(), mine.ID, f.userID); err != nil {
+		t.Fatalf("untick from the custom side: %v", err)
+	}
+	if ticks := f.store.ticksFor(f.key()); len(ticks) != 0 {
+		t.Fatalf("ticks = %v, want none", ticks)
+	}
+}

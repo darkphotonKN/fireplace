@@ -60,8 +60,8 @@ type DayPlanEntryResponse struct {
 	ItemID           *uuid.UUID `json:"itemId,omitempty" format:"uuid" doc:"The item; present iff kind is existing_item"`
 	ParentItemID     *uuid.UUID `json:"parentItemId,omitempty" format:"uuid" doc:"For new_step, the parent item the step goes under; for existing_item, the item's parent if it has one"`
 	Text             string     `json:"text" doc:"The item's description when drawn, or the proposed step text"`
-	Reason           string     `json:"reason" doc:"One line: why today"`
-	Minutes          *int       `json:"minutes,omitempty" minimum:"5" maximum:"240" doc:"Rough minutes estimate; absent on rules entries"`
+	Reason           string     `json:"reason" doc:"One line: why today. Always empty on a custom day plan's entries, which carry no reason"`
+	Minutes          *int       `json:"minutes,omitempty" minimum:"5" maximum:"240" doc:"Rough minutes estimate; absent on rules entries and on a custom day plan's entries"`
 	Revision         *int       `json:"revision,omitempty" minimum:"1" maximum:"3" doc:"Revision number, set by the server only"`
 	Ticked           bool       `json:"ticked" doc:"Day tick for this entry's date"`
 	RevisionsEnabled *bool      `json:"revisionsEnabled,omitempty" doc:"Present only on existing_item entries of learning plans"`

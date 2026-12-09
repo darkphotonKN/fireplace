@@ -47,6 +47,7 @@ insights-service is the **owner** of the AI Insights + video-suggestion domain i
 - [ ] Day ticks on day plan entries → FS-02JBZ
 - [ ] Revision ladder for learning plans → FS-02JBZ
 - [ ] Global LLM spend cap with a rule-based fallback → FS-02JBZ
+- [ ] Custom day plan picked from the plan's own items → FS-QVWTD
 
 ## Retrieval
 

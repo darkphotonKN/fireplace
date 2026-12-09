@@ -184,10 +184,19 @@ func tickTarget(p DayPlan, e Entry, itemID *uuid.UUID, items []guided.PlanItem) 
 // entryForItem is p's entry pointing at item.
 func (p DayPlan) entryForItem(item uuid.UUID) (Entry, bool) {
 	for _, g := range p.Groups {
-		for _, e := range g.Entries {
-			if e.ItemID != nil && *e.ItemID == item {
-				return e, true
-			}
+		if e, ok := findItemEntry(g.Entries, item); ok {
+			return e, true
+		}
+	}
+	return Entry{}, false
+}
+
+// findItemEntry is the entry of entries pointing at item: a generated plan's
+// group's or a custom plan's (FS-QVWTD).
+func findItemEntry(entries []Entry, item uuid.UUID) (Entry, bool) {
+	for _, e := range entries {
+		if e.ItemID != nil && *e.ItemID == item {
+			return e, true
 		}
 	}
 	return Entry{}, false

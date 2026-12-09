@@ -18,6 +18,26 @@ components:
         - sourceContext
         - generatedAt
       type: object
+    AddCustomDayPlanEntryRequest:
+      additionalProperties: false
+      properties:
+        date:
+          description: The caller's local calendar date, YYYY-MM-DD. Must be within one day of the server's UTC date
+          format: date
+          type: string
+        itemId:
+          description: The plan's item to add; it must be pickable
+          format: uuid
+          type: string
+        planId:
+          description: Plan id
+          format: uuid
+          type: string
+      required:
+        - planId
+        - date
+        - itemId
+      type: object
     AddPlanMemberReq:
       additionalProperties: false
       properties:
@@ -280,6 +300,67 @@ components:
         - focus
         - planType
       type: object
+    CustomDayPlanResponse:
+      additionalProperties: false
+      properties:
+        date:
+          description: The custom day plan's date as sent, YYYY-MM-DD
+          format: date
+          type: string
+        entries:
+          description: Zero to twenty existing_item entries in the order they were added; never null, empty when not_planned. reason is always empty and minutes absent on these entries
+          items:
+            $ref: "#/components/schemas/DayPlanEntryResponse"
+          maxItems: 20
+          type: array
+        planId:
+          description: Plan id
+          format: uuid
+          type: string
+        status:
+          description: planned from the first add for this date on, even when every entry was removed since; not_planned until then
+          enum:
+            - planned
+            - not_planned
+          type: string
+      required:
+        - planId
+        - date
+        - status
+        - entries
+      type: object
+    DayPlanCandidateResponse:
+      additionalProperties: false
+      properties:
+        itemId:
+          description: "A pickable item: an open, non-archived, long-term task of the plan"
+          format: uuid
+          type: string
+        parentItemId:
+          description: The item's parent; present iff the item is a child
+          format: uuid
+          type: string
+        parentText:
+          description: The parent's description; present iff parentItemId is
+          type: string
+        text:
+          description: The item's description
+          type: string
+      required:
+        - itemId
+        - text
+      type: object
+    DayPlanCandidatesResponse:
+      additionalProperties: false
+      properties:
+        candidates:
+          description: Every pickable item of the plan in tree order, filtered by q when sent; never null
+          items:
+            $ref: "#/components/schemas/DayPlanCandidateResponse"
+          type: array
+      required:
+        - candidates
+      type: object
     DayPlanEntryResponse:
       additionalProperties: false
       properties:
@@ -298,7 +379,7 @@ components:
             - new_step
           type: string
         minutes:
-          description: Rough minutes estimate; absent on rules entries
+          description: Rough minutes estimate; absent on rules entries and on a custom day plan's entries
           format: int64
           maximum: 240
           minimum: 5
@@ -308,7 +389,7 @@ components:
           format: uuid
           type: string
         reason:
-          description: "One line: why today"
+          description: "One line: why today. Always empty on a custom day plan's entries, which carry no reason"
           type: string
         revision:
           description: Revision number, set by the server only
@@ -1345,6 +1426,272 @@ paths:
       security:
         - bearerAuth: []
       summary: Plan my day
+  /api/insights/day-plan/candidates:
+    get:
+      description: Returns every pickable item of the plan (an open, non-archived, long-term task, top-level or child) in tree order, each child with its parent's id and text. q, when sent, keeps the items whose own or parent's text contains it, case-insensitively; blank filters nothing, and over 200 characters is a validation failure. Reads only; takes no date. A plan the caller cannot access is 404.
+      operationId: listDayPlanCandidates
+      parameters:
+        - description: Plan id
+          explode: false
+          in: query
+          name: planId
+          required: true
+          schema:
+            description: Plan id
+            format: uuid
+            type: string
+        - description: "Optional filter: a case-insensitive substring of the item's or its parent's text, trimmed; blank or absent filters nothing"
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: "Optional filter: a case-insensitive substring of the item's or its parent's text, trimmed; blank or absent filters nothing"
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DayPlanCandidatesResponse"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: List the items that can be added to a custom day plan
+  /api/insights/day-plan/custom:
+    get:
+      description: "Returns the day plan the caller built by hand for the plan and date: up to twenty entries in the order they were added, or status not_planned with no entries when nothing was added for the date. A read never generates anything. A date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404."
+      operationId: getCustomDayPlan
+      parameters:
+        - description: Plan id
+          explode: false
+          in: query
+          name: planId
+          required: true
+          schema:
+            description: Plan id
+            format: uuid
+            type: string
+        - description: The caller's local calendar date, YYYY-MM-DD. Must be within one day of the server's UTC date
+          explode: false
+          in: query
+          name: date
+          required: true
+          schema:
+            description: The caller's local calendar date, YYYY-MM-DD. Must be within one day of the server's UTC date
+            format: date
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDayPlanResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Get the custom day plan for a plan
+  /api/insights/day-plan/custom/entries:
+    post:
+      description: Adds a pickable item of the plan (an open, non-archived, long-term task, top-level or child) to the end of the caller's custom day plan for the date, creating the plan on the first add, and returns the plan. An item already in the plan returns the plan unchanged, even when it is full. An item that is not pickable (done, archived, a note, deleted, or another plan's) is refused with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding twenty entries with CUSTOM_DAY_PLAN_FULL; a date more than one day from the server's UTC date with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404. Adding never generates anything and never touches the generated day plan.
+      operationId: addCustomDayPlanEntry
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddCustomDayPlanEntryRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomDayPlanResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Add an item to the custom day plan
+  /api/insights/day-plan/custom/entries/{id}:
+    delete:
+      description: Deletes the entry from the caller's custom day plan; the entries after it move up. The plan stays planned, even when emptied. The day tick on the entry's item is left as it is. An entry that is not in a custom day plan of the caller (unknown, already removed, another user's, or a generated day plan's) is 404. A day plan date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE.
+      operationId: removeCustomDayPlanEntry
+      parameters:
+        - description: Entry id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Entry id
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Remove an entry from the custom day plan
   /api/insights/day-plan/entries/{id}/tick:
     delete:
       description: Removes the entry's day tick for the day plan's date. Unticking an unticked entry succeeds and changes nothing. A day plan date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE. An entry that is not the caller's is 404.

@@ -33,9 +33,12 @@ type Generator interface {
 	Generate(ctx context.Context, req ai.StructuredRequest) (ai.Completion, error)
 }
 
-// Store persists day plans, one per key.
+// Store persists generated day plans, one per key. A custom plan on the same
+// key is CustomStore's; only FindByEntry, Tick and Untick reach it, since day
+// ticks are shared between a key's two plans (FS-QVWTD R6, R13).
 type Store interface {
-	// Find returns the stored plan for key; ok is false when none exists.
+	// Find returns the stored generated plan for key; ok is false when none
+	// exists.
 	Find(ctx context.Context, key guided.DayKey) (p DayPlan, ok bool, err error)
 	// Save stores p as its key's plan, in one step, if the key is still at
 	// prev: the same draw with no tick or untick since (the zero DrawRef:
@@ -45,14 +48,18 @@ type Store interface {
 	Save(ctx context.Context, p DayPlan, prev DrawRef) (stored DayPlan, won bool, err error)
 
 	// FindByEntry returns the user's stored plan whose current draw holds
-	// entry entryID; ok is false when there is none (unknown, another user's,
-	// or only in a replaced draw).
+	// entry entryID, generated or custom. Either comes back as a DayPlan: a
+	// custom one is one group under its draw with Source SourceCustom, never
+	// a CustomDayPlan, so callers that must tell them apart read Source. ok
+	// is false when there is none (unknown, another user's, removed from a
+	// custom plan, or only in a replaced draw).
 	FindByEntry(ctx context.Context, entryID, userID uuid.UUID) (p DayPlan, ok bool, err error)
 	// Tick records t in one step, binding the entry first when t.Bind is set,
-	// and moves the key's tick version (DrawRef). created is false when the
-	// item was already ticked for the date (R27). A bind that finds the entry
-	// no longer an unbound new step of the key's draw, or the item already
-	// bound to another entry of it, fails with ErrEntryNotTickable.
+	// and moves the key's tick version (DrawRef) on both of its plans
+	// (FS-QVWTD R7). created is false when the item was already ticked for the
+	// date (R27). A bind that finds the entry no longer an unbound new step of
+	// the key's draw, or the item already bound to another entry of it, fails
+	// with ErrEntryNotTickable.
 	Tick(ctx context.Context, t Tick) (created bool, err error)
 	// Untick removes the day tick on item for key, in one step with moving
 	// the key's tick version; removed is false when there was none (R29).
@@ -69,24 +76,27 @@ type Service struct {
 	revisions RevisionStore
 	settings  SettingsStore
 	refreshes guided.RefreshCounter
+	custom    CustomStore
 	now       func() time.Time
 }
 
 // Stores are what the day plan persists to, one narrow interface each. In
-// production one Repository is DayPlans, Revisions and Settings at once, so
-// they are named here rather than passed by position.
+// production one Repository is DayPlans, Revisions, Settings and Custom at
+// once, so they are named here rather than passed by position.
 type Stores struct {
 	DayPlans  Store
 	Revisions RevisionStore
 	Settings  SettingsStore
 	Refreshes guided.RefreshCounter
+	Custom    CustomStore
 }
 
 func NewService(plans PlanReader, gen Generator, snippets guided.SnippetSource, stores Stores) *Service {
 	return &Service{
 		plans: plans, gen: gen, snippets: snippets,
 		store: stores.DayPlans, revisions: stores.Revisions, settings: stores.Settings, refreshes: stores.Refreshes,
-		now: time.Now,
+		custom: stores.Custom,
+		now:    time.Now,
 	}
 }
 

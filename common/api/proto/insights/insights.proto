@@ -92,6 +92,41 @@ service InsightsService {
   // a model error, timeout or empty output is Unavailable with
   // NOTE_SUMMARY_FAILED.
   rpc SummarizeNote(SummarizeNoteRequest) returns (SummarizeNoteResponse);
+
+  // GetCustomDayPlan returns the caller's custom day plan for (plan, date):
+  // status "planned" with its entries in order, or "not_planned" with none
+  // when nothing was ever added for the date (FS-QVWTD R14). It never calls
+  // the model. Refusals: a date more than one day from the server's UTC date
+  // is InvalidArgument with ErrorInfo reason BRIEF_DATE_OUT_OF_RANGE; a plan
+  // the caller cannot access is NotFound.
+  rpc GetCustomDayPlan(GetCustomDayPlanRequest) returns (GetCustomDayPlanResponse);
+
+  // AddCustomDayPlanEntry adds a pickable item of the plan to the caller's
+  // custom day plan for the date, creating the plan on the first add, and
+  // returns the plan (FS-QVWTD R9-R11). An item already in the plan returns
+  // the plan unchanged. Refusals, in order: the date rule
+  // (BRIEF_DATE_OUT_OF_RANGE); a plan the caller cannot access is NotFound;
+  // an item that is not an open, non-archived, long-term task of the plan is
+  // FailedPrecondition with DAY_PLAN_ITEM_NOT_PICKABLE; a plan already holding
+  // 20 entries is FailedPrecondition with CUSTOM_DAY_PLAN_FULL. It never
+  // calls the model and never touches the generated day plan.
+  rpc AddCustomDayPlanEntry(AddCustomDayPlanEntryRequest) returns (AddCustomDayPlanEntryResponse);
+
+  // RemoveCustomDayPlanEntry deletes an entry from the caller's custom day
+  // plan and closes the gap it leaves (FS-QVWTD R12). The day tick on its
+  // item and the revision ladder are left as they are. Refusals: an entry
+  // that is not in a custom day plan of the caller (unknown, removed, another
+  // user's, a generated plan's) is NotFound, as is a plan the caller cannot
+  // access; the entry's date outside the date rule is
+  // BRIEF_DATE_OUT_OF_RANGE.
+  rpc RemoveCustomDayPlanEntry(RemoveCustomDayPlanEntryRequest) returns (RemoveCustomDayPlanEntryResponse);
+
+  // ListDayPlanCandidates returns every pickable item of the plan in tree
+  // order, with parent id and text on children, optionally filtered by q
+  // (case-insensitive, on the item's or its parent's text; blank filters
+  // nothing) (FS-QVWTD R16, R17). It takes no date and never generates. A
+  // plan the caller cannot access is NotFound.
+  rpc ListDayPlanCandidates(ListDayPlanCandidatesRequest) returns (ListDayPlanCandidatesResponse);
 }
 
 message GenerateSuggestionRequest {
@@ -257,4 +292,77 @@ message SummarizeNoteRequest {
 message SummarizeNoteResponse {
   // summary is one paragraph, 1-280 characters, whitespace collapsed.
   string summary = 1;
+}
+
+message GetCustomDayPlanRequest {
+  string plan_id = 1;
+  // user_id is the caller's verified identity, forwarded by the gateway.
+  string user_id = 2;
+  // date is the user's local calendar date, YYYY-MM-DD.
+  string date = 3;
+}
+
+message GetCustomDayPlanResponse {
+  CustomDayPlan plan = 1;
+}
+
+message AddCustomDayPlanEntryRequest {
+  string plan_id = 1;
+  // user_id is the caller's verified identity, forwarded by the gateway.
+  string user_id = 2;
+  // date is the user's local calendar date, YYYY-MM-DD.
+  string date = 3;
+  // item_id is the plan's item to add.
+  string item_id = 4;
+}
+
+message AddCustomDayPlanEntryResponse {
+  CustomDayPlan plan = 1;
+}
+
+message RemoveCustomDayPlanEntryRequest {
+  string entry_id = 1;
+  // user_id is the caller's verified identity, forwarded by the gateway.
+  string user_id = 2;
+}
+
+message RemoveCustomDayPlanEntryResponse {}
+
+message ListDayPlanCandidatesRequest {
+  string plan_id = 1;
+  // user_id is the caller's verified identity, forwarded by the gateway.
+  string user_id = 2;
+  // q filters on the item's or its parent's text, case-insensitively;
+  // unset or blank filters nothing.
+  optional string q = 3;
+}
+
+message ListDayPlanCandidatesResponse {
+  repeated DayPlanCandidate candidates = 1;
+}
+
+// CustomDayPlan is the day plan one user builds by hand for one plan and
+// local date: up to 20 entries in the order they were added, one card.
+message CustomDayPlan {
+  string plan_id = 1;
+  // date is the key's date as sent, YYYY-MM-DD.
+  string date = 2;
+  // status is "planned" (from the first add on, even when emptied) or
+  // "not_planned".
+  string status = 3;
+  // entries are existing_item entries: reason is always "" and minutes
+  // unset; revision is set when one was due at add.
+  repeated DayPlanEntry entries = 4;
+}
+
+// DayPlanCandidate is one pickable item of a plan: an open, non-archived,
+// long-term task, top-level or child.
+message DayPlanCandidate {
+  string item_id = 1;
+  // text is the item's description.
+  string text = 2;
+  // parent_item_id is set iff the item is a child.
+  optional string parent_item_id = 3;
+  // parent_text is the parent's description; set iff parent_item_id is.
+  optional string parent_text = 4;
 }

@@ -1,9 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import type { MilestoneSourceItem } from './milestones';
 import {
+  dayPlanView,
   findAddedStep,
+  groupCandidates,
   hoursInWords,
+  mergeAddedEntries,
   resolveDayPlan,
+  restoreEntry,
+  type CandidateSource,
   type DayPlanEntrySource,
 } from './dayPlan';
 
@@ -246,5 +251,109 @@ describe('hoursInWords (FS-02JBZ R115)', () => {
     [720, '12 hours'],
   ])('should say %i minutes as "%s"', (minutes, words) => {
     expect(hoursInWords(minutes)).toBe(words);
+  });
+});
+
+// Which plan the Day plan card shows (FS-QVWTD R25, R26, R28, S9).
+describe('dayPlanView', () => {
+  const none = { picked: null, stored: null, building: false };
+  it.each([
+    ['neither plan: the unplanned card', { generated: false, custom: false }, null],
+    ['neither plan, Build it myself pressed: My day', { generated: false, custom: false, building: true }, 'myDay'],
+    ['only FireIntelligence', { generated: true, custom: false, stored: 'myDay' }, 'fireIntelligence'],
+    ['only My day', { generated: false, custom: true, stored: 'fireIntelligence' }, 'myDay'],
+    ['both, nothing stored: FireIntelligence', { generated: true, custom: true }, 'fireIntelligence'],
+    ['both: the stored choice', { generated: true, custom: true, stored: 'myDay' }, 'myDay'],
+    ['a pick this visit beats the default', { generated: true, custom: false, picked: 'myDay' }, 'myDay'],
+    ['a pick only counts once either plan exists', { generated: false, custom: false, picked: 'myDay' }, null],
+  ] as const)('%s', (_, state, view) => {
+    expect(dayPlanView({ ...none, ...state })).toBe(view);
+  });
+});
+
+// The picker's list (FS-QVWTD R33, R34): grouped by milestone, filtered locally.
+describe('groupCandidates', () => {
+  const top = (itemId: string, text: string): CandidateSource => ({ itemId, text });
+  const step = (itemId: string, text: string, parentItemId: string, parentText: string): CandidateSource => ({
+    itemId,
+    text,
+    parentItemId,
+    parentText,
+  });
+  // Tree order, as the server sends it. M2 is done, so only its steps come.
+  const CANDIDATES = [
+    top('M1', 'Ship the beta'),
+    step('S1', 'Write the release notes', 'M1', 'Ship the beta'),
+    step('S2', 'Book a demo slot', 'M1', 'Ship the beta'),
+    step('S3', 'Read chapter two', 'M2', 'Learn Go'),
+    top('M3', 'Tidy the garage'),
+  ];
+  const shape = (query: string) =>
+    groupCandidates(CANDIDATES, query).map((g) => [g.heading, g.rows.map((r) => r.itemId)]);
+
+  it('groups by milestone in tree order, a pickable milestone first in its own group', () => {
+    expect(shape('')).toEqual([
+      ['Ship the beta', ['M1', 'S1', 'S2']],
+      ['Learn Go', ['S3']],
+      ['Tidy the garage', ['M3']],
+    ]);
+  });
+
+  it('filters on the item text, case-insensitively, keeping the milestone heading', () => {
+    expect(shape('  DEMO ')).toEqual([['Ship the beta', ['S2']]]);
+  });
+
+  it("filters on the parent's text too, so a milestone's name finds its steps", () => {
+    expect(shape('learn')).toEqual([['Learn Go', ['S3']]]);
+    expect(shape('beta')).toEqual([['Ship the beta', ['M1', 'S1', 'S2']]]);
+  });
+
+  it('returns nothing when nothing matches', () => {
+    expect(shape('zebra')).toEqual([]);
+  });
+});
+
+// An add's response against what this tab did since it was sent (FS-QVWTD R35).
+describe('mergeAddedEntries', () => {
+  const e = (id: string, ticked = false) => ({ id, ticked });
+  const ids = (entries: { id: string }[]) => entries.map((x) => x.id);
+
+  it("takes the server's order and the added entry", () => {
+    expect(ids(mergeAddedEntries([e('a'), e('b')], [e('a'), e('b'), e('c')], new Set()))).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps the copy on screen for an entry both have, so a newer tick stays', () => {
+    const [a] = mergeAddedEntries([e('a', true)], [e('a', false), e('b')], new Set());
+    expect(a).toEqual(e('a', true));
+  });
+
+  it('never brings back an entry removed here', () => {
+    expect(ids(mergeAddedEntries([e('b')], [e('a'), e('b'), e('c')], new Set(['a'])))).toEqual(['b', 'c']);
+  });
+
+  it('keeps an entry the response does not know of yet, at the end', () => {
+    expect(ids(mergeAddedEntries([e('a'), e('c')], [e('a'), e('b')], new Set()))).toEqual(['a', 'b', 'c']);
+  });
+});
+
+// A failed Remove's row comes back where it stood (FS-QVWTD R31).
+describe('restoreEntry', () => {
+  const e = (id: string) => ({ id });
+  const ids = (entries: { id: string }[]) => entries.map((x) => x.id);
+
+  it('goes back after the last entry that stood before it and is still there', () => {
+    expect(ids(restoreEntry([e('a'), e('c')], e('b'), ['a']))).toEqual(['a', 'b', 'c']);
+  });
+
+  it('goes first when nothing before it is left, ahead of entries added since', () => {
+    expect(ids(restoreEntry([e('c'), e('d')], e('b'), ['a']))).toEqual(['b', 'c', 'd']);
+  });
+
+  it('stays before an entry added after the removal when it was last', () => {
+    expect(ids(restoreEntry([e('a'), e('z')], e('b'), ['a']))).toEqual(['a', 'b', 'z']);
+  });
+
+  it('does nothing when the entry is already back', () => {
+    expect(ids(restoreEntry([e('a'), e('b')], e('b'), ['a']))).toEqual(['a', 'b']);
   });
 });

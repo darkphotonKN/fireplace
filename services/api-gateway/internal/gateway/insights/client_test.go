@@ -114,3 +114,75 @@ func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// FS-QVWTD S1: a custom day plan is a flat list of entries, never null, with
+// no reason and no minutes on them.
+func TestToCustomDayPlan_TranslatesThePlanAndItsEntries(t *testing.T) {
+	planID, a, item, parent := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	itemStr, parentStr, revision := item.String(), parent.String(), int32(1)
+
+	got, err := toCustomDayPlan(&pb.CustomDayPlan{PlanId: planID.String(), Date: "2026-10-25", Status: "planned", Entries: []*pb.DayPlanEntry{
+		{Id: a.String(), Kind: "existing_item", ItemId: &itemStr, ParentItemId: &parentStr, Text: "t", Revision: &revision, Ticked: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.PlanID != planID || got.Date != "2026-10-25" || got.Status != "planned" || len(got.Entries) != 1 {
+		t.Fatalf("plan = %+v", got)
+	}
+	e := got.Entries[0]
+	if e.ID != a || *e.ItemID != item || *e.ParentItemID != parent || e.Reason != "" || e.Minutes != nil || *e.Revision != 1 || !e.Ticked {
+		t.Fatalf("entry = %+v", e)
+	}
+
+	empty, err := toCustomDayPlan(&pb.CustomDayPlan{PlanId: planID.String(), Date: "2026-10-25", Status: "not_planned"})
+	if err != nil || empty.Entries == nil || len(empty.Entries) != 0 {
+		t.Fatalf("not_planned = %+v err %v, want non-nil empty entries", empty, err)
+	}
+}
+
+func TestToCustomDayPlan_MalformedIdIsAnError(t *testing.T) {
+	for name, p := range map[string]*pb.CustomDayPlan{
+		"plan id":  {PlanId: "nope"},
+		"entry id": {PlanId: uuid.NewString(), Entries: []*pb.DayPlanEntry{{Id: "nope"}}},
+	} {
+		if _, err := toCustomDayPlan(p); err == nil {
+			t.Fatalf("%s: want an error", name)
+		}
+	}
+}
+
+func TestToDayPlanCandidates_CarriesTheParentOnlyOnChildren(t *testing.T) {
+	top, child, parent := uuid.New(), uuid.New(), uuid.New()
+	parentStr, parentText := parent.String(), "Graphs"
+
+	got, err := toDayPlanCandidates([]*pb.DayPlanCandidate{
+		{ItemId: top.String(), Text: "Read the chapter"},
+		{ItemId: child.String(), Text: "Solve 3 BFS problems", ParentItemId: &parentStr, ParentText: &parentText},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(got) != 2 || got[0].ItemID != top || got[0].Text != "Read the chapter" || got[0].ParentItemID != nil || got[0].ParentText != nil {
+		t.Fatalf("top-level = %+v", got)
+	}
+	if got[1].ItemID != child || *got[1].ParentItemID != parent || *got[1].ParentText != "Graphs" {
+		t.Fatalf("child = %+v", got[1])
+	}
+
+	none, err := toDayPlanCandidates(nil)
+	if err != nil || none == nil || len(none) != 0 {
+		t.Fatalf("none = %v err %v, want a non-nil empty list", none, err)
+	}
+	bad := "nope"
+	for name, c := range map[string]*pb.DayPlanCandidate{
+		"item id":   {ItemId: "nope"},
+		"parent id": {ItemId: uuid.NewString(), ParentItemId: &bad},
+	} {
+		if _, err := toDayPlanCandidates([]*pb.DayPlanCandidate{c}); err == nil {
+			t.Fatalf("%s: want an error", name)
+		}
+	}
+}
