@@ -185,6 +185,31 @@ Records nothing in the ledger, and never satisfies the rule gate. The client cal
 plan*; FS prose also says "rule-based plan". Not the **rule gate**, which decides whether to draw
 at all.
 
+**FireIntelligence** — the product name of this service's AI, one word, minted by FS-QVWTD: what
+the user sees draw a day plan when they press **Cook up my day** (the client's label for Plan my
+day), and the label of that side of the client's switch. In this section it names the **generated day
+plan**, whatever its `source` (`ai`, or `rules` when the model was not reached). A UI and prose
+name only: no server type, proto message, path, ledger kind or error code says "fire" or
+"intelligence". Not a model, a generator config or a new generator: every model call is still one
+of the generators above, metered and budgeted as before. The client shows it as
+*FireIntelligence™*; the ™ is UI-only. Avoid "Fire Intelligence" (two words).
+
+**Generated Day Plan** / **Custom Day Plan** — the two kinds of day plan a key can hold since
+FS-QVWTD, at most one of each per (plan, user, plan date), side by side and independent. The
+**generated** one is everything above (drawn by Plan my day, AI or rules, capped, gated). The
+**custom** one is built by the user, one item at a time, from the plan's **pickable items**: one
+group, `existing_item` entries only, no reason, no minutes, `source = custom`, at most 20 entries.
+Adding to or removing from it never draws, never calls the model, never spends a refresh and is
+never gated. The two share the user's **day ticks** (per user, plan, item and date, not per entry)
+and the revision ladder: ticking an item in either shows it ticked in the other. The client calls
+the custom one **My day**. When "day plan" alone is used it still means the generated one.
+
+**Pickable Item** — an item that may be added to a custom day plan: an open, non-archived,
+long-term **task** of the plan, top-level or child. The generated plan's candidate rule (FS-02JBZ
+R8) without its revision clause, so a done item with a revision due is a candidate for the model
+but not pickable. Read from plan-service as the caller on every request, never cached. Not a
+proposal: the user never writes a new item through the picker.
+
 **Usage Ledger** — one row per generation (kind, model, input / cached input / output tokens).
 FS-DF4ZB introduced it; FS-02JBZ makes it load-bearing: every model call this service makes is
 recorded, including the single checklist suggestion (`checklist_suggestion`) and video search
@@ -198,6 +223,7 @@ and the **refresh counter** (one key): the budget is the one bound across every 
 
 **Vocabulary boundary.** Server names say item, parent item and top-level item, never
 *milestone* (ADR-0014); only prompt prose may use the word. *Day plan*, *entry*, *day tick* and
-*revision* are the same words in the UI (no translation); the client's *basic plan* is this
+*revision* are the same words in the UI (no translation); the client's *My day* is this service's
+custom day plan; *FireIntelligence* is the same name on both sides; the client's *basic plan* is this
 service's rules plan, and its *done for today* / *milestone done* contrast is day tick versus the
 item's `done`.

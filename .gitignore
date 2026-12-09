@@ -67,3 +67,6 @@ tmp/*
 
 # spec-audit report output (baselines under .audit/ ARE committed; reports are not)
 .audit/reports/
+
+# charter run files (working state, deleted after a run is accepted)
+.charter/
