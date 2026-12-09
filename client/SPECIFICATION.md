@@ -66,7 +66,7 @@
 - [ ] Suggested steps for a milestone → FS-DF4ZB
 - [ ] Suggested next milestone → FS-DF4ZB
 - [ ] Day plan on the plan page → FS-02JBZ
-- [ ] Hand-built day plan beside the AI one → FS-QVWTD
+- [x] Hand-built day plan beside the AI one → FS-QVWTD
 
 ## Project Overview
 
