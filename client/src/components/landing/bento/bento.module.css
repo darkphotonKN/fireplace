@@ -58,6 +58,20 @@
     transform var(--reveal-ms) var(--reveal-ease) var(--reveal-delay, 0ms);
 }
 
+/* Typed text (RevealType): a keystroke's pace, not a reveal's. Every part
+   inside it, the placeholder's leave included, runs at this length. */
+.keys {
+  --reveal-ms: 90ms;
+}
+
+/* One typed character: hidden at start, there at end, by opacity alone. Its
+   stagger applies only on the way in (the end values below), so on the way
+   back the whole word goes at once and nothing is left half-typed. */
+.type {
+  opacity: 0;
+  transition: opacity var(--reveal-ms) linear;
+}
+
 /* Two states in one cell, so a swap never changes the box. */
 .stack {
   display: grid;
@@ -94,6 +108,13 @@
   opacity: 0;
 }
 
+.tile[data-reveal='playing'] .type,
+.tile[data-reveal='end'] .type,
+.tile:focus-visible .type {
+  opacity: 1;
+  transition-delay: var(--reveal-delay, 0ms);
+}
+
 .tile[data-reveal='playing'] .glow,
 .tile[data-reveal='end'] .glow,
 .tile:focus-visible .glow {
@@ -121,6 +142,11 @@
     opacity: 0;
   }
 
+  .tile:hover .type {
+    opacity: 1;
+    transition-delay: var(--reveal-delay, 0ms);
+  }
+
   .tile:hover .glow {
     opacity: 1;
     transform: none;
@@ -137,6 +163,7 @@
   .fill,
   .enter,
   .leave,
+  .type,
   .glow,
   .arrow {
     transition: none;

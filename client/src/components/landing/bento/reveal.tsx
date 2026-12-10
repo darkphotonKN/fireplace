@@ -88,6 +88,46 @@ export function RevealSwap({
 }
 
 /**
+ * Text typed out on reveal, a character at a time: each arrives by opacity
+ * alone, `stagger` ms after the one before, the first at `delay`. A
+ * `placeholder` shares the cell and goes as the first character lands. The
+ * cell is as big as the larger of the two, so typing never resizes anything.
+ *
+ * On the way back every character goes at once and the placeholder returns,
+ * so a reveal left half-typed never leaves part of the text behind.
+ */
+export function RevealType({
+  text,
+  placeholder,
+  stagger,
+  delay = 0,
+  className,
+}: {
+  text: string;
+  placeholder?: ReactNode;
+  stagger: number;
+  delay?: number;
+  className?: string;
+}) {
+  return (
+    <span className={cn(styles.stack, styles.keys, 'whitespace-pre', className)}>
+      {placeholder !== undefined && (
+        <span data-reveal-part="leave" style={delayVar(delay)} className={styles.leave}>
+          {placeholder}
+        </span>
+      )}
+      <span>
+        {Array.from(text, (char, i) => (
+          <span key={i} data-reveal-part="enter" style={delayVar(delay + i * stagger)} className={styles.type}>
+            {char}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+/**
  * A layer that lights up on reveal: faint and a touch small at start, full at
  * end. A day's highlight, laid over its cell; size and colour come from
  * `className`, and it never takes part in layout (place it absolutely).

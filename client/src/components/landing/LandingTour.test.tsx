@@ -9,7 +9,17 @@ vi.mock('@/context/ThemeContext', () => ({
 
 import LandingTour from './LandingTour';
 
-const TILE_NAMES = ['Plan Try it', 'Today Try it', 'Review Try it', 'Milestones Try it', 'Calendar Try it'];
+const TILE_NAMES = [
+  'Plan Try it',
+  'Today Try it',
+  'Review Try it',
+  'Milestones Try it',
+  'Calendar Try it',
+  'Focus mode Try it',
+  'My day Try it',
+  'Search Try it',
+  'Notes Try it',
+];
 
 /**
  * What Tab reaches, in sequential order: links and buttons in DOM order, minus
@@ -28,7 +38,7 @@ describe('LandingTour', () => {
     mockIntersectionObserver();
   });
 
-  it('should tab from the badge through the hero CTAs and the five tiles to the close CTAs', () => {
+  it('should tab from the badge through the hero CTAs and the tiles to the close CTAs', () => {
     const { container } = render(<LandingTour />);
     const [, hero, grid, close] = Array.from(container.querySelector('main')!.children) as HTMLElement[];
 

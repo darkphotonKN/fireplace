@@ -130,6 +130,31 @@ function recordStates(el: HTMLElement) {
   return seen;
 }
 
+describe('BentoTile caption', () => {
+  const CAPTION = 'Break a big goal into milestones, then tick off the steps.';
+
+  beforeEach(() => {
+    mockQueries({});
+    mockViewport({ top: IN_VIEW });
+  });
+
+  it('should describe the link with the caption, keeping its name label plus "Try it"', () => {
+    render(<BentoTile label="Plan" caption={CAPTION} mock={<div data-landing-mock aria-hidden="true" />} />);
+    const tile = screen.getByRole('link', { name: 'Plan Try it' });
+
+    expect(tile).toHaveAccessibleDescription(CAPTION);
+    expect(screen.getByText(CAPTION)).toBeInTheDocument();
+  });
+
+  it('should render no caption and no description without one', () => {
+    const tile = renderTile();
+
+    expect(tile).toHaveAccessibleName('Plan Try it');
+    expect(tile).not.toHaveAttribute('aria-describedby');
+    expect(tile).toHaveAccessibleDescription('');
+  });
+});
+
 describe('BentoTile', () => {
   beforeEach(() => {
     vi.useFakeTimers();

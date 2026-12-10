@@ -134,6 +134,113 @@ export const DAY_PLAN: readonly MockDayGroup[] = [
   },
 ];
 
+/**
+ * One moment of Focus mode (FS-BQ6GA): the eyebrow and "k of N" over the
+ * current to-do, and the focus queue, the current to-do first.
+ */
+export interface MockFocusState {
+  eyebrow: string;
+  count: string;
+  queue: readonly MockDayEntry[];
+}
+
+/**
+ * Focus mode's start and end on a Day plan (FS-XCTMG R34), read from its ticks,
+ * never typed beside them: the queue is the unticked entries in plan order, the
+ * counter "k of N" with N the entries and k the ticked ones plus one, and the
+ * eyebrow "Start here" until something is ticked, then "Now" (FS-BQ6GA R43).
+ * The end is the start with the current to-do ticked. Throws if that leaves no
+ * next to-do to slide in, so the tile always has one.
+ */
+export function focusOf(plan: readonly MockDayGroup[]): { start: MockFocusState; end: MockFocusState } {
+  const entries = plan.flatMap((group) => group.entries);
+  const at = (ticked: number, queue: readonly MockDayEntry[]): MockFocusState => ({
+    eyebrow: ticked === 0 ? 'Start here' : 'Now',
+    count: `${ticked + 1} of ${entries.length}`,
+    queue,
+  });
+  const queue = entries.filter((entry) => !entry.ticked);
+  if (queue.length < 2) throw new Error('Focus mode needs a current to-do and one after it');
+  const ticked = entries.length - queue.length;
+  return { start: at(ticked, queue), end: at(ticked + 1, queue.slice(1)) };
+}
+
+/** Focus mode on the TODAY tile's Tuesday, in its Up next style (R33). */
+export const FOCUS = focusOf(DAY_PLAN);
+
+/**
+ * The AI's name, drawn once by the MY DAY mock, which adds the raised ™ itself
+ * (FS-XCTMG R34, Known tensions 6): mocks can't import the product's
+ * FireIntelligence component, so the spelling lives here instead.
+ */
+export const AI_NAME = 'FireIntelligence';
+
+/**
+ * One My day entry: a step picked by hand. No reason, no minutes, no tick
+ * (FS-QVWTD R30): those are FireIntelligence's.
+ */
+export interface MockMyDayEntry {
+  step: string;
+  milestone: string;
+}
+
+/**
+ * My day's start and the entry picked on reveal (FS-XCTMG R34), each named by
+ * step. Throws at import if a step isn't an open step of the plan, or is picked
+ * twice, so My day can only hold work the PLAN tile still shows as open.
+ */
+export function myDayOf(
+  start: readonly string[],
+  picked: string
+): { start: readonly MockMyDayEntry[]; picked: MockMyDayEntry } {
+  const open = (step: string): MockMyDayEntry => {
+    const milestone = [DATABASE_MILESTONE, MICROSERVICES_MILESTONE].find((m) =>
+      m.steps.some((s) => s.label === step && !s.done)
+    );
+    if (!milestone) throw new Error(`"${step}" is not an open step of ${PLAN_TITLE}`);
+    return { step, milestone: milestone.title };
+  };
+  if (start.includes(picked)) throw new Error(`"${picked}" is already in My day`);
+  return { start: start.map(open), picked: open(picked) };
+}
+
+/** My day on the same Tuesday, picked by hand beside FireIntelligence's plan. */
+export const MY_DAY = myDayOf(['DLQ setup', 'Migration strategies'], 'Indexes and query plans');
+
+/** The query the SEARCH tile types out. */
+export const SEARCH_QUERY = 'grpc';
+
+/** A search over the plan: the query, the one card it leaves, and its matching steps. */
+export interface MockSearch {
+  query: string;
+  milestone: MockMilestone;
+  /** The matching steps' labels, in plan order. */
+  matches: readonly string[];
+}
+
+/**
+ * The steps `query` matches (FS-XCTMG R34): computed from the plan's step
+ * labels, case-insensitive substring as FS-MKX8V's exact match reads, never
+ * listed by hand. Throws at import if the query is empty, matches nothing, or
+ * matches a step outside Microservices, since the tile draws only that card.
+ */
+export function searchOf(query: string): MockSearch {
+  const q = query.trim().toLowerCase();
+  if (!q) throw new Error('The search query is empty');
+  const matching = (m: MockMilestone) =>
+    m.steps.filter((s) => s.label.toLowerCase().includes(q)).map((s) => s.label);
+  const elsewhere = matching(DATABASE_MILESTONE);
+  if (elsewhere.length > 0) {
+    throw new Error(`"${query}" matches "${elsewhere[0]}", outside ${MICROSERVICES_MILESTONE.title}`);
+  }
+  const matches = matching(MICROSERVICES_MILESTONE);
+  if (matches.length === 0) throw new Error(`"${query}" matches no step of ${PLAN_TITLE}`);
+  return { query, milestone: MICROSERVICES_MILESTONE, matches };
+}
+
+/** The SEARCH tile's query, over the plan the PLAN tile shows. */
+export const SEARCH = searchOf(SEARCH_QUERY);
+
 /** Who wrote a review message: the persona, or Fireplace replying. */
 export type MockReviewSpeaker = 'persona' | 'fireplace';
 
@@ -180,6 +287,73 @@ export const REVIEW_THREAD: {
   ],
   next: { from: 'fireplace', text: `I’ve put ${dayStep('DLQ setup')} first in tomorrow’s plan.` },
 };
+
+/** The longest a note's body may run: a few lines on paper, never a long note (R14). */
+export const NOTE_BODY_MAX_CHARS = 140;
+
+/** The longest a note's summary may run: one line or two "On the card". */
+export const NOTE_SUMMARY_MAX_CHARS = 60;
+
+/** A comment on a note, from someone on the plan (FS-65B3N). */
+export interface MockNoteComment {
+  /** An invented first name, never the persona's. */
+  author: string;
+  text: string;
+  /** Relative, so the page never dates itself. */
+  time: string;
+}
+
+/** A note under a milestone, its summary, and the comment that arrives on reveal. */
+export interface MockNote {
+  milestone: string;
+  body: string;
+  summary: string;
+  comment: MockNoteComment;
+}
+
+/**
+ * A note under `milestone` (FS-XCTMG R34). Throws at import if the body is
+ * empty or long, if the summary is long or no shorter than the body, if the
+ * comment would overflow a review bubble, or if its author is anything but an
+ * invented first name: no full name, and never the persona.
+ */
+export function noteOf({
+  milestone,
+  body,
+  summary,
+  comment,
+}: Omit<MockNote, 'milestone'> & { milestone: MockMilestone }): MockNote {
+  if (!body.trim()) throw new Error('The note body is empty');
+  if (body.length > NOTE_BODY_MAX_CHARS) {
+    throw new Error(`The note body runs ${body.length} characters, over ${NOTE_BODY_MAX_CHARS}`);
+  }
+  if (summary.length > NOTE_SUMMARY_MAX_CHARS) {
+    throw new Error(`The note summary runs ${summary.length} characters, over ${NOTE_SUMMARY_MAX_CHARS}`);
+  }
+  if (summary.length >= body.length) throw new Error('The note summary is not shorter than its body');
+  if (comment.text.length > REVIEW_BUBBLE_MAX_CHARS) {
+    throw new Error(`The comment runs ${comment.text.length} characters, over ${REVIEW_BUBBLE_MAX_CHARS}`);
+  }
+  if (!/^\p{Lu}\p{Ll}+$/u.test(comment.author)) {
+    throw new Error(`"${comment.author}" is not a first name only`);
+  }
+  if (PERSONA_NAME.split(' ').includes(comment.author)) {
+    throw new Error(`"${comment.author}" is the persona, not another member of the plan`);
+  }
+  return { milestone: milestone.title, body, summary, comment };
+}
+
+/**
+ * The NOTES tile's note (FS-XCTMG R33): Chris's note on the DLQ step the Day
+ * plan and the review keep coming back to, and a comment from Sam, someone
+ * else on the plan. Never counted: no step's `done` changes, so 6/8 holds.
+ */
+export const NOTE = noteOf({
+  milestone: MICROSERVICES_MILESTONE,
+  body: 'Retry three times, then park the message on the DLQ. Alert on queue depth, not on every failure.',
+  summary: 'Three retries, then the DLQ. Alert on depth.',
+  comment: { author: 'Sam', text: 'We set the retry cap per queue. Worth doing here too.', time: 'just now' },
+});
 
 /** One segment of the plan's progress strip: a milestone, by its counts only. */
 export interface MockStripMilestone {
