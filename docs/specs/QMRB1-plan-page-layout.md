@@ -60,11 +60,14 @@ Every requirement carries its source:
    - `widgets`: widget ids in order: top to bottom in a side column beside a section, left to
      right in a widget row;
    - `side`: `left` or `right`, the side of the section the widget column sits on. It only means
-     something on a row with a section and at least one widget; elsewhere it's stored as
-     `right` and ignored.
+     something on a row with a section and at least one widget; on every other row (a section
+     alone, a widget row) it's stored as `right` whatever was sent, and ignored.
    *Derived default (the wire shape). Reason: one field per row makes "two sections in a row"
    unrepresentable, and an explicit `hidden` list is what lets R8 tell a hidden `videos` from a
-   missing one.*
+   missing one.* *Coordinator decision (charter), review round 1: `side` is normalised to
+   `right` on any row that isn't a section with widgets, not just filled when omitted; this
+   rule wins over R8's fill. Reason: one stored value for a meaningless field, so a stored
+   layout reads the same however it was sent.*
 4. **R4. The row rule.** A layout is valid when all of these hold:
    - (a) every row is a section alone, a section with one or two widgets beside it, or one or
      two widgets with no section; no row is empty;
@@ -98,11 +101,13 @@ Every requirement carries its source:
    and no plan-access check. *Charter default D2. Reason: the layout is an account preference,
    not plan-scoped (ADR-0020 rule 3).*
 8. **R8. Write: `setPlanLayout`.** `PUT /api/preferences/plan-layout` takes a whole layout. The
-   service checks R4; if it holds, it upserts the caller's row and returns the layout as stored
-   (`side` filled with `right` where omitted). If R4 fails for any reason, unknown ids included,
-   nothing is written and the answer is `400 · VALIDATION_FAILED` (`apierr.Refusal`), with a
-   `detail` naming the first broken clause. *Charter default D2 (validate and refuse); the code
-   is R10's.*
+   service checks R4; if it holds, it normalises `side` and upserts the caller's row, and
+   returns the layout as stored. Normalising: on a section row with widgets, `side` is kept as
+   sent, or `right` where omitted; on any other row it is `right` whatever was sent (R3). If R4
+   fails for any reason, unknown ids included, nothing is written and the answer is
+   `400 · VALIDATION_FAILED` (`apierr.Refusal`), with a `detail` naming the first broken clause.
+   *Charter default D2 (validate and refuse); the code is R10's.* *Coordinator decision
+   (charter), review round 1: R3 wins over R8; the write normalises `side`, not only fills it.*
 9. **R9. One place per rule.** The request schema carries only shape: types, the `side` enum,
    strictness (an unknown member is `422`), and abuse caps (at most 16 rows, 16 widgets per row
    and 16 hidden ids, ids at most 64 characters). The schema does **not** encode the row rule;
@@ -371,7 +376,7 @@ own text is not edited.
 
 ### Gateway
 - [ ] `GET /api/preferences/plan-layout` with no stored row returns `200` with R5's default and writes no row.
-- [ ] `PUT` with a valid layout returns `200` with the layout as stored, `side` filled with `right` where omitted; a following `GET` returns the same.
+- [ ] `PUT` with a valid layout returns `200` with the layout as stored, `side` filled with `right` where omitted and set to `right` on any row that isn't a section with widgets, even when `left` was sent (R3, R8); a following `GET` returns the same.
 - [ ] A second `PUT` replaces the first (last write wins); the table still holds one row for the user.
 - [ ] `PUT` answers `400 · VALIDATION_FAILED` and writes nothing for each of: three widgets beside a section; a widget row of three; an empty row; an id twice; `day_plan`, `items` or `schedule` missing from the rows; one of them in `hidden`; an unknown id in a row; an unknown id in `hidden`.
 - [ ] A layout that leaves out `videos` or a widget entirely is accepted (`200`).
@@ -476,24 +481,30 @@ package with no downstream call. Additive: no existing path, schema or field cha
 operation also declares `500 · INTERNAL_ERROR`; a database failure lands there (there is no
 downstream service to be unavailable).
 
-New schemas:
+New schemas. The request and the response are separate types: `side` is optional in one and
+required in the other, so one shape can't say both. *Coordinator decision (charter), review
+round 1.*
 
 | Schema | Field | Shape |
 |---|---|---|
-| `PlanLayout` | `rows` | `PlanLayoutRow[]`, required, max 16 items |
+| `PlanLayout` (response) | `rows` | `PlanLayoutRow[]`, required, max 16 items |
 | | `hidden` | string[], required (may be empty), max 16 items, each max 64 chars |
-| `PlanLayoutRow` | `section` | string, max 64 chars; request: optional (`omitempty`), absent for a widget row; response: present only on a section row |
+| `PlanLayoutRow` (response) | `section` | string, max 64 chars, optional: present only on a section row |
 | | `widgets` | string[], required (may be empty), max 16 items, each max 64 chars |
-| | `side` | enum `left \| right`; request: optional, `right` when omitted; response: always present |
+| | `side` | enum `left \| right`, **required**: always present, `right` on any row that isn't a section with widgets (R3) |
+| `SetPlanLayoutRequest` (request) | `rows` | `PlanLayoutRowRequest[]`, required, max 16 items |
+| | `hidden` | string[], required (may be empty), max 16 items, each max 64 chars |
+| `PlanLayoutRowRequest` (request) | `section` | string, max 64 chars, optional (`omitempty`): absent for a widget row |
+| | `widgets` | string[], required (may be empty), max 16 items, each max 64 chars |
+| | `side` | enum `left \| right`, optional: the server fills `right` where omitted, and stores `right` on any row that isn't a section with widgets whatever was sent (R3, R8) |
 
 Ids are plain strings (R9); the row rule and the id vocabulary are checked by the service, not
-the schema. The request body is strict (unknown member → 422). The same `PlanLayout` shape is the
-request body and the response.
+the schema. The request body is strict (unknown member → 422).
 
 | Op | Method + Path | Query/Params | Request body | Response | Errors |
 |----|---------------|--------------|--------------|----------|--------|
 | `getPlanLayout` | `GET /api/preferences/plan-layout` | none | none | `200` `PlanLayout`: the stored layout, or the default (R5) when none is stored | `401 · UNAUTHENTICATED` · `500 · INTERNAL_ERROR` |
-| `setPlanLayout` | `PUT /api/preferences/plan-layout` | none | `PlanLayout` (writable fields only; no user id) | `200` `PlanLayout`: the layout as stored | row rule broken or unknown id: `400 · VALIDATION_FAILED` · malformed body, unknown member, `side` outside the enum, cap breach: `422 · VALIDATION_FAILED` · `401 · UNAUTHENTICATED` · `500 · INTERNAL_ERROR` |
+| `setPlanLayout` | `PUT /api/preferences/plan-layout` | none | `SetPlanLayoutRequest` (writable fields only; no user id) | `200` `PlanLayout`: the layout as stored, `side` normalised (R8) | row rule broken or unknown id: `400 · VALIDATION_FAILED` · malformed body, unknown member, `side` outside the enum, cap breach: `422 · VALIDATION_FAILED` · `401 · UNAUTHENTICATED` · `500 · INTERNAL_ERROR` |
 
 No new errcode (R10): the domain refusal is `400 · VALIDATION_FAILED`, the shape failure
 `422 · VALIDATION_FAILED` (ADR-0005).

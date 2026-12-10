@@ -10,6 +10,7 @@ import (
 	plangw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/plan"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/insights"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/notes"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/planlayout"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/useranalytics"
 	"github.com/gin-gonic/gin"
 )
@@ -89,6 +90,10 @@ type APIDeps struct {
 	Analytics useranalytics.AnalyticsService
 
 	Calendar calendargw.CalendarClient
+
+	// PlanLayout is gateway-LOCAL like Notes: the plan page layout, one per
+	// account, in the gateway's own table (FS-QMRB1, ADR-0021).
+	PlanLayout planlayout.PlanLayoutService
 }
 
 // Doc surface paths. Public by design: the contract is browsable without a
@@ -188,6 +193,7 @@ func RegisterAPI(engine *gin.Engine, deps APIDeps, protect func(huma.Context, fu
 	insights.RegisterNoteSummaryOperations(api, deps.NoteSummaries, deps.PlanAccess, protect, Secured)
 	useranalytics.RegisterAnalyticsOperations(api, deps.Analytics, protect, Secured)
 	calendargw.RegisterCalendarOperations(api, deps.Calendar, protect, Secured)
+	planlayout.RegisterPlanLayoutOperations(api, deps.PlanLayout, protect, Secured)
 	return api
 }
 

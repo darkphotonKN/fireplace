@@ -712,6 +712,73 @@ components:
         - outcome
         - plan
       type: object
+    PlanLayout:
+      additionalProperties: false
+      properties:
+        hidden:
+          description: Hidden ids, in no order; empty when nothing is hidden. Only videos and widgets can be hidden
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 16
+          type: array
+        rows:
+          description: The rows below the title card, top to bottom
+          items:
+            $ref: "#/components/schemas/PlanLayoutRow"
+          maxItems: 16
+          type: array
+      required:
+        - rows
+        - hidden
+      type: object
+    PlanLayoutRow:
+      additionalProperties: false
+      properties:
+        section:
+          description: The row's section id (day_plan, items, schedule or videos); absent on a widget row
+          maxLength: 64
+          type: string
+        side:
+          description: The side of the section the widget column sits on. Always right on a row that isn't a section with widgets
+          enum:
+            - left
+            - right
+          type: string
+        widgets:
+          description: "Widget ids in order: top to bottom beside a section, left to right in a widget row; empty for a section alone"
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 16
+          type: array
+      required:
+        - widgets
+        - side
+      type: object
+    PlanLayoutRowRequest:
+      additionalProperties: false
+      properties:
+        section:
+          description: The row's section id (day_plan, items, schedule or videos); omitted on a widget row
+          maxLength: 64
+          type: string
+        side:
+          description: The side of the section the widget column sits on. Right when omitted; stored as right on a row that isn't a section with widgets, whatever is sent
+          enum:
+            - left
+            - right
+          type: string
+        widgets:
+          description: "Widget ids in order: top to bottom beside a section, left to right in a widget row; empty for a section alone"
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 16
+          type: array
+      required:
+        - widgets
+      type: object
     PlanMemberResp:
       additionalProperties: false
       properties:
@@ -1005,6 +1072,26 @@ components:
       required:
         - planId
         - enabled
+      type: object
+    SetPlanLayoutRequest:
+      additionalProperties: false
+      properties:
+        hidden:
+          description: Hidden ids, in no order; empty when nothing is hidden. Only videos and widgets can be hidden
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 16
+          type: array
+        rows:
+          description: The rows below the title card, top to bottom
+          items:
+            $ref: "#/components/schemas/PlanLayoutRowRequest"
+          maxItems: 16
+          type: array
+      required:
+        - rows
+        - hidden
       type: object
     SigninRequest:
       additionalProperties: false
@@ -4575,6 +4662,75 @@ paths:
       security:
         - bearerAuth: []
       summary: Update a note
+  /api/preferences/plan-layout:
+    get:
+      description: "Returns the caller's plan page layout, the same on every plan: the rows below the title card and the hidden ids. With none stored it returns the default (day_plan, items, schedule and videos each alone, every widget hidden). A read never writes."
+      operationId: getPlanLayout
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanLayout"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - bearerAuth: []
+      summary: Get the plan page layout
+    put:
+      description: "Replaces the caller's plan page layout with a whole layout and returns it as stored: side is kept on a section with widgets (right when omitted) and is right on every other row. The last write wins. A layout that breaks the row rule is refused with 400 VALIDATION_FAILED and nothing is written: every row is a section alone, a section with one or two widgets beside it, or one or two widgets; each id appears once across rows and hidden; day_plan, items and schedule each appear in a row and are never hidden; and every id is a known section (day_plan, items, schedule, videos) or widget (pomodoro, scratchpad, today_tally, break_reminder). Videos or a widget left out entirely is allowed. Reset to default is a PUT of the default layout."
+      operationId: setPlanLayout
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetPlanLayoutRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanLayout"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - bearerAuth: []
+      summary: Replace the plan page layout
   /api/users:
     get:
       description: Returns every user. UNBOUNDED — there is no pagination today, and this is transcribed as-is (ADR-0006 §2). Adding pagination later is a breaking change to a shape that arguably should not have been published unbounded.

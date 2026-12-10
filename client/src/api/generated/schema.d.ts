@@ -780,6 +780,30 @@ export interface paths {
         patch: operations["updateNote"];
         trace?: never;
     };
+    "/api/preferences/plan-layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the plan page layout
+         * @description Returns the caller's plan page layout, the same on every plan: the rows below the title card and the hidden ids. With none stored it returns the default (day_plan, items, schedule and videos each alone, every widget hidden). A read never writes.
+         */
+        get: operations["getPlanLayout"];
+        /**
+         * Replace the plan page layout
+         * @description Replaces the caller's plan page layout with a whole layout and returns it as stored: side is kept on a section with widgets (right when omitted) and is right on every other row. The last write wins. A layout that breaks the row rule is refused with 400 VALIDATION_FAILED and nothing is written: every row is a section alone, a section with one or two widgets beside it, or one or two widgets; each id appears once across rows and hidden; day_plan, items and schedule each appear in a row and are never hidden; and every id is a known section (day_plan, items, schedule, videos) or widget (pomodoro, scratchpad, today_tally, break_reminder). Videos or a widget left out entirely is allowed. Reset to default is a PUT of the default layout.
+         */
+        put: operations["setPlanLayout"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users": {
         parameters: {
             query?: never;
@@ -1318,6 +1342,34 @@ export interface components {
             /** @description The custom day plan as the key now serves it */
             plan: components["schemas"]["CustomDayPlanResponse"];
         };
+        PlanLayout: {
+            /** @description Hidden ids, in no order; empty when nothing is hidden. Only videos and widgets can be hidden */
+            hidden: string[];
+            /** @description The rows below the title card, top to bottom */
+            rows: components["schemas"]["PlanLayoutRow"][];
+        };
+        PlanLayoutRow: {
+            /** @description The row's section id (day_plan, items, schedule or videos); absent on a widget row */
+            section?: string;
+            /**
+             * @description The side of the section the widget column sits on. Always right on a row that isn't a section with widgets
+             * @enum {string}
+             */
+            side: "left" | "right";
+            /** @description Widget ids in order: top to bottom beside a section, left to right in a widget row; empty for a section alone */
+            widgets: string[];
+        };
+        PlanLayoutRowRequest: {
+            /** @description The row's section id (day_plan, items, schedule or videos); omitted on a widget row */
+            section?: string;
+            /**
+             * @description The side of the section the widget column sits on. Right when omitted; stored as right on a row that isn't a section with widgets, whatever is sent
+             * @enum {string}
+             */
+            side?: "left" | "right";
+            /** @description Widget ids in order: top to bottom beside a section, left to right in a widget row; empty for a section alone */
+            widgets: string[];
+        };
         PlanMemberResp: {
             /** @description The account's email */
             email: string;
@@ -1493,6 +1545,12 @@ export interface components {
              * @description Plan id; the item must belong to it
              */
             planId: string;
+        };
+        SetPlanLayoutRequest: {
+            /** @description Hidden ids, in no order; empty when nothing is hidden. Only videos and widgets can be hidden */
+            hidden: string[];
+            /** @description The rows below the title card, top to bottom */
+            rows: components["schemas"]["PlanLayoutRowRequest"][];
         };
         SigninRequest: {
             /**
@@ -5711,6 +5769,104 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPlanLayout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanLayout"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setPlanLayout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPlanLayoutRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanLayout"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

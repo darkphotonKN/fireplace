@@ -476,3 +476,50 @@ func TestMount_SetDayPlanSettingsShapeFailuresAreValidationFailed(t *testing.T) 
 		})
 	}
 }
+
+// FS-QMRB1 §API surface: both layout operations are Secured behind the real
+// auth middleware (no token → 401 UNAUTHENTICATED), and a shape failure from
+// the mounted gateway carries VALIDATION_FAILED (the planlayout package's own
+// table proves each kind is 422).
+func TestMount_PlanLayoutAuthAndShape(t *testing.T) {
+	t.Setenv("JWT_SECRET", testSecret)
+	const path = "/api/preferences/plan-layout"
+
+	cases := []struct {
+		name       string
+		method     string
+		bearer     string
+		body       string
+		wantStatus int
+		wantCode   errcode.Code
+	}{
+		{"get, no token", http.MethodGet, "", "", http.StatusUnauthorized, errcode.Unauthenticated},
+		{"put, no token", http.MethodPut, "", `{"rows":[],"hidden":[]}`, http.StatusUnauthorized, errcode.Unauthenticated},
+		{"put, a user id in the body", http.MethodPut, token(t), `{"rows":[],"hidden":[],"userId":"x"}`, http.StatusUnprocessableEntity, errcode.ValidationFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, path, strings.NewReader(tc.body))
+			if tc.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.bearer)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			buildEngine(fakeProfileClient{user: sampleUser()}).ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/problem+json") {
+				t.Errorf("content-type = %q, want application/problem+json", ct)
+			}
+			var p problemBody
+			if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+				t.Fatalf("decode problem: %v — %s", err, rec.Body.String())
+			}
+			if p.Code != string(tc.wantCode) {
+				t.Errorf("code = %q, want %s", p.Code, tc.wantCode)
+			}
+		})
+	}
+}

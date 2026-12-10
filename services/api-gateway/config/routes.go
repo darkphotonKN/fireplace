@@ -16,6 +16,7 @@ import (
 	plangw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/plan"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/logger"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/notes"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/planlayout"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/useranalytics"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -96,6 +97,10 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 	// everything else here uses rather than a second connection of its own.
 	calendarGwClient := calendargw.NewLocalClient(planGwClient, planAccess)
 
+	// The plan page layout is gateway-LOCAL (FS-QMRB1, ADR-0021): its own
+	// table here, no downstream call.
+	planLayoutService := planlayout.NewService(planlayout.NewRepository(db))
+
 	// --- PROTECTED ROUTES (auth middleware) ---
 
 	protected := api.Group("")
@@ -131,6 +136,7 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 		NoteSummaries:    insightsGwClient,
 		Analytics:        userAnalyticsService,
 		Calendar:         calendarGwClient,
+		PlanLayout:       planLayoutService,
 	})
 
 	// Plan routes are SERIALIZED (FS-0004, I-0016) and registered above via
