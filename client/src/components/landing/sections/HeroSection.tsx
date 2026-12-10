@@ -6,17 +6,26 @@ import EmberGlow from '../EmberGlow';
 import CtaLink, { SIGN_IN_HREF, SIGN_UP_HREF } from '../CtaLink';
 
 /**
- * Documented product voice (see `docs/design-guideline.md`). Rendered verbatim —
- * rewording it is a brand decision, not a page decision.
+ * Documented product voice (see `docs/design-guideline.md`), locked by FS-XCTMG
+ * D20. Rendered verbatim — rewording it is a brand decision, not a page decision.
  */
-const ANCHOR_PHRASE = ['Start your plan now.', 'Sit down by the fire.'] as const;
+const ANCHOR_PHRASE = ['Get the most out of today.', "It's cozy by the fire."] as const;
 
 /** The one word that carries the coral underline: the page's single coral moment. */
 const CORAL_WORD = 'fire';
 const [BEFORE_CORAL, AFTER_CORAL] = ANCHOR_PHRASE[1].split(CORAL_WORD);
 
-/** Locked marketing copy (FS-XCTMG D4); the glossary term in code is "entry". */
-const BADGE_COPY = 'New · Day plan with AI moves ↗';
+/** Locked marketing copy (FS-XCTMG D20); the glossary term in code is "entry". */
+const BADGE_COPY = 'New · My day, Focus mode and Search ↗';
+
+/**
+ * The copy, split before its last word. That word and the arrow render in a
+ * `whitespace-nowrap` span, so at 320–375px the line breaks earlier instead of
+ * stranding "↗" alone on line 2. Text content is unchanged.
+ */
+const BADGE_WORDS = BADGE_COPY.split(' ');
+const BADGE_HEAD = `${BADGE_WORDS.slice(0, -2).join(' ')} `;
+const BADGE_TAIL = BADGE_WORDS.slice(-2).join(' ');
 
 /** The Today tile's id. Owned by the tile; the badge only points at it. */
 const TODAY_ANCHOR = '#today';
@@ -43,7 +52,12 @@ export default function HeroSection() {
         href={TODAY_ANCHOR}
         className="mt-8 inline-flex items-center rounded-control border border-border bg-muted px-4 py-1.5 text-sm text-foreground transition-colors hover:bg-background"
       >
-        {BADGE_COPY}
+        {/* One inline run: as direct flex children, the head and tail would be
+            separate boxes and the head's trailing space would collapse. */}
+        <span>
+          {BADGE_HEAD}
+          <span className="whitespace-nowrap">{BADGE_TAIL}</span>
+        </span>
       </a>
 
       {/* Foreground, overriding the global coral `h1`: the coral moment is the
@@ -64,18 +78,18 @@ export default function HeroSection() {
       </h1>
 
       <p className="mx-auto mt-8 max-w-2xl text-xl leading-relaxed text-muted-foreground md:text-2xl">
-        The whole shape of a project, and the four things you&apos;re doing about it today.
-        When the day closes, you write down how it actually went.
+        Learning something new, or building the project you&apos;ve been dreaming about?
+        Fireplace shows you the whole road and the next few steps on it.
       </p>
 
       <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
-        <CtaLink href={SIGN_UP_HREF}>Start your plan</CtaLink>
+        <CtaLink href={SIGN_UP_HREF}>Start your project</CtaLink>
         <CtaLink href={SIGN_IN_HREF} variant="muted">
           Sign in
         </CtaLink>
       </div>
 
-      <p className="mt-16 text-sm text-muted-foreground">See how a day here runs ↓</p>
+      <p className="mt-16 text-sm text-muted-foreground">How a day here goes ↓</p>
     </Section>
   );
 }

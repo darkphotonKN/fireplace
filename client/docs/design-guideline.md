@@ -24,7 +24,7 @@ soft cream and ember tones, a single confident coral accent, serif type for a ca
 feel. It should read as inviting and unhurried while still being crisp and legible enough for
 daily task work.
 
-Anchor phrase (product voice): *"Start your plan now. Sit down by the fire."*
+Anchor phrase (product voice): *"Get the most out of today. It's cozy by the fire."*
 
 ---
 
@@ -260,7 +260,7 @@ Defined in `tailwind.config.js` + `tailwindcss-animate`.
 ## Voice & Tone
 
 - **Warm, encouraging, unhurried** — a calm companion, not a taskmaster. Lightly leans on the
-  hearth/fireplace metaphor where it fits ("Sit down by the fire"), without overdoing it.
+  hearth/fireplace metaphor where it fits ("It's cozy by the fire"), without overdoing it.
 - **Concise and human.** Labels are short and plain; buttons are verbs ("Create plan", "Add
   task"). Sentence case, not Title Case, for UI copy.
 - **Empty states** invite action rather than apologize ("No plans yet — start one by the fire").

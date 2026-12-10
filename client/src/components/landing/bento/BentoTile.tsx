@@ -81,14 +81,19 @@ function useRevealState(ref: RefObject<HTMLElement | null>): RevealState {
   return prefersReducedMotion ? 'end' : state;
 }
 
-/** Which breakpoint the tile spans two columns at; one column everywhere else. */
-export type TileSpan = 'md' | 'lg';
+/**
+ * Which breakpoint the tile spans two columns at; one column everywhere else.
+ * `full` is both columns from md up, for a 2-column grid (R53).
+ */
+export type TileSpan = 'md' | 'lg' | 'full';
 
 // Whole class strings, so Tailwind's scanner sees them.
 const SPAN_CLASSES: Record<TileSpan, string> = {
   // The md grid's last odd tile fills the row; at lg it is back to one of three.
   md: 'md:col-span-2 lg:col-span-1',
   lg: 'lg:col-span-2',
+  // Both columns of a grid that never grows a third.
+  full: 'md:col-span-2',
 };
 
 interface BentoTileProps {
@@ -107,6 +112,12 @@ interface BentoTileProps {
    */
   inverted?: boolean;
   span?: TileSpan;
+  /**
+   * Which edge the label row and caption sit on (R51): `bottom` (default) under
+   * the mock, `top` above it, spacing mirrored. Name and description are the
+   * same either way; only document order changes.
+   */
+  captionAt?: 'top' | 'bottom';
   /** An in-page anchor on the link: TODAY's `today`, which the hero badge targets. */
   id?: string;
   className?: string;
@@ -114,11 +125,21 @@ interface BentoTileProps {
 
 /**
  * The one shell every bento tile uses (FS-XCTMG R11): a single link to sign-up
- * covering the whole tile, the mock on top, label and "Try it →" in the footer,
- * and an optional caption on its own line under them (R32).
+ * covering the whole tile, the mock, and a label row (label, "Try it →") with
+ * an optional caption on its own line under it (R32). `captionAt` puts that
+ * label-and-caption block under the mock or above it (R51).
  * Owns the reveal contract, so a tile slice only supplies a mock and a span.
  */
-export default function BentoTile({ label, caption, mock, inverted, span, id, className }: BentoTileProps) {
+export default function BentoTile({
+  label,
+  caption,
+  mock,
+  inverted,
+  span,
+  captionAt = 'bottom',
+  id,
+  className,
+}: BentoTileProps) {
   const ref = useRef<HTMLAnchorElement>(null);
   const state = useRevealState(ref);
   const ids = useId();
@@ -128,28 +149,13 @@ export default function BentoTile({ label, caption, mock, inverted, span, id, cl
   const tryId = caption ? `${ids}-try` : undefined;
   const captionId = caption ? `${ids}-caption` : undefined;
 
-  return (
-    <Link
-      ref={ref}
-      id={id}
-      href={SIGN_UP_HREF}
-      data-reveal={state}
-      aria-labelledby={caption ? `${labelId} ${tryId}` : undefined}
-      aria-describedby={captionId}
-      className={cn(
-        styles.tile,
-        // overflow-hidden: nothing a reveal moves can leave the tile's box.
-        'relative flex min-w-0 flex-col overflow-hidden rounded-tile border border-border p-6 shadow-tile',
-        'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-        inverted ? 'bg-secondary text-secondary-foreground' : 'bg-card text-card-foreground',
-        span && SPAN_CLASSES[span],
-        className
-      )}
-    >
-      <div className="flex-1">{mock}</div>
-
+  // Label row, then caption: one block, placed above or below the mock. The
+  // mt-6 gap always sits between the mock and the label row, so 'top' mirrors
+  // 'bottom' rather than adding space at the tile's edge.
+  const footer = (
+    <>
       {/* The literal space keeps the accessible name "Plan Try it", not "PlanTry it". */}
-      <div className="mt-6 flex items-center justify-between gap-4 text-sm">
+      <div className={cn('flex items-center justify-between gap-4 text-sm', captionAt === 'bottom' && 'mt-6')}>
         <span
           id={labelId}
           className={cn(
@@ -176,6 +182,30 @@ export default function BentoTile({ label, caption, mock, inverted, span, id, cl
           {caption}
         </p>
       )}
+    </>
+  );
+
+  return (
+    <Link
+      ref={ref}
+      id={id}
+      href={SIGN_UP_HREF}
+      data-reveal={state}
+      aria-labelledby={caption ? `${labelId} ${tryId}` : undefined}
+      aria-describedby={captionId}
+      className={cn(
+        styles.tile,
+        // overflow-hidden: nothing a reveal moves can leave the tile's box.
+        'relative flex min-w-0 flex-col overflow-hidden rounded-tile border border-border p-6 shadow-tile',
+        'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+        inverted ? 'bg-secondary text-secondary-foreground' : 'bg-card text-card-foreground',
+        span && SPAN_CLASSES[span],
+        className
+      )}
+    >
+      {captionAt === 'top' && footer}
+      <div className={cn('flex-1', captionAt === 'top' && 'mt-6')}>{mock}</div>
+      {captionAt === 'bottom' && footer}
     </Link>
   );
 }

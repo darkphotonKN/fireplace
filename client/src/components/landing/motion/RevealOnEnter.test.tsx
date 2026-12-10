@@ -52,7 +52,7 @@ describe('RevealOnEnter', () => {
 
     render(
       <RevealOnEnter data-testid="section">
-        <a href="/auth">Start your plan</a>
+        <a href="/auth">Start your project</a>
       </RevealOnEnter>
     );
 
@@ -69,7 +69,7 @@ describe('RevealOnEnter', () => {
 
     render(
       <RevealOnEnter data-testid="section">
-        <a href="/auth">Start your plan</a>
+        <a href="/auth">Start your project</a>
       </RevealOnEnter>
     );
     act(() => observer.enter());

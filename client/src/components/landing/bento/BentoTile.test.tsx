@@ -146,12 +146,49 @@ describe('BentoTile caption', () => {
     expect(screen.getByText(CAPTION)).toBeInTheDocument();
   });
 
+  it.each([
+    { name: 'top', captionAt: 'top' as const, before: true },
+    { name: 'bottom', captionAt: 'bottom' as const, before: false },
+    { name: 'default', captionAt: undefined, before: false },
+  ])('should put the label and caption $name of the mock, with the same name and description', ({ captionAt, before }) => {
+    const { container } = render(
+      <BentoTile
+        label="Plan"
+        caption={CAPTION}
+        captionAt={captionAt}
+        mock={<div data-landing-mock aria-hidden="true" />}
+      />
+    );
+    const tile = screen.getByRole('link', { name: 'Plan Try it' });
+    const mock = container.querySelector('[data-landing-mock]')!;
+    const follows = (el: Node) => Boolean(mock.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    expect(tile).toHaveAccessibleDescription(CAPTION);
+    for (const el of [screen.getByText('Plan'), screen.getByText(CAPTION)]) {
+      expect(follows(el), el.textContent ?? '').toBe(!before);
+    }
+  });
+
   it('should render no caption and no description without one', () => {
     const tile = renderTile();
 
     expect(tile).toHaveAccessibleName('Plan Try it');
     expect(tile).not.toHaveAttribute('aria-describedby');
     expect(tile).toHaveAccessibleDescription('');
+  });
+});
+
+describe('BentoTile span', () => {
+  beforeEach(() => {
+    mockQueries({});
+    mockViewport({ top: IN_VIEW });
+  });
+
+  it('should span both columns from md up with span="full", and nothing at lg', () => {
+    render(<BentoTile label="My day" span="full" mock={<div data-landing-mock aria-hidden="true" />} />);
+    const classes = screen.getByRole('link').className.split(/\s+/);
+
+    expect(classes.filter((c) => /col-span/.test(c))).toEqual(['md:col-span-2']);
   });
 });
 

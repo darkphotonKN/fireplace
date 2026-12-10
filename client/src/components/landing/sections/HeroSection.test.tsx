@@ -13,7 +13,7 @@ describe('HeroSection', () => {
   it('should point its CTAs at the unchanged auth targets', () => {
     render(<HeroSection />);
 
-    expect(screen.getByRole('link', { name: /start your plan/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Start your project' })).toHaveAttribute(
       'href',
       '/auth?tab=signup'
     );
@@ -24,15 +24,46 @@ describe('HeroSection', () => {
     const user = userEvent.setup();
     render(<HeroSection />);
 
-    const badge = screen.getByRole('link', { name: 'New · Day plan with AI moves ↗' });
+    const badge = screen.getByRole('link', { name: 'New · My day, Focus mode and Search ↗' });
     expect(badge).toHaveAttribute('href', '#today');
 
     await user.tab();
     expect(badge).toHaveFocus();
 
     await user.tab();
-    expect(screen.getByRole('link', { name: 'Start your plan' })).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'Start your project' })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole('link', { name: 'Sign in' })).toHaveFocus();
+  });
+
+  it('should keep the badge text verbatim while holding "Search ↗" together on one line', () => {
+    render(<HeroSection />);
+
+    const badge = screen.getByRole('link', { name: 'New · My day, Focus mode and Search ↗' });
+    expect(badge).toHaveTextContent('New · My day, Focus mode and Search ↗', { normalizeWhitespace: false });
+    // At 320–375px the copy wraps; the arrow must not end up alone on line 2.
+    const tail = badge.querySelector('.whitespace-nowrap');
+    expect(tail).not.toBeNull();
+    expect(tail!.textContent).toBe('Search ↗');
+  });
+
+  it("should speak R41's headline, subhead and scroll hint verbatim, with only \"fire\" underlined", () => {
+    render(<HeroSection />);
+
+    const h1 = screen.getByRole('heading', { level: 1 });
+    // Two lines with a spoken pause between them: `<br />` adds no text.
+    expect(h1).toHaveTextContent("Get the most out of today. It's cozy by the fire.", {
+      normalizeWhitespace: false,
+    });
+    expect(h1.querySelector('br')).not.toBeNull();
+    const underlined = Array.from(h1.querySelectorAll('.underline'));
+    expect(underlined.map((el) => el.textContent)).toEqual(['fire']);
+
+    expect(
+      screen.getByText(
+        "Learning something new, or building the project you've been dreaming about? Fireplace shows you the whole road and the next few steps on it."
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText('How a day here goes ↓')).toBeInTheDocument();
   });
 });

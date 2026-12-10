@@ -6,12 +6,13 @@ import BentoGrid from './bento/BentoGrid';
 import ReturnSection from './sections/ReturnSection';
 
 /**
- * The logged-out landing (FS-XCTMG R3): the hero, the bento grid of five
- * feature tiles, and the close. Nothing else. This file is the ONLY thing
- * outside `components/landing/` that the logged-out branch imports — the
- * directory is deliberately sealed, because the landing is the one surface
- * permitted decorative motion (FS-0003 §Known tensions 1) and that exemption
- * must not be reachable from product code.
+ * The logged-out landing (FS-XCTMG R46): the chrome bar, the hero, three
+ * feature sections of bento tiles (rendered by `BentoGrid`: the whole road,
+ * then just today, then when the day's done), and the close. Nothing else.
+ * This file is the ONLY thing outside `components/landing/` that the
+ * logged-out branch imports — the directory is deliberately sealed, because
+ * the landing is the one surface permitted decorative motion (FS-0003 §Known
+ * tensions 1) and that exemption must not be reachable from product code.
  */
 export default function LandingTour() {
   // `bg-background`, not the app's `.bg-layout` helper: that helper is declared

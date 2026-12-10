@@ -35,4 +35,11 @@ describe('ChromeBar', () => {
 
     await waitFor(() => expect(screen.getByTestId('landing-chrome')).not.toHaveAttribute('inert'));
   });
+
+  it('should offer "Start your project" to sign-up beside "Sign in"', () => {
+    render(<ChromeBar />);
+
+    expect(screen.getByRole('link', { name: 'Start your project' })).toHaveAttribute('href', '/auth?tab=signup');
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/auth');
+  });
 });

@@ -1,24 +1,102 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { mockMatchMedia, mockIntersectionObserver } from '@/test/motion';
 import BentoGrid from './BentoGrid';
 
-/** BentoTile's span classes (R31): `lg` two columns at lg, `md` both at md. */
-const SPAN_CLASSES = { md: ['md:col-span-2', 'lg:col-span-1'], lg: ['lg:col-span-2'] } as const;
+/**
+ * BentoTile's span classes (R40, R53): `lg` two columns at lg, `md` both at md
+ * only, `full` both from md up. `md` stays defined though no tile uses it now.
+ */
+const SPAN_CLASSES = {
+  md: ['md:col-span-2', 'lg:col-span-1'],
+  lg: ['lg:col-span-2'],
+  full: ['md:col-span-2'],
+} as const;
 
-/** R30's order, with R35's captions and R31's spans. A tile slice adds its row here. */
-const TILES: { label: string; caption: string; span?: keyof typeof SPAN_CLASSES }[] = [
-  { label: 'Plan', caption: 'Break a big goal into milestones, then tick off the steps.' },
-  { label: 'Today', caption: 'Ask for a day plan and get a short list of what to do.' },
-  { label: 'Review', caption: 'Close the day with a few lines on what got done and what slipped.' },
-  { label: 'Milestones', caption: 'See how far the whole plan has come, one bar per milestone.', span: 'lg' },
-  { label: 'Calendar', caption: 'Put dates on steps and see the month ahead.', span: 'md' },
-  { label: 'Focus mode', caption: 'Work one to-do at a time, with the next two lined up below.' },
-  { label: 'My day', caption: 'Pick your own to-dos for the day, or let the AI pick them.', span: 'lg' },
-  { label: 'Search', caption: 'Type a few letters and every matching step lights up.', span: 'lg' },
-  { label: 'Notes', caption: 'Write notes with a short summary, and let people on the plan comment.' },
+interface Tile {
+  label: string;
+  caption: string;
+  span?: keyof typeof SPAN_CLASSES;
+  captionAt: 'top' | 'bottom';
+}
+
+/**
+ * The three feature sections (R47–R49): heading, subhead, columns at md and lg,
+ * and the tiles in DOM order with R44's captions, their spans and R52's
+ * `captionAt`.
+ */
+const SECTIONS: { heading: string; subhead: string; columns: { md: number; lg: number }; tiles: Tile[] }[] = [
+  {
+    heading: 'The whole road.',
+    subhead: "Your project laid out start to finish, and how far you've come.",
+    columns: { md: 2, lg: 3 },
+    tiles: [
+      { label: 'Plan', caption: 'Turn the dream into milestones you can actually finish.', captionAt: 'top' },
+      {
+        label: 'Milestones',
+        caption: 'Watch the project come together, one bar per milestone.',
+        span: 'lg',
+        captionAt: 'bottom',
+      },
+      {
+        label: 'Search',
+        caption: 'Type a few letters and every matching step lights up.',
+        span: 'lg',
+        captionAt: 'bottom',
+      },
+      { label: 'Calendar', caption: 'Put dates on steps and see the month ahead.', captionAt: 'top' },
+    ],
+  },
+  {
+    heading: 'Then just today.',
+    subhead: 'A short list for today, worked one to-do at a time.',
+    columns: { md: 2, lg: 2 },
+    tiles: [
+      { label: 'Today', caption: 'Ask for a day plan and get the few steps that move it forward.', captionAt: 'top' },
+      {
+        label: 'Focus mode',
+        caption: 'Work one to-do at a time, with the next two lined up below.',
+        captionAt: 'bottom',
+      },
+      {
+        label: 'My day',
+        caption: 'Pick your own to-dos for the day, or let the AI pick them.',
+        span: 'full',
+        captionAt: 'top',
+      },
+    ],
+  },
+  {
+    heading: "When the day's done.",
+    subhead: 'Write down how it went, and talk it over with the people on your plan.',
+    columns: { md: 2, lg: 2 },
+    tiles: [
+      {
+        label: 'Review',
+        caption: 'Close the day with a few lines on what got done and what slipped.',
+        captionAt: 'bottom',
+      },
+      {
+        label: 'Notes',
+        caption: 'Write notes with a short summary, and let people on the plan comment.',
+        captionAt: 'top',
+      },
+    ],
+  },
 ];
+
+const TILES = SECTIONS.flatMap((section) => section.tiles);
+
+/** The rendered feature sections, in DOM order. */
+function sectionsOf(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(':scope > section'));
+}
+
+/** A section's tiles: the links directly in its grid, in DOM order. */
+function tilesOf(section: HTMLElement): HTMLElement[] {
+  return Array.from(section.querySelectorAll<HTMLElement>('[data-bento-grid] > a'));
+}
 
 /**
  * How many columns a tile takes at `md` (2 columns) and `lg` (3), read off the
@@ -80,21 +158,48 @@ describe('BentoGrid', () => {
     mockIntersectionObserver();
   });
 
-  it('should hold the tiles in order, each a sign-up link described by its caption, with TODAY carrying the hero badge anchor', () => {
+  it('should render the three sections in order, each opening with its h2 and subhead over its grid', () => {
     const { container } = render(<BentoGrid />);
-    const tiles = TILES.map(({ label }) => screen.getByRole('link', { name: `${label} Try it` }));
+    const sections = sectionsOf(container);
 
-    expect(Array.from(container.querySelectorAll('[data-bento-grid] > a'))).toEqual(tiles);
-    tiles.forEach((tile, i) => {
-      expect(tile).toHaveAttribute('href', '/auth?tab=signup');
-      expect(tile).toHaveAccessibleDescription(TILES[i].caption);
+    expect(sections).toHaveLength(SECTIONS.length);
+    sections.forEach((section, i) => {
+      const heading = within(section).getByRole('heading', { level: 2 });
+      const subhead = within(section).getByText(SECTIONS[i].subhead);
+      const grid = section.querySelector('[data-bento-grid]')!;
+
+      expect(heading).toHaveTextContent(SECTIONS[i].heading);
+      // Heading, then subhead, then grid, in document order.
+      expect(heading.compareDocumentPosition(subhead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(subhead.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
-    expect(tiles[1]).toHaveAttribute('id', 'today');
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(SECTIONS.map((s) => s.heading));
   });
 
-  it('should span the wide tiles as R31 lays them out, and no other', () => {
+  it("should hold each section's tiles in order, each a sign-up link described by its caption, with TODAY carrying the hero badge anchor", () => {
+    const { container } = render(<BentoGrid />);
+    const sections = sectionsOf(container);
+
+    expect(sections).toHaveLength(SECTIONS.length);
+    sections.forEach((section, i) => {
+      const expected = SECTIONS[i].tiles.map(({ label }) =>
+        within(section).getByRole('link', { name: `${label} Try it` })
+      );
+      expect(tilesOf(section)).toEqual(expected);
+      expected.forEach((tile, j) => {
+        expect(tile).toHaveAttribute('href', '/auth?tab=signup');
+        expect(tile).toHaveAccessibleDescription(SECTIONS[i].tiles[j].caption);
+      });
+    });
+    const today = screen.getByRole('link', { name: 'Today Try it' });
+    expect(today).toHaveAttribute('id', 'today');
+    // Clears the fixed chrome bar when the badge jumps here.
+    expect(today).toHaveClass('scroll-mt-28');
+  });
+
+  it('should span the wide tiles as R47–R49 lay them out, and no other', () => {
     render(<BentoGrid />);
-    const spanned = Object.values(SPAN_CLASSES).flat();
+    const spanned = [...new Set(Object.values(SPAN_CLASSES).flat())];
 
     TILES.forEach(({ label, span }) => {
       const classes = screen.getByRole('link', { name: `${label} Try it` }).className.split(/\s+/);
@@ -102,31 +207,67 @@ describe('BentoGrid', () => {
     });
   });
 
-  it('should fill every row at md and lg from DOM order alone, leaving no empty cell', () => {
-    const { container } = render(<BentoGrid />);
-    const grid = container.querySelector('[data-bento-grid]')!;
-    const tiles = Array.from(grid.querySelectorAll<HTMLElement>(':scope > a'));
-    const classes = [grid, ...tiles].flatMap((el) => el.className.split(/\s+/));
+  it("should place each tile's label and caption on its R52 edge of the mock", () => {
+    render(<BentoGrid />);
 
-    expect(tiles).toHaveLength(9);
-    expect(classes.filter((c) => /(^|:)(grid-flow-dense|order-)/.test(c))).toEqual([]);
-    const widths = (bp: 'md' | 'lg') => tiles.map((tile) => widthAt(tile.className.split(/\s+/), bp));
-    // md: PLAN · TODAY / REVIEW · MILESTONES / CALENDAR / FOCUS MODE · MY DAY / SEARCH · NOTES.
-    expect(rowsOf(widths('md'), 2)).toEqual([2, 2, 2, 2, 2]);
-    // lg: PLAN · TODAY · REVIEW / MILESTONES · CALENDAR / FOCUS MODE · MY DAY / SEARCH · NOTES.
-    expect(rowsOf(widths('lg'), 3)).toEqual([3, 3, 3, 3]);
+    TILES.forEach(({ label, captionAt }) => {
+      const tile = screen.getByRole('link', { name: `${label} Try it` });
+      const mock = tile.querySelector('[data-landing-mock]')!;
+      // The elements the link is named and described by; a mock may repeat the label's text.
+      const [labelId] = tile.getAttribute('aria-labelledby')!.split(' ');
+      const labelEl = document.getElementById(labelId)!;
+      const captionEl = document.getElementById(tile.getAttribute('aria-describedby')!)!;
+      const after = (el: Node) => Boolean(mock.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+      expect([after(labelEl), after(captionEl)], label).toEqual(
+        captionAt === 'bottom' ? [true, true] : [false, false]
+      );
+    });
   });
 
-  it('should put every caption in the server-rendered markup', () => {
+  it('should fill every row of every section at md and lg from DOM order alone, leaving no empty cell', () => {
+    const { container } = render(<BentoGrid />);
+    const sections = sectionsOf(container);
+
+    expect(sections).toHaveLength(SECTIONS.length);
+    sections.forEach((section, i) => {
+      const grid = section.querySelector('[data-bento-grid]')!;
+      const tiles = tilesOf(section);
+      const classes = [grid, ...tiles].flatMap((el) => el.className.split(/\s+/));
+      const { columns, heading } = SECTIONS[i];
+
+      expect(classes.filter((c) => /(^|:)(grid-flow-dense|order-)/.test(c)), heading).toEqual([]);
+      // The grid has exactly the columns the rows below assume.
+      expect(grid, heading).toHaveClass(`md:grid-cols-${columns.md}`);
+      if (columns.lg !== columns.md) expect(grid, heading).toHaveClass(`lg:grid-cols-${columns.lg}`);
+      else expect(classes.some((c) => c.startsWith('lg:grid-cols-')), heading).toBe(false);
+
+      for (const bp of ['md', 'lg'] as const) {
+        const rows = rowsOf(
+          tiles.map((tile) => widthAt(tile.className.split(/\s+/), bp)),
+          columns[bp]
+        );
+        expect(rows.every((r) => r === columns[bp]), `${heading} at ${bp}: ${rows}`).toBe(true);
+      }
+    });
+  });
+
+  it('should put every heading, subhead and caption in the server-rendered markup', () => {
     const html = renderToString(<BentoGrid />);
-    TILES.forEach(({ caption }) => expect(html).toContain(caption));
+    // React escapes the apostrophe; compare against the escaped form.
+    const escape = (text: string) => text.replace(/'/g, '&#x27;');
+    for (const { heading, subhead } of SECTIONS) {
+      expect(html).toContain(escape(heading));
+      expect(html).toContain(escape(subhead));
+    }
+    TILES.forEach(({ caption }) => expect(html).toContain(escape(caption)));
   });
 
   it("should keep every tile's caption to R35's rule", () => {
     const { container } = render(<BentoGrid />);
     const tiles = Array.from(container.querySelectorAll<HTMLElement>('[data-bento-grid] > a'));
 
-    expect(tiles.length).toBeGreaterThan(0);
+    expect(tiles).toHaveLength(9);
     for (const tile of tiles) {
       const caption = document.getElementById(tile.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
       const problems = caption ? captionProblems(caption) : ['no caption'];

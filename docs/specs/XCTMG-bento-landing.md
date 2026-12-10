@@ -1,6 +1,6 @@
 # FS-XCTMG: Bento landing
 
-> Status: work-order · SPECIFICATION.md: `client` → `## Onboarding` → `- [ ] Feature showcase on the logged-out landing → FS-XCTMG` · Supersedes in part: FS-0003 (see §Relationship to FS-0003) · Amended 2026-12-11: four more tiles and tile captions (D13–D19, R30–R40) · Related FS: FS-BQ6GA, FS-QVWTD, FS-MKX8V, FS-PGG2N, FS-65B3N, FS-12ZMF (the features the new tiles show) · Related ADRs: none
+> Status: work-order · SPECIFICATION.md: `client` → `## Onboarding` → `- [ ] Feature showcase on the logged-out landing → FS-XCTMG` · Supersedes in part: FS-0003 (see §Relationship to FS-0003) · Amended 2026-12-11: four more tiles and tile captions (D13–D19, R30–R40) · Amended again 2026-12-11: new wording, three feature sections, checkerboard captions, a verification pass (D20–D26, R41–R56) · Related FS: FS-BQ6GA, FS-QVWTD, FS-MKX8V, FS-PGG2N, FS-65B3N, FS-12ZMF (the features the new tiles show) · Related ADRs: none
 
 ## Summary
 
@@ -18,6 +18,16 @@ after the first five: **Focus mode** (FS-BQ6GA), **My day** (FS-QVWTD), **Search
 **Notes** (FS-PGG2N, FS-65B3N, FS-12ZMF). Every tile, old and new, gains a one-line caption under
 its label that says what the feature does for you. See D13–D19 and R30–R40.
 
+**Amended again 2026-12-11:** the owner looked at rendered variants and picked one ("C · Your
+dream project"). The landing's wording changes throughout: a new hero headline ("Get the most out
+of today." / "It's cozy by the fire."), a new subhead, "Start your project" as the primary CTA
+everywhere, a new close, and nine new captions. The one grid splits into **three feature
+sections**, each with its own short heading: *The whole road.* (Plan, Milestones, Search,
+Calendar), *Then just today.* (Today, Focus mode, My day) and *When the day's done.* (Review,
+Notes). Captions alternate above and below their mocks in a checkerboard. This time the result is
+verified on the dev server in both themes at desktop and phone widths. Mocks, content and the
+reveal contract don't change. See D20–D26 and R41–R56.
+
 Everything shown is still static and invented. No API calls, no real data, nothing interactive
 beyond navigation and the hover reveal.
 
@@ -30,30 +40,39 @@ and are not domain terms.
 
 ## Design decisions
 
-All were set as **charter defaults** under an approved `/charter` run and locked by the owner
-through the charter's lock preview. None was interviewed in this session.
+D1–D19 were set as **charter defaults** under an approved `/charter` run and locked by the owner
+through the charter's lock preview. None was interviewed in this session. D20–D26 are the
+owner's own picks after looking at rendered variants (second 2026-12-11 amendment), locked with
+the lock preview and slice review pre-approved.
 
 | # | Decision | Source | Rationale |
 |---|---|---|---|
-| D1 | **Bounds.** Changes are confined to `client/src/components/landing/**`, the logged-out branch of `client/src/app/page.tsx`, landing tests (including `client/src/test/mockContract.ts`), this FS, and one SPECIFICATION line. No backend, no data fetch, no product component imports in mocks, no edits to the 21 files of the x.ai light-theme pass (commit 67cb739, including `globals.css` and `tailwind.config.js`). Landing-only keyframes and hover rules go in a landing-local CSS module. | charter default | Keeps the marketing surface's blast radius inside the sealed directory, and leaves the theme pass to its own owner. |
+| D1 | **Bounds.** Changes are confined to `client/src/components/landing/**`, the logged-out branch of `client/src/app/page.tsx`, landing tests (including `client/src/test/mockContract.ts`), this FS, and one SPECIFICATION line. No backend, no data fetch, no product component imports in mocks, no edits to the 21 files of the x.ai light-theme pass (commit 67cb739, including `globals.css` and `tailwind.config.js`). Landing-only keyframes and hover rules go in a landing-local CSS module. *Amended by D22: the bounds also take `client/docs/design-guideline.md`, that one doc and no other.* | charter default | Keeps the marketing surface's blast radius inside the sealed directory, and leaves the theme pass to its own owner. |
 | D2 | **Pictures are hand-coded mocks**, not screenshots, styled to look like the production screens. Crisp in both themes, animatable, no personal data. Extends FS-0003 D6/D7. | charter default | Screenshots blur at scale, go stale, can't follow the theme and can't animate a real tick or bar. |
 | D3 | **One persona, one plan:** "Chris Anderson", plan "Learn microservices", with the milestone cards "Database" 1/5 and "Microservices" 6/8 (contents in R14). No long personal notes. | charter default | Continuity with `mocks/content.ts`; recognisable, real-looking, ages well. One story across the tiles reads as grounded rather than as five unrelated screenshots. |
-| D4 | **Hero: same content at x.ai scale.** Eyebrow logo + wordmark, a pill badge, the two-line anchor phrase as a huge headline with a coral underline on "fire", the existing description as subhead, two pill CTAs. Chrome-free. | charter default | The anchor phrase is documented product voice; the x.ai look is scale and restraint, not new copy. |
-| D5 | **Five tiles replace PLAN/DAILY/REVIEW/NUDGE**; RETURN stays as the closing CTA, enlarged. Layout per R10. | charter default | The grid shows more of the product in less scroll; the close still returns to the hearth. |
+| D4 | **Hero: same content at x.ai scale.** Eyebrow logo + wordmark, a pill badge, the two-line anchor phrase as a huge headline with a coral underline on "fire", the existing description as subhead, two pill CTAs. Chrome-free. *Amended by D20: the badge, headline, subhead, CTA label and scroll hint get new wording (R41). Same structure, same coral underline on "fire".* | charter default | The anchor phrase is documented product voice; the x.ai look is scale and restraint, not new copy. |
+| D5 | **Five tiles replace PLAN/DAILY/REVIEW/NUDGE**; RETURN stays as the closing CTA, enlarged. Layout per R10. *Amended by D23: the tiles split into three feature sections (R46–R50).* | charter default | The grid shows more of the product in less scroll; the close still returns to the hearth. |
 | D6 | **Hover contract:** transform/opacity only; hover and `:focus-visible` both trigger; no-hover devices play the reveal once on scroll-into-view; `prefers-reduced-motion` shows the end state statically. | charter default | Keyboard and touch visitors get the same "show more"; reduced-motion visitors get the content without the motion. |
 | D7 | **Whole tile is a link to sign-up**, labelled "Try it →". | charter default | No public feature pages exist to link to. |
-| D8 | **Chrome bar:** hidden over the hero, fades in on scroll; right side is theme toggle + "Sign in" (grey pill) + "Start your plan" (solid pill), x.ai-sized. No profile menu. | charter default | Logged-in users never see the landing, so a profile menu would be dead weight. |
+| D8 | **Chrome bar:** hidden over the hero, fades in on scroll; right side is theme toggle + "Sign in" (grey pill) + "Start your plan" (solid pill), x.ai-sized. No profile menu. *Amended by D20: the solid pill reads "Start your project" (R42).* | charter default | Logged-in users never see the landing, so a profile menu would be dead weight. |
 | D9 | **Theme:** light uses the x.ai tokens (white page, ivory tiles, hairlines); dark keeps the current warm dark. CTAs use `--action`. Lora stays. | charter default | The landing should match the light re-theme the app is moving to, without forking dark. |
-| D10 | **Responsive:** 1 column on phones, 2 at `md`, full bento at `lg`. No horizontal scroll. | charter default | The bento only reads at width; narrower, tiles stack in story order. |
-| D11 | **Verification** in the final slice: dev server on :3011, screenshots in light/dark at desktop/mobile. | charter default | Hover and theme fidelity can't be asserted in jsdom. |
+| D10 | **Responsive:** 1 column on phones, 2 at `md`, full bento at `lg`. No horizontal scroll. *Amended by D23: only the first feature section goes to 3 columns at `lg`; the other two stay at 2 (R47–R49).* | charter default | The bento only reads at width; narrower, tiles stack in story order. |
+| D11 | **Verification** in the final slice: dev server on :3011, screenshots in light/dark at desktop/mobile. *Amended by D25: on :3010, by the orchestrator, with no slice of its own (R55).* | charter default | Hover and theme fidelity can't be asserted in jsdom. |
 | D12 | **No [HUMAN] or owner-gated slices.** | charter default | This is delegable frontend work with no learning or judgement gate. |
-| D13 | **Four more tiles** for features that shipped after the first five: Focus mode, My day, Search, Notes. The grid goes from five tiles to nine, with no orphan cell at `md` (2 columns) or `lg` (3 columns). Visual order stays DOM order. Wide tiles use `BentoTile`'s existing `span`. Layout per R31. | charter default (2026-12-11) | The landing should show what the product does now. Four features had shipped with no tile. |
+| D13 | **Four more tiles** for features that shipped after the first five: Focus mode, My day, Search, Notes. The grid goes from five tiles to nine, with no orphan cell at `md` (2 columns) or `lg` (3 columns). Visual order stays DOM order. Wide tiles use `BentoTile`'s existing `span`. Layout per R31. *Amended by D23: the nine tiles split across three sections; R31's rows are replaced by R47–R49, and the no-orphan rule holds per section.* | charter default (2026-12-11) | The landing should show what the product does now. Four features had shipped with no tile. |
 | D14 | **What each new tile shows.** Focus mode: the **Up next** focus style with the current to-do; on reveal it ticks and the next one slides in (FS-BQ6GA). My day: hand-picked entries beside FireIntelligence's list; on reveal a picked entry drops into My day (FS-QVWTD). Search: a query types out and the matching steps light up with the **match wash** (FS-MKX8V). Notes: a note with its summary; on reveal a plan member's comment slides in, which is how plan sharing gets shown (FS-PGG2N, FS-65B3N, FS-12ZMF). Details per R33. | charter default (2026-12-11) | Each tile plays the one moment that explains its feature, as the first five do. |
 | D15 | **Same story.** The new tiles draw from `mocks/content.ts`, with the same persona and plan (R14), and agree with what the other tiles show. Nothing is copied from the owner's personal notes, FS scoping text or real plans. A second person (the plan member) is an invented first name only. | charter default (2026-12-11) | One story across nine tiles still reads as one product. |
-| D16 | **Every tile gets a caption**: one line under its label, the old five included. `BentoTile` gains an optional `caption` prop. Captions are written plain and specific, with no marketing tells (R35). The owner runs `/unslop` on them afterwards. | charter default (2026-12-11) | A label alone ("Review") doesn't say what the visitor gets. A plain sentence does. |
+| D16 | **Every tile gets a caption**: one line under its label, the old five included. `BentoTile` gains an optional `caption` prop. Captions are written plain and specific, with no marketing tells (R35). The owner runs `/unslop` on them afterwards. *Amended by D21: new caption text (R44); and by D24: a caption sits above or below the mock, per tile (R51, R52).* | charter default (2026-12-11) | A label alone ("Review") doesn't say what the visitor gets. A plain sentence does. |
 | D17 | **Same reveal contract.** The new tiles reveal exactly as the first five do (R16, R17): transform/opacity only, hover and `:focus-visible`, once on touch, a static end state under reduced motion, and done within `BentoTile`'s `REVEAL_MS`. | charter default (2026-12-11) | The shell already owns the contract (story 35). A new tile only supplies a mock. |
-| D18 | **Bounds unchanged** (D1). The amendment touches only the landing directory, landing tests and this FS. | charter default (2026-12-11) | Same blast radius as the first pass. |
-| D19 | **No verification slice for the amendment.** The owner waived the screenshot pass for this run; R29 is not re-run. Each slice still passes `npm test`, `npm run lint` and `npm run build` in `client/`. | charter default (2026-12-11) | Owner's call for this run. |
+| D18 | **Bounds unchanged** (D1). The amendment touches only the landing directory, landing tests and this FS. *Amended by D22 for the second amendment: plus `client/docs/design-guideline.md`.* | charter default (2026-12-11) | Same blast radius as the first pass. |
+| D19 | **No verification slice for the amendment.** The owner waived the screenshot pass for this run; R29 is not re-run. Each slice still passes `npm test`, `npm run lint` and `npm run build` in `client/`. *Superseded by D25: the waiver is withdrawn; the second amendment is verified on the dev server.* | charter default (2026-12-11) | Owner's call for this run. |
+| D20 | **Wording "C · Your dream project", landing-wide.** New hero badge, headline, subhead and scroll hint; "Start your project" as the primary CTA in the hero, the chrome bar and the close ("Sign in" unchanged); a new close heading and subhead. Strings verbatim per R41–R43, straight apostrophes. The coral underline stays on "fire". Supersedes D4's "same content" and D8's CTA label. | owner, after rendered variants (2026-12-11) | The page now speaks to someone learning a thing or building the project they've wanted to, and says what a day here is like. |
+| D21 | **New captions** for all nine tiles, replacing R35's table (R44). R35's rule itself stands, and every new caption passes it. | owner, after rendered variants (2026-12-11) | The captions follow the same "dream project" voice as the hero. |
+| D22 | **`client/docs/design-guideline.md` follows the hero.** It records "Start your plan now. Sit down by the fire." as the anchor phrase and product voice; it is updated to the new hero lines (R45). This widens D1's bounds (and D18's) by exactly that one doc. | owner, after rendered variants (2026-12-11) | The guideline calls the anchor phrase product voice. Leaving the old one there would make the doc and the page disagree. |
+| D23 | **Three feature sections, not one grid.** Each is a `Section` (rising in with `riseIn` like every other beat) with a short `h2` heading in `foreground`, not coral, and a one-line muted subhead. S1 *The whole road.*: Plan, Milestones, Search, Calendar. S2 *Then just today.*: Today, Focus mode, My day. S3 *When the day's done.*: Review, Notes. No orphan cell in any section at `md` or `lg`. DOM order equals visual order. Spaced so the page reads as several beats. Per R46–R50. Supersedes R3's page order, R10/R31's layout, R30's tile order and D10's "full bento at `lg`". | owner, after rendered variants (2026-12-11) | One block of nine tiles read as a catalogue. Three short beats tell a day: the whole road, then just today, then closing it. |
+| D24 | **Checkerboard captions.** `BentoTile` gains `captionAt?: 'top' \| 'bottom'` (default `'bottom'`). `'top'` puts the label row and the caption above the mock; `'bottom'` is the current layout. Fixed per tile so neighbours differ across and down (R52). Accessible name and description unchanged. Amends R11 and R32's placement. | owner, after rendered variants (2026-12-11) | With every label on the same edge the grid read as a table. Alternating edges breaks the rows up. |
+| D25 | **Verification this time.** D19's waiver is withdrawn. A final pass on the dev server at `http://localhost:3010` (`npm run dev` in `client/`), screenshots in light and dark at desktop (1280) and phone (375), checking no orphan cells, captions placed per R52, hover reveals still playing, and nothing clipping at 375px (R55). The orchestrator runs it; it is not an issue slice. | owner, after rendered variants (2026-12-11) | Layout and caption placement are exactly what jsdom can't see. |
+| D26 | **Unchanged:** the mocks, the persona and `mocks/content.ts`, the reveal contract (R16, R17, R36), and the bounds of D1/D18 apart from D22. D12 still holds: no [HUMAN] or owner-gated slices. | owner, after rendered variants (2026-12-11) | The pick was about words and layout, not about what the tiles show. |
 
 Derived while writing (follow from the decisions above; flagged so a reviewer can contest them):
 
@@ -64,7 +83,7 @@ Derived while writing (follow from the decisions above; flagged so a reviewer ca
   are hover targets and do not drift; the 0.2× ember glow behind the hero and the close survives
   (R21).
 - **`md` grid.** Two columns in DOM order; the last tile (Calendar) spans both. Visual order
-  always equals DOM order (R10).
+  always equals DOM order (R10). *Amended by D23: Calendar loses its `md` span (R47).*
 - **Database's fifth item** is "Indexes and query plans" (D3 left it as "one sensible item").
 - **Control radius** comes from `rounded-control`: a pill in light, the dark theme's
   existing corner in dark (D9 keeps dark as it is).
@@ -74,7 +93,8 @@ Derived for the 2026-12-11 amendment (same status: contestable):
 - **New tiles go after the first five.** DOM order is PLAN, TODAY, REVIEW, MILESTONES, CALENDAR,
   FOCUS MODE, MY DAY, SEARCH, NOTES. The first five keep their places and spans, so the shipped
   rows don't move and the hero badge still lands on TODAY. Rows 3 and 4 at `lg` put the wide
-  tile on alternate sides (R31), which keeps the bento from reading as a table.
+  tile on alternate sides (R31), which keeps the bento from reading as a table. *Superseded by
+  D23: the order is now per section (R47–R49).*
 - **Label "Focus mode", not "Focus".** `client/CONTEXT.md` says the word is always said in full
   as *Focus mode*, since a plan's *focus* and home's *focus prompt* are different things.
 - **Prose says "current to-do", not "current step".** That is Focus mode's word
@@ -91,6 +111,31 @@ Derived for the 2026-12-11 amendment (same status: contestable):
   layout.
 - **The Notes note is a step-level note under Microservices.** Notes are never counted in
   progress (`client/CONTEXT.md`, *note*), so it leaves 6/8 untouched.
+
+Derived for the second 2026-12-11 amendment (same status: contestable):
+
+- **`BentoGrid.tsx` keeps its name** and renders the three feature sections. Renaming the file
+  would churn its tests and imports for no change in behaviour; its doc comment says what it now
+  holds.
+- **A new span value, `full`.** S2's My day must fill both columns from `md` up. The existing
+  `md` value is `md:col-span-2 lg:col-span-1`, which in S2's 2-column grid would leave My day one
+  column wide at `lg` with an orphan beside it. `full` is `md:col-span-2` and nothing else. `md`
+  stays defined (R40) even though no tile uses it any more.
+- **Section headings sit left, over their grid's left edge**, in one shared treatment for all
+  three: explicit size (≈ `text-3xl md:text-4xl`, a step below the close's `h2`) and
+  `text-foreground`, since base styles pin `h2` to 24px; subhead ≈ `text-lg`,
+  `text-muted-foreground`, under it. Left-aligned so a heading reads as the label of the grid
+  under it, not as another centred hero. The screenshot pass (R55) is where this gets judged.
+- **Section spacing is `Section`'s own rhythm** (`py-24 md:py-32`), unchanged and never
+  tightened, so two feature sections sit two paddings apart.
+- **Checkerboard in one column.** Below `md` there is no "across", and Milestones and Search
+  (both `'bottom'`) stack one after the other in S1. Accepted: R52 is defined at `md` and `lg`.
+  In S2, My day spans under both Today (`'top'`) and Focus mode (`'bottom'`), so it can differ
+  from only one of them; it differs from Focus mode, its neighbour in DOM order.
+- **Known tension 5 goes away.** The new badge doesn't say "moves".
+- **"Start your project" in the chrome bar** is three characters longer than "Start your plan".
+  ChromeBar's comment promises logo, toggle and both pills on one line at 320px, so that promise
+  is re-checked (R42).
 
 ## Relationship to FS-0003
 
@@ -141,7 +186,8 @@ All with `client/docs/design-guideline.md`, recorded so a reviewer meets them as
    `next/font` in `client/src/app/layout.tsx`. The landing inherits Lora and sets no font.
 5. **Glossary vs. badge copy.** The badge reads "New · Day plan with AI moves ↗". `client/CONTEXT.md`
    marks **move** superseded by **entry**. The badge string is locked marketing copy (D4) and
-   is used verbatim; spec prose, code identifiers and test names say "entry".
+   is used verbatim; spec prose, code identifiers and test names say "entry". *Resolved by D20:
+   the new badge ("New · My day, Focus mode and Search ↗") doesn't use the word.*
 6. **FireIntelligence™ outside its component.** `client/CONTEXT.md` says the name is only ever
    rendered by the shared `FireIntelligence` component. R13 forbids mocks from importing product
    components. The MY DAY mock therefore draws the name itself, once, with the same raised ™
@@ -221,6 +267,33 @@ Verified at HEAD 5649e3a; the first pass shipped in 179f5fb.
   summary) and `NoteComments.tsx` (a "Comments" label, an initial in a `bg-primary/20` circle,
   "Name · time" meta, the body under it).
 
+### Starting state for the second 2026-12-11 amendment
+
+Verified at HEAD 52a94b0; the first amendment shipped (I-XCTMG-9..13 are `done`).
+
+- `BentoGrid.tsx` renders one `Section` holding one `data-bento-grid` grid
+  (`grid-cols-1 md:grid-cols-2 lg:grid-cols-3`) of nine `BentoTile`s in R30's order, with R35's
+  captions inline and the spans of R31 (Milestones `lg`, Calendar `md`, My day `lg`, Search
+  `lg`).
+- `BentoTile.tsx`: `TileSpan = 'md' | 'lg'`. Layout is the mock (`flex-1`), then the label row
+  (`mt-6`), then the caption `p` (`mt-2`). With a caption the link is named by
+  `aria-labelledby` (label id + "Try it" id) and described by `aria-describedby` (caption id).
+- `HeroSection.tsx`: `ANCHOR_PHRASE` holds the two old lines; `CORAL_WORD = 'fire'` splits line
+  2 around the underlined word; `BADGE_COPY` is the old badge; the subhead and the scroll hint
+  "See how a day here runs ↓" are inline; the hero CTA reads "Start your plan".
+- `ChromeBar.tsx` and `ReturnSection.tsx` each render "Start your plan". The close's `h2` is
+  "Tomorrow, the same fire." with the "Plan it, work it, close it honestly…" subhead.
+- `Section.tsx` gives each beat `py-24 md:py-32` and a `max-w-5xl` content column in a
+  `RevealOnEnter` (`inert` while hidden). Base styles pin `h2` to 24px `foreground`.
+- Tests: `LandingTour.test.tsx` reads the page as `[chrome, hero, grid, close]` from `main`'s
+  children and checks the tab order through the nine tiles by name; `HeroSection.test.tsx`
+  asserts the old badge and CTA names; `BentoGrid.test.tsx` holds a `TILES` table (label,
+  caption, span) with `widthAt`/`rowsOf` helpers for the no-orphan check and the R35
+  caption-rule check.
+- `client/docs/design-guideline.md` line 27: "Anchor phrase (product voice): *"Start your plan
+  now. Sit down by the fire."*"; §Voice & Tone gives "Sit down by the fire" as its example of the
+  hearth metaphor.
+
 ## Requirements
 
 ### Structure
@@ -232,7 +305,8 @@ modified.
 rules, lives under `client/src/components/landing/` and is imported by nothing outside the
 logged-out branch. No file of the x.ai pass is edited (D1).
 
-**R3** — Page order: chrome bar (fixed), hero, bento grid, close. Nothing else.
+**R3** — Page order: chrome bar (fixed), hero, bento grid, close. Nothing else. *Amended by R46:
+the bento grid becomes three feature sections.*
 
 ### Hero
 
@@ -252,6 +326,9 @@ logged-out branch. No file of the x.ai pass is edited (D1).
 
 The spoken headline keeps a pause between its two halves (the existing `{' '}` before the break).
 
+*Amended by R41: the badge, headline, subhead, solid CTA and scroll hint get new strings. The
+structure, sizes, colours, the coral underline on "fire" and the spoken pause stay.*
+
 **R5** — The hero fills about one viewport on desktop and never needs horizontal scroll; at 320px
 wide the headline wraps rather than overflowing.
 
@@ -262,7 +339,8 @@ wide the headline wraps rather than overflowing.
 **R7** — The chrome bar stays absent over the hero and fades in once the visitor scrolls past it
 (existing `useScrolledPast` behaviour, `inert` while hidden). Left: logo + wordmark. Right, in
 order: theme toggle, "Sign in" (grey pill, `/auth`), "Start your plan" (solid `--action` pill,
-`/auth?tab=signup`), sized like x.ai's (≈ `text-sm`, `px-4 py-2`). No profile menu.
+`/auth?tab=signup`), sized like x.ai's (≈ `text-sm`, `px-4 py-2`). No profile menu. *Amended by
+R42: the solid pill reads "Start your project".*
 
 ### CTAs
 
@@ -283,7 +361,8 @@ hardcodes a colour.
 - `lg`: row 1 is PLAN, TODAY, REVIEW as three equal tiles; row 2 is MILESTONES spanning two
   columns and CALENDAR one.
 
-*Amended by R31: these two rows stay; two more follow at `md` and `lg`.*
+*Amended by R31: these two rows stay; two more follow at `md` and `lg`. Amended again by
+R47–R49: the tiles split into three sections with their own layouts.*
 
 Visual order always equals DOM order (no `grid-flow-dense`, no `order-*`), so tab order matches
 what the eye sees. The grid stays within the page's max container width. No horizontal overflow
@@ -298,7 +377,8 @@ at any width.
 - fixed in size between start and end state: the reveal never changes the tile's box or moves
   anything outside it.
 
-*Amended by R32: the footer also carries a caption under the label.*
+*Amended by R32: the footer also carries a caption under the label. Amended by R51: with
+`captionAt="top"` the label row and caption sit above the mock.*
 
 **R12** — TODAY is the one inverted tile: `bg-secondary text-secondary-foreground` in both themes,
 with its inner colours drawn from `secondary-foreground` at reduced opacity rather than from the
@@ -367,7 +447,8 @@ no horizontal scroll; page scroll length equals visual length (restates FS-0003 
 
 **R20** — Tile entrance: the grid fades and rises in on enter via the existing `riseIn` (through
 `Section`/`RevealOnEnter`). The `fadeIn` keyframe stays unused by the landing. Tile reveal
-keyframes, if any, are landing-local in the CSS module.
+keyframes, if any, are landing-local in the CSS module. *Amended by R46: each of the three
+feature sections rises in on its own.*
 
 **R21** — Depth: the 0.2× ember glow behind the hero and the close stays as FS-0003 R7/R10 define
 it. Tiles and their mocks are not parallaxed. `SplitSection` and the `ART_SPEED` layer are removed
@@ -378,7 +459,8 @@ with the sections that used them; `ParallaxLayer` stays for the glow.
 **R22** — `ReturnSection` stays the last section, reprising the hearth glow, with its copy
 unchanged and scaled up to sit with the new hero (headline ≈ `text-4xl`–`text-6xl`, `foreground`,
 not a second coral moment). One solid "Start your plan" (`--action`) plus the quiet "Sign in"
-text link (FS-0003 R5).
+text link (FS-0003 R5). *Amended by R43: new heading and subhead, and the solid CTA reads "Start
+your project" (R42). Sizes, colours and the glow stay.*
 
 ### Visual, access, behaviour
 
@@ -386,7 +468,7 @@ text link (FS-0003 R5).
 CTAs, with the chrome bar's controls reachable once it is visible. Each tile link's accessible
 name is its label plus "Try it" (the arrow is `aria-hidden`). Mocks inside a tile are announced as
 nothing. *Amended by R32 and R30: the caption is the link's accessible description, and the focus
-order runs through nine tiles.*
+order runs through nine tiles. Amended again by R50: the nine tiles in section order.*
 
 **R24** — Token-only colour (FS-0003 R13): no raw hex, no `rgb(`/`hsl(` literals, no `*-gray-*`,
 no `bg-white`/`text-white`/`bg-black` in the landing directory, the CSS module included (it may
@@ -413,7 +495,8 @@ Tests for the hero, chrome bar and close are updated to the new contract.
 **R29** — The final slice runs the client from this worktree on :3011 and captures screenshots
 of `/` logged out in light and dark at desktop (≥1280px) and mobile (375px), including one hovered
 or focused tile on desktop. Findings go in the PR, not in the repo. *Not re-run for the
-2026-12-11 amendment (D19).*
+2026-12-11 amendment (D19). Amended by R55 for the second amendment: re-run on :3010 by the
+orchestrator.*
 
 ### More tiles and captions (amendment, 2026-12-11)
 
@@ -423,7 +506,9 @@ in title case as R11 has them: "Focus mode", "My day", "Search", "Notes". Each n
 `BentoTile` like the others (R11): a link to `/auth?tab=signup`, accessible name its label plus
 "Try it". None is inverted; TODAY stays the one inverted tile (R12) and keeps `id="today"`. The
 hero, chrome bar and close do not change. Focus order runs badge → hero CTAs → the nine tiles in
-DOM order → close CTAs.
+DOM order → close CTAs. *Amended by R46–R50: the nine tiles keep their labels, links and names but
+are ordered by section (S1 Plan, Milestones, Search, Calendar; S2 Today, Focus mode, My day; S3
+Review, Notes).*
 
 **R31** — Layout, every cell filled, no orphan cell:
 - below `md`: one column, DOM order;
@@ -435,7 +520,8 @@ DOM order → close CTAs.
 Spans use `BentoTile`'s existing values: MILESTONES `lg`, CALENDAR `md` (both unchanged), MY DAY
 `lg`, SEARCH `lg`; FOCUS MODE and NOTES take none. `lg` spans two columns at `lg` and one at `md`,
 so the `md` rows above fall out of DOM order alone. Still no `grid-flow-dense` and no `order-*`
-(R10).
+(R10). *Superseded by R47–R50: per-section layouts; the no-orphan and DOM-order rules carry
+over.*
 
 **R32** — **Captions.** `BentoTile` takes an optional `caption` (a string). When given:
 - it renders in the footer **under the label row** (label left, "Try it →" right, as R11 has
@@ -447,6 +533,9 @@ so the `md` rows above fall out of DOM order alone. Still no `grid-flow-dense` a
 - it is in the server-rendered markup;
 - it is static: no reveal moves it, and the tile's box is still fixed between start and end
   (R11).
+
+*Amended by R51: "under the label row" still holds, but the label row and caption together sit
+above the mock when `captionAt="top"`.*
 
 Without `caption`, the footer renders exactly as before. All nine tiles in `BentoGrid` pass one.
 Captions live beside their labels in `BentoGrid.tsx`, not in `mocks/content.ts`: they are copy
@@ -521,6 +610,8 @@ change):
 | SEARCH | Type a few letters and every matching step lights up. | 53 |
 | NOTES | Write notes with a short summary, and let people on the plan comment. | 69 |
 
+*Table superseded by R44 (D21). The rule above stands.*
+
 **R36** — **Reveal contract.** The four new tiles keep R16 and R17 exactly: transform and opacity
 only, hover and `:focus-visible`, once on touch, a static end state under reduced motion, the
 state on `data-reveal` (R18). No new tile adds its own trigger, timer or media query: the shell
@@ -552,7 +643,155 @@ clipping its labels; MY DAY stacks its two lists below `lg`, where the tile is o
   steps, the computed search matches, the note's member comment), and the content guards throw on
   bad input.
 
+*Amended by R54: the grid test checks the three sections' order, spans, placement and no-orphan
+rows.*
+
 **R40** — Nothing is removed by the amendment. `BentoTile`'s existing props keep their meaning.
+*Still holds for the second amendment: `span` gains `full` and the tile gains `captionAt`; no
+existing value changes meaning.*
+
+### Wording, three sections, checkerboard (second amendment, 2026-12-11)
+
+All strings below are verbatim and use straight apostrophes (U+0027). In JSX `&apos;` is fine:
+it renders U+0027.
+
+**R41** — **Hero wording** (D20). R4's structure, sizes and colours stay; its strings become:
+1. **Badge:** "New · My day, Focus mode and Search ↗". Still an in-page link to `#today`, the
+   Today tile, now in S2 (R48).
+2. **Headline (`h1`):** line 1 "Get the most out of today." and line 2 "It's cozy by the fire.",
+   with the spoken pause between them (`{' '}` before the break). The coral underline stays on
+   the word "fire" in line 2, and stays the page's one coral moment.
+3. **Subhead:** "Learning something new, or building the project you've been dreaming about?
+   Fireplace shows you the whole road and the next few steps on it."
+4. **Solid CTA:** "Start your project" (R42). "Sign in" unchanged.
+5. **Scroll hint:** "How a day here goes ↓".
+
+The code comments that call this copy "locked (D4)" point at D20 instead.
+
+**R42** — **Primary CTA label.** Every solid sign-up CTA reads "Start your project": the hero's,
+the chrome bar's and the close's. Targets, variants and sizes are unchanged (R7, R8, R22). "Sign
+in" is unchanged everywhere. The chrome bar still fits logo, theme toggle and both pills on one
+line at 320px with no horizontal scroll and no wrapped label; if the longer label doesn't fit, the
+bar's sub-`sm` padding tightens further (inside `ChromeBar.tsx`), never by dropping a control.
+
+**R43** — **Close wording.** `ReturnSection`'s `h2` reads "Come back tomorrow. The fire's still
+lit." and its subhead "Every day adds a little to the thing you're making. Your milestones fill
+in, so you can watch it grow." Sizes, colours, the glow and the CTA pair stay (R22). Not a second
+coral moment: "fire's" carries no underline.
+
+**R44** — **Captions** (D21), replacing R35's table. R35's rule still applies to every one.
+
+| Tile | Caption | Chars |
+|---|---|---|
+| Plan | Turn the dream into milestones you can actually finish. | 55 |
+| Today | Ask for a day plan and get the few steps that move it forward. | 62 |
+| Review | Close the day with a few lines on what got done and what slipped. | 65 |
+| Milestones | Watch the project come together, one bar per milestone. | 55 |
+| Calendar | Put dates on steps and see the month ahead. | 43 |
+| Focus mode | Work one to-do at a time, with the next two lined up below. | 59 |
+| My day | Pick your own to-dos for the day, or let the AI pick them. | 58 |
+| Search | Type a few letters and every matching step lights up. | 53 |
+| Notes | Write notes with a short summary, and let people on the plan comment. | 69 |
+
+Review, Calendar, Focus mode, My day, Search and Notes keep their current text; Plan, Today and
+Milestones change. Captions stay in `BentoGrid.tsx` beside their labels (R32).
+
+**R45** — **Design guideline** (D22). In `client/docs/design-guideline.md`, the anchor phrase line
+reads *"Get the most out of today. It's cozy by the fire."*, and §Voice & Tone's example of the
+hearth metaphor quotes "It's cozy by the fire" in place of "Sit down by the fire". Nothing else in
+that doc changes; reconciling it with the x.ai pass stays out of scope.
+
+**R46** — **Page structure.** Page order: chrome bar (fixed), hero, **S1**, **S2**, **S3**, close.
+Nothing else (replaces R3). Each feature section is its own `Section`, so each rises in with
+`riseIn` and is `inert` while hidden, like every other beat (R20). Each opens with:
+- a heading, an `h2`, in `text-foreground` with explicit size utilities (base styles pin `h2` to
+  24px), never coral: the hero's underline stays the page's one coral moment;
+- a one-line subhead under it, `text-muted-foreground`;
+- then its grid, with the same gap as today.
+
+All three share one heading treatment. Sections use `Section`'s vertical rhythm unchanged, so
+the page reads as several beats to scroll through, not one block. Headings and subheads are in
+server-rendered markup and are not focusable.
+
+**R47** — **S1, "The whole road."** Subhead: "Your project laid out start to finish, and how far
+you've come." Tiles in this DOM order: **Plan**, **Milestones** (`span="lg"`), **Search**
+(`span="lg"`), **Calendar** (no span; it loses its old `md` span). Grid `grid-cols-1
+md:grid-cols-2 lg:grid-cols-3`. Rows:
+- `lg`: Plan · Milestones (2) / Search (2) · Calendar;
+- `md`: Plan · Milestones / Search · Calendar;
+- below `md`: one column, DOM order.
+
+**R48** — **S2, "Then just today."** Subhead: "A short list for today, worked one to-do at a
+time." Tiles in this DOM order: **Today** (inverted, keeps `id="today"` and `scroll-mt-28`, R12),
+**Focus mode**, **My day** (`span="full"`, R53). Grid `grid-cols-1 md:grid-cols-2`: two columns
+from `md` up, never three. Rows from `md` up: Today · Focus mode / My day (both columns). Below
+`md`: one column, DOM order.
+
+**R49** — **S3, "When the day's done."** Subhead: "Write down how it went, and talk it over with
+the people on your plan." Tiles in this DOM order: **Review**, **Notes**, no spans. Grid
+`grid-cols-1 md:grid-cols-2`. One row from `md` up: Review · Notes. Below `md`: one column.
+
+**R50** — **Order and cells.** In every section, at `md` and at `lg`, every row is full: no empty
+cell. Visual order equals DOM order: no `grid-flow-dense`, no `order-*` (R10). Focus order runs
+badge → hero CTAs → S1 (Plan, Milestones, Search, Calendar) → S2 (Today, Focus mode, My day) →
+S3 (Review, Notes) → close CTAs, with the chrome bar's controls reachable once it is visible.
+Each tile keeps its link, its name (label plus "Try it") and its caption as description.
+
+**R51** — **`captionAt`** (D24). `BentoTile` takes `captionAt?: 'top' | 'bottom'`, default
+`'bottom'`.
+- `'bottom'`: exactly today's layout: mock, then the label row, then the caption.
+- `'top'`: the label row (label left, "Try it →" right), then the caption, then the mock. The
+  spacing mirrors `'bottom'` (the gap that sat above the label row now sits below the caption).
+- In both, the link's accessible name stays label plus "Try it" and its description the caption
+  (R23, R32); the mock stays `aria-hidden`; the tile's box is fixed between start and end (R11);
+  no reveal moves the label row or the caption.
+- Placement is readable in the DOM (for `'top'`, the label and caption precede the
+  `[data-landing-mock]` in document order), so tests need no computed styles.
+
+**R52** — **Checkerboard placement**, fixed per tile in `BentoGrid.tsx` so neighbours differ
+across and down at `md` and `lg`:
+
+| Section | Tile | `captionAt` |
+|---|---|---|
+| S1 | Plan | `top` |
+| S1 | Milestones | `bottom` |
+| S1 | Search | `bottom` |
+| S1 | Calendar | `top` |
+| S2 | Today | `top` |
+| S2 | Focus mode | `bottom` |
+| S2 | My day | `top` |
+| S3 | Review | `bottom` |
+| S3 | Notes | `top` |
+
+**R53** — **Span `full`.** `TileSpan` gains `'full'`, class `md:col-span-2` and nothing else: both
+columns from `md` up in a 2-column grid. Used by My day only. `'md'` and `'lg'` keep their classes
+and meaning (R40), even though no tile now uses `'md'`.
+
+**R54** — **Tests**, in the existing suites' style:
+- `HeroSection.test.tsx`, `ChromeBar.test.tsx`, `ReturnSection.test.tsx`: the R41–R43 strings,
+  verbatim, including the badge's name and `#today` target, the `h1`'s two lines with "fire"
+  underlined, and "Start your project" pointing at `/auth?tab=signup`; no "Start your plan" left
+  on the page;
+- `BentoGrid.test.tsx`: three sections in order, each with its `h2` and subhead; each section's
+  tiles in R47–R49's order with their spans, R44's captions and R52's `captionAt`; no orphan
+  cell per section at `md` and `lg` (the existing `widthAt`/`rowsOf` helpers, run per section
+  with that section's column count); the R35 caption rule over all nine;
+- `BentoTile.test.tsx`: `captionAt="top"` puts the label and caption before the mock in document
+  order, `'bottom'` and the default after it; the name and description are the same in both;
+  `span="full"` renders `md:col-span-2` alone;
+- `LandingTour.test.tsx`: page order chrome, hero, S1, S2, S3, close, and the R50 tab order.
+
+**R55** — **Verification** (D25, amends R29). After the last slice merges, the orchestrator runs
+the client on `http://localhost:3010` (`npm run dev` in `client/`) and captures `/` logged out in
+light and dark at desktop (1280px) and phone (375px). It checks: no orphan cell in any section,
+captions placed per R52, hover (and focus) reveals still playing on desktop, nothing clipped or
+overflowing at 375px (the chrome bar included). Findings go in the PR or the run report, not in
+the repo. No issue slice carries this.
+
+**R56** — **Unchanged** (D26). Mocks, `mocks/content.ts`, the persona, the reveal contract (R16,
+R17, R18, R36) and every tile's start and end state stay as they are. Nothing outside
+`client/src/components/landing/**`, landing tests, `client/docs/design-guideline.md` and this FS
+changes.
 
 ## User Stories
 
@@ -664,6 +903,45 @@ Added by the 2026-12-11 amendment:
 53. As a maintainer, I want the new tiles' counts and matches derived from `content.ts`, so that
     a change to the story can't leave one tile disagreeing with another.
 
+Added by the second 2026-12-11 amendment:
+
+54. As someone learning a new thing, I want the hero to speak to me, so that I see the product is
+    for learning as much as for projects.
+55. As someone with a project I've been putting off, I want the hero to name it, so that I picture
+    my own project here.
+56. As a first-time visitor, I want the headline to say what a day here gives me, so that I know
+    what I get before I scroll.
+57. As a visitor, I want the main button to say "Start your project", so that I know clicking it
+    starts the thing I care about, not an abstract plan.
+58. As a visitor, I want the features grouped into a few short beats with their own headings, so
+    that the page tells a day rather than listing tiles.
+59. As a visitor, I want the first beat to show the whole project, so that I see the long view
+    before the daily one.
+60. As a visitor, I want the second beat to show only today's few to-dos, so that I see the app
+    narrows the day down for me.
+61. As a visitor, I want the last beat to show closing the day and talking it over, so that I see
+    where reflection and sharing fit.
+62. As a visitor, I want each section to have room around it, so that I take in one beat before
+    the next.
+63. As a visitor, I want captions to sit above some mocks and below others, so that the grid reads
+    as a layout, not a table.
+64. As a keyboard visitor, I want tab order to follow the sections top to bottom, so that focus
+    never jumps between beats.
+65. As a screen-reader user, I want each section's heading in the page outline, so that I can
+    jump between beats.
+66. As a screen-reader user, I want a tile named and described the same whether its caption sits
+    above or below, so that placement doesn't change what I hear.
+67. As a tablet or desktop visitor, I want every section's grid to have no gaps, so that the page
+    looks finished.
+68. As a visitor at the end, I want the close to invite me back tomorrow, so that the page ends on
+    the habit, not a pitch.
+69. As a phone visitor, I want the top bar's buttons to fit on one line, so that the longer
+    "Start your project" never pushes anything off screen.
+70. As a designer, I want the design guideline to carry the same product voice as the page, so
+    that the two don't disagree.
+71. As the owner, I want the result checked on the dev server in both themes at desktop and phone
+    width, so that I see what I picked is what shipped.
+
 ## Acceptance Criteria
 
 - [ ] Logged out, `/` renders chrome bar, hero, a grid of exactly five tiles (PLAN, TODAY, REVIEW,
@@ -673,22 +951,25 @@ Added by the 2026-12-11 amendment:
       they used are gone.
 - [ ] The hero shows the eyebrow logo + wordmark, the badge "New · Day plan with AI moves ↗", the
       `h1` "Start your plan now. Sit down by the fire." on two lines, the existing description
-      verbatim, and the two pill CTAs.
+      verbatim, and the two pill CTAs. *(Amended: R41's strings, see the second amendment's
+      criteria.)*
 - [ ] The `h1` renders at ≥74px (`text-7xl`) at `lg` and ≥50px below `md`, in `foreground`, with a
       coral underline on "fire"; there is exactly one `h1` on the page.
 - [ ] The badge is an in-page link to the Today tile and is keyboard operable.
 - [ ] Hero "Start your plan" uses `bg-action`; hero "Sign in" uses `bg-muted`; both are
       `rounded-control`.
 - [ ] No chrome bar at scroll 0; after the hero it shows logo, theme toggle, "Sign in" and "Start
-      your plan" (in that order on the right), and no profile menu.
+      your plan" (in that order on the right), and no profile menu. *(Amended: "Start your
+      project", R42.)*
 - [ ] Every tile is a single link to `/auth?tab=signup` with an accessible name of its label plus
       "Try it", a label bottom-left and "Try it →" bottom-right.
 - [ ] Tiles use `rounded-tile`, `bg-card`, `border-border`; TODAY uses `bg-secondary
       text-secondary-foreground` in both themes.
 - [ ] At `lg`: PLAN, TODAY, REVIEW share row 1 equally; MILESTONES spans two columns and CALENDAR
       one in row 2. At `md`: two columns, CALENDAR spans both. Below `md`: one column.
+      *(Amended: per-section layouts, R47–R49.)*
 - [ ] Visual order equals DOM order at every breakpoint; tab order runs badge, hero CTAs, the five
-      tiles, the close CTAs. *(Amended: the nine tiles.)*
+      tiles, the close CTAs. *(Amended: the nine tiles. Amended again: in section order, R50.)*
 - [ ] No horizontal overflow from 320px to 2560px wide, in both themes.
 - [ ] PLAN shows Database 1/5 and Microservices 6/8 with the R14 steps; MILESTONES shows a
       14-segment strip with "N of 14 milestones"; start-state counts agree across tiles and come from
@@ -712,23 +993,26 @@ Added by the 2026-12-11 amendment:
 - [ ] `expectMockContract` passes for every tile; no mock imports a product component from
       `@/components`, consumes context, or fetches.
 - [ ] The close keeps its copy, is larger, shows one `--action` "Start your plan" plus a quiet
-      "Sign in" link, and reprises the ember glow.
+      "Sign in" link, and reprises the ember glow. *(Amended: R43's copy and "Start your
+      project".)*
 - [ ] The headline, subhead, tile labels and tile copy are in server-rendered markup.
 - [ ] Screenshots on :3011 in light and dark, at desktop and 375px mobile, including a hovered or
-      focused tile on desktop, are attached to the PR.
+      focused tile on desktop, are attached to the PR. *(Amended: the second amendment's pass runs
+      on :3010, R55.)*
 - [ ] `npm run lint`, `npm test` and `npm run build` pass in `client/`.
 
 ### Amendment, 2026-12-11
 
 - [ ] The grid holds exactly nine tiles in R30's DOM order: Plan, Today, Review, Milestones,
       Calendar, Focus mode, My day, Search, Notes. Each is a sign-up link named its label plus
-      "Try it".
+      "Try it". *(Amended: nine tiles across three sections, R47–R49.)*
 - [ ] At `lg` the rows are PLAN · TODAY · REVIEW / MILESTONES (2) · CALENDAR / FOCUS MODE · MY DAY
       (2) / SEARCH (2) · NOTES; at `md` PLAN · TODAY / REVIEW · MILESTONES / CALENDAR (2) / FOCUS
       MODE · MY DAY / SEARCH · NOTES; below `md` one column. No empty cell at any breakpoint, no
-      `grid-flow-dense`, no `order-*`.
+      `grid-flow-dense`, no `order-*`. *(Superseded by R47–R50.)*
 - [ ] Every tile shows a caption on its own line under the label row. The link's accessible name
-      is still label plus "Try it", and its accessible description is the caption.
+      is still label plus "Try it", and its accessible description is the caption. *(Amended:
+      label row and caption above the mock where `captionAt="top"`, R51.)*
 - [ ] `BentoTile` without a caption renders no caption element and no description.
 - [ ] Each caption is one sentence of at most 70 characters ending in a full stop, with no `—`,
       `–`, `!` or `?`, and none of R35's banned words. Captions are in server-rendered markup.
@@ -751,8 +1035,50 @@ Added by the 2026-12-11 amendment:
 - [ ] `expectMockContract` and the no-fetch check pass for all nine mocks; no new mock imports a
       product component, consumes context or fetches.
 - [ ] Start-state counts still agree across tiles (Database 1/5, Microservices 6/8).
-- [ ] No file outside the landing directory, landing tests and this FS changes.
+- [ ] No file outside the landing directory, landing tests and this FS changes. *(Amended:
+      plus `client/docs/design-guideline.md`, D22.)*
 - [ ] `npm run lint`, `npm test` and `npm run build` pass in `client/` after each slice.
+
+### Amendment 2, 2026-12-11
+
+- [ ] The hero shows the badge "New · My day, Focus mode and Search ↗" linking to `#today`, the
+      `h1` "Get the most out of today." / "It's cozy by the fire." with the coral underline on
+      "fire" only, R41's subhead and the scroll hint "How a day here goes ↓", all verbatim with
+      straight apostrophes.
+- [ ] Every solid sign-up CTA (hero, chrome bar, close) reads "Start your project" and targets
+      `/auth?tab=signup`; "Start your plan" appears nowhere on the page; "Sign in" is unchanged.
+- [ ] At 320px the chrome bar shows logo, toggle and both pills on one line with no wrapped label
+      and no horizontal scroll.
+- [ ] The close's `h2` reads "Come back tomorrow. The fire's still lit." over R43's subhead, with
+      no coral on it.
+- [ ] All nine captions match R44 verbatim and pass R35's rule.
+- [ ] `client/docs/design-guideline.md` names "Get the most out of today. It's cozy by the fire."
+      as the anchor phrase and quotes "It's cozy by the fire" in §Voice & Tone; no other line of
+      it changes.
+- [ ] Logged out, `/` renders chrome bar, hero, S1, S2, S3 and the close, in that order; each
+      feature section is a `Section` that rises in, with an `h2` in `foreground` and a muted
+      subhead per R47–R49. The page has one `h1` and the hero underline is its only coral text
+      decoration.
+- [ ] S1 holds Plan, Milestones (`lg`), Search (`lg`), Calendar (no span), in that order, at 1 / 2
+      / 3 columns; rows at `lg` Plan · Milestones (2) / Search (2) · Calendar, at `md` Plan ·
+      Milestones / Search · Calendar.
+- [ ] S2 holds Today (inverted, `id="today"`, `scroll-mt-28`), Focus mode, My day (`full`), at 1 /
+      2 columns, never 3; from `md`: Today · Focus mode / My day across both.
+- [ ] S3 holds Review and Notes at 1 / 2 columns, one row from `md`.
+- [ ] No section has an empty cell at `md` or `lg`; no `grid-flow-dense`, no `order-*`.
+- [ ] Tab order runs badge, hero CTAs, Plan, Milestones, Search, Calendar, Today, Focus mode, My
+      day, Review, Notes, close CTAs. Headings are not tab stops.
+- [ ] `BentoTile` with `captionAt="top"` renders the label row and caption before the mock; with
+      `'bottom'` or no value, after it; the accessible name and description are identical either
+      way.
+- [ ] Each tile's `captionAt` matches R52.
+- [ ] `TileSpan` has `'full'` → `md:col-span-2`; `'md'` and `'lg'` keep their classes.
+- [ ] Mocks, `mocks/content.ts` and the reveal contract are unchanged (`git diff` shows no change
+      under `mocks/`, in `reveal.tsx` or in `bento.module.css` beyond what `captionAt` needs, if
+      anything).
+- [ ] `npm run lint`, `npm test` and `npm run build` pass in `client/` after each slice.
+- [ ] Verified per R55 on :3010 (light and dark, 1280 and 375): no orphan cells, captions per R52,
+      hover reveals play, nothing clips at 375px. Run by the orchestrator, not an issue slice.
 
 ## Edge States
 
@@ -784,6 +1110,16 @@ Added by the 2026-12-11 amendment:
 | **MY DAY on a one-column tile** | The two lists stack, FireIntelligence's first; the picked entry still drops into My day without changing the tile's box. |
 | **NOTES with JS off** | The note and its summary are legible; the comment is not shown (start state). |
 | **A new tile's mock grows past its row** | The row grows to its tallest tile; tiles in a row stay equal height and no cell is left empty. |
+| **Badge clicked (second amendment)** | Jumps to the Today tile, now first in S2; `scroll-mt-28` still clears the chrome bar. If S2 hasn't risen in yet it rises in on arrival, as any `Section` does; never left hidden. |
+| **Rapid scroll past all three sections** | Each section's `RevealOnEnter` fling rule lands it at rest; none stays hidden or `inert`. |
+| **Chrome bar at 320px with "Start your project"** | Logo, toggle and both pills on one line; pills don't wrap or shrink their labels; no horizontal scroll (R42). |
+| **`captionAt="top"` on the inverted tile (Today)** | Label row and caption keep TODAY's inverted colours (R12, R32), just above the mock. |
+| **`captionAt="top"` and a long caption at 320px** | The caption wraps above the mock; the mock gets the rest of the tile; nothing clips. |
+| **Neighbouring tiles in a row with captions on opposite edges** | Tiles stay equal height; each mock fills its tile's remaining space (`flex-1`); the label rows sit at opposite edges by design. |
+| **One column (below `md`)** | Sections stack S1, S2, S3, each tile in DOM order; captions keep their per-tile `captionAt` even where two `'bottom'` tiles meet (derived: the checkerboard is defined at `md` and `lg`). |
+| **S2 at `lg`** | Still two columns: Today and Focus mode each take half the container, My day all of it. No third column, no orphan. |
+| **Screen reader moving by heading** | Hears the `h1`, then "The whole road.", "Then just today.", "When the day's done.", then the close's `h2`. |
+| **JS off (second amendment)** | All headings, subheads, captions and tiles are present in their start state, in section order. |
 
 ## Out of Scope
 
@@ -797,11 +1133,18 @@ Added by the 2026-12-11 amendment:
   `ThemeToggle.tsx` and `utils.ts`. New tokens, if one is ever needed, are that pass's call.
 - Reconciling `client/docs/design-guideline.md` with the x.ai pass (white page, Lora,
   non-coral `h1`).
-- Rewording the anchor phrase, the description, or the close's copy.
+- Rewording the anchor phrase, the description, or the close's copy. *(Superseded by D20: the
+  owner reworded all three; R41–R43.)*
 - Editing FS-0003. It is shipped and write-once; this FS records the supersession.
 - (Amendment) Tiles for Daily reset or Keep the same to-dos, a responsive-layout tile, and
   FS-DF4ZB or FS-0006 features. Reordering or restyling the first five tiles beyond the caption.
-  A screenshot verification pass for the amendment (D19).
+  A screenshot verification pass for the amendment (D19). *(Reordering and the verification pass
+  are superseded by D23 and D25.)*
+- (Second amendment) Any change to a mock, to `mocks/content.ts`, to the persona or to a tile's
+  start or end state. Any change to the reveal contract. New tiles, or removing one. The app's
+  `<head>` metadata (`client/src/app/layout.tsx`), which is outside the landing. Any other edit to
+  `client/docs/design-guideline.md` (Merriweather, white page, coral `h1`). An issue slice for the
+  verification pass (the orchestrator runs it, R55).
 
 ### Alternatives rejected
 
@@ -817,3 +1160,9 @@ Added by the 2026-12-11 amendment:
 | Caption as part of the link's accessible name | Makes every tile's name a sentence long; the description slot is what it is for (R32) |
 | Captions in `mocks/content.ts` | That file is the invented story; captions are copy about the product (R32) |
 | Narrowing SEARCH's list on reveal (a card leaving) | Changes layout mid-reveal (R16, R38); the tile shows only the matching card from the start |
+| One grid of nine with headings placed inside it | Headings would need grid cells or `col-span-full` rows, and the grid would still rise in as one block; three `Section`s give three beats (D23) |
+| Reusing span `md` for My day in S2 | `md` is `md:col-span-2 lg:col-span-1`: in S2's 2-column grid My day would be one column at `lg` with an empty cell beside it (R53) |
+| Three columns at `lg` in S2 and S3 | Three tiles (S2) or two (S3) can't fill 3-column rows without a wide tile the owner didn't pick; two columns keep every cell full (R48, R49) |
+| Captions always under the label row, below the mock | Every label on one edge read as a table; the owner picked the checkerboard (D24) |
+| Choosing `captionAt` by position (odd/even) in the grid | Breaks when a tile moves or spans; fixed per tile is what the owner approved (R52) |
+| A verification issue slice | The owner wants the orchestrator to verify after the slices land (D25) |
