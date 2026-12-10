@@ -344,8 +344,11 @@ Decisions and rejected alternatives carried from scoping:
 - [ ] `client/src/components/widgets/` holds a widget frame, one component per widget, and a
       registry keyed by exactly `pomodoro`, `scratchpad`, `today_tally`, `break_reminder` with
       title, component and the on-hidden actions of R4.
-- [ ] Each widget renders without overflow or clipped controls at 300px and at full page width
-      (component tests at both widths).
+- [ ] Each widget renders without overflow or clipped controls at 300px and at full page width,
+      checked visually in a browser at both widths in both themes and recorded in the change's
+      report, not as a unit test. *Coordinator decision (charter), review round 1: jsdom does
+      no layout, so a component test can't see overflow at any width; the check is a visual
+      one.*
 - [ ] No widget, and nothing it imports, calls an insights or model endpoint.
 - [ ] `client/package.json` dependencies are unchanged.
 

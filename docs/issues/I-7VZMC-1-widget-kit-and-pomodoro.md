@@ -52,7 +52,9 @@ and a polite mode-change announcement (R18). Reduced motion respected (R7).
 - [ ] On-hidden pauses a running timer at its remaining time and leaves idle/paused alone.
 - [ ] Remounting with another plan id shows the same timer.
 - [ ] Corrupt or unknown-version storage reads as fresh; blocked storage works for the page.
-- [ ] Renders without overflow at 300px and at full width.
+- [ ] Renders without overflow at 300px and at full width, checked visually in a browser at
+      both widths in both themes and recorded in the change's report, not as a unit test.
+      *Coordinator decision (charter), review round 1.*
 - [ ] `client/package.json` dependencies unchanged; `npm test`, `npm run lint`, `npm run build`
       pass.
 
