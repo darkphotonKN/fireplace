@@ -66,7 +66,8 @@ insights-service is the **owner** of the AI Insights + video-suggestion domain i
 | -------------------------- | -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `GenerateSuggestion`       | `plan_id`, `user_id` | `suggestion` (string)                                          | One verb-first actionable checklist item, 4–20 words.                                            |
 | `GenerateDailySuggestions` | `plan_id`, `user_id` | `suggestions` (repeated string)                                | 3 items derived from longterm tasks; each draw nudged away from the prior so they don't collide. |
-| `SuggestVideos`            | `plan_id`, `user_id` | `videos` (repeated `Video{title,url,source,type,description}`) | Generates 3 search terms, then crawls one YouTube search per term and takes the first hit.       |
+| `GetSuggestedVideos`       | `plan_id`, `user_id` | `videos` (repeated `Video{title,url,source,type,description}`) | Read: the plan's stored videos, or none. Never calls the model or the finder (ADR-0019).          |
+| `RefreshSuggestedVideos`   | `plan_id`, `user_id` | `videos` (repeated `Video{title,url,source,type,description}`) | The user's Refresh videos press: generates 3 search terms, crawls one YouTube search per term and takes the first hit, then stores the set for the plan in place of the last one. |
 
 All requests carry `user_id` for ownership assertion. Every method first calls plan-service `GetPlan` (which enforces ownership by taking `user_id`) to fetch plan context. Errors map through the shared gRPC error mapper; a malformed `plan_id`/`user_id` → `InvalidArgument`, stub generator → `Internal`.
 
@@ -109,6 +110,17 @@ insights-service **publishes no events**.
 
 Index: `(plan_id, insight_type, created_at DESC)` for "latest insights for a plan of a given type." Written during event processing, **not yet read**.
 
+### `plan_video_suggestions` (migration 000019)
+
+| Column       | Type           | Notes                                                       |
+| ------------ | -------------- | ----------------------------------------------------------- |
+| `plan_id`    | UUID PK        | plan-service owns plans, so no foreign key                  |
+| `videos`     | JSONB NOT NULL | ordered `[{title,url,source,type,description}]`; CHECK array |
+| `created_at` | TIMESTAMPTZ    | default `NOW()`                                             |
+| `updated_at` | TIMESTAMPTZ    | default `NOW()`, maintained by trigger                      |
+
+One row per plan, replaced by each `RefreshSuggestedVideos`; read by `GetSuggestedVideos`. Per plan, not per user: every member of a shared plan sees the same set.
+
 ### `processed_events` (migration 000002)
 
 | Column       | Type          | Notes                            |
@@ -123,7 +135,7 @@ PK `(event_id, consumer)` enforces dedup. Append-only ledger — never updated (
 
 - **Prompt: single suggestion** — one concrete task, verb-first, specific enough for one sitting, relevant to plan focus, **4–20 words**, no trailing punctuation or commentary.
 - **Daily suggestions** — 3 items, biased toward breaking down **longterm** checklist items; each subsequent draw is instructed not to closely repeat the previous, so the set is de-duped.
-- **Video suggestions** — prompt asks for exactly 3 relevant search terms from focus + checklist; terms feed the video-finder (once ported).
+- **Video suggestions** — prompt asks for exactly 3 relevant search terms from focus + checklist; terms feed the video-finder. Generated only on the user's Refresh videos press and stored per plan; the plan page's load reads the stored set and never generates (ADR-0019 clauses 1–2).
 - **Ownership** — every request carries `user_id`; plan context is fetched via plan-service `GetPlan`, which enforces ownership, so generation is gated on the caller owning the plan. `AssertPlanOwnership` is also available for a standalone check.
 - **Idempotency / exactly-once** — DB `(event_id, consumer)` is authority; Redis is best-effort; ledger + business write are atomic.
 
@@ -132,8 +144,10 @@ PK `(event_id, consumer)` enforces dedup. Append-only ledger — never updated (
 - **Duplicate redelivery** — Redis `SetNX` fails fast → `ErrEventAlreadyProcessed` → `Ack`+drop; even if Redis is unavailable, the DB unique constraint rolls the tx back and reports the same.
 - **Transient vs poison** — transient DB errors → `Nack(requeue)`; malformed body / bad UUIDs / unexpected errors → `Nack(no-requeue)` (future DLQ).
 - **Generation failure** — OpenAI errors are retried 3× with a 1s delay, then surface as `Internal`. A response with no choices is an error, not a panic.
-- **No usable search terms** — if the LLM returns only blank lines, `SuggestVideos` returns an empty list rather than crawling empty queries.
-- **All crawls fail** — `SuggestVideos` returns `Internal`; a partial failure yields a `No relevant video found` placeholder for that term only.
+- **No usable search terms** — if the LLM returns only blank lines, `RefreshSuggestedVideos` stores and returns an empty list rather than crawling empty queries.
+- **All crawls fail** — `RefreshSuggestedVideos` returns `Internal` and stores nothing; a partial failure yields a `No relevant video found` placeholder for that term only.
+- **Refresh refused or failed** — over the token budget (`ResourceExhausted`, `LLM_BUDGET_EXHAUSTED`) or on any generation error, nothing is stored and the last set stays.
+- **Never refreshed** — `GetSuggestedVideos` returns an empty list; the page offers Refresh videos.
 - **plan-service unreachable** — plan-client dial/discovery failures surface as server faults (`Internal`); mapped status codes (`NotFound`, `PermissionDenied`, `InvalidArgument`, `Unauthenticated`) translate to the corresponding domain sentinels.
 
 ## Owned elsewhere

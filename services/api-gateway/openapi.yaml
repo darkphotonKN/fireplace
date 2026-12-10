@@ -2490,8 +2490,63 @@ paths:
       summary: Summarize a note with AI
   /api/insights/suggest-videos:
     get:
-      description: "Generates search terms from the plan's focus and checklist, then returns one recommended video per term. 429 · LLM_BUDGET_EXHAUSTED: the platform's daily token budget is spent; retry after the next UTC midnight."
+      description: "Returns the videos the plan's last refresh found, or an empty list when it has none. A read never generates anything: POST to this path to refresh them."
       operationId: getSuggestedVideos
+      parameters:
+        - description: Plan id
+          explode: false
+          in: query
+          name: plan_id
+          schema:
+            description: Plan id
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/VideoSuggestionResponse"
+                type:
+                  - array
+                  - "null"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Get a plan's recommended videos
+    post:
+      description: "Generates search terms from the plan's focus and checklist, finds one video per term, stores them as the plan's videos in place of the last set, and returns them. Call it only on the user's press. 429 · LLM_BUDGET_EXHAUSTED: the platform's daily token budget is spent and the stored videos are unchanged; retry after the next UTC midnight."
+      operationId: refreshSuggestedVideos
       parameters:
         - description: Plan id
           explode: false
@@ -2549,7 +2604,7 @@ paths:
           description: Service Unavailable
       security:
         - bearerAuth: []
-      summary: Suggest learning videos for a plan
+      summary: Refresh a plan's recommended videos
   /api/plans:
     get:
       description: Returns every plan the caller owns or is a member of, each once, newest first, unpaged. Each plan's `relation` says which.

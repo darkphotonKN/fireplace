@@ -1,8 +1,13 @@
 "use client";
 
-import { Card } from "@/components/ui/card";
-import { getSuggestedVideos, type VideoSuggestion } from "@/api/insights";
 import { useEffect, useState } from "react";
+import { Card } from "@/components/ui/card";
+import {
+  getSuggestedVideos,
+  refreshSuggestedVideos,
+  type VideoSuggestion,
+} from "@/api/insights";
+import { ApiError } from "@/api/client";
 
 // Extract video ID from YouTube URL
 const getYouTubeThumbnail = (url: string) => {
@@ -12,51 +17,91 @@ const getYouTubeThumbnail = (url: string) => {
   return videoId ? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg` : null;
 };
 
+/** The second action beside a view's primary: quiet, never coral. */
+const QUIET_ACTION =
+  "shrink-0 rounded-control px-3 py-1.5 text-sm text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+
+type RefreshFailure = "paused" | "failed";
+
 /**
- * The Recommended videos section (FS-QMRB1 R21): it fetches its suggestions
- * when it mounts, so the plan layout mounts it only while `videos` is in a
- * row. A hidden Recommended videos makes no `getSuggestedVideos` call at all.
+ * A plan's Recommended videos (ADR-0019). On load it reads the stored set,
+ * which never calls the model. Only the Refresh videos press generates: it
+ * replaces the set, and a failed refresh keeps the one already shown.
  */
 export default function RecommendedVideos({ planId }: { planId: string }) {
-  const [loadingVideos, setLoadingVideos] = useState(false);
-  const [videoSuggestions, setVideoSuggestions] = useState<VideoSuggestion[]>(
-    [],
-  );
+  const [videos, setVideos] = useState<VideoSuggestion[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failure, setFailure] = useState<RefreshFailure | null>(null);
 
   useEffect(() => {
-    async function loadVideoSuggestions() {
-      if (!planId) return;
-
-      setLoadingVideos(true);
-      setVideoSuggestions([]);
-
+    let current = true;
+    async function load() {
+      setLoading(true);
+      setVideos([]);
+      setFailure(null);
       try {
-        setVideoSuggestions(await getSuggestedVideos(planId));
+        const stored = await getSuggestedVideos(planId);
+        if (current) setVideos(stored);
       } catch (error) {
         console.error("Error fetching video suggestions:", error);
       } finally {
-        setLoadingVideos(false);
+        if (current) setLoading(false);
       }
     }
-
-    loadVideoSuggestions();
+    load();
+    return () => {
+      current = false;
+    };
   }, [planId]);
+
+  async function refresh() {
+    setRefreshing(true);
+    setFailure(null);
+    try {
+      setVideos(await refreshSuggestedVideos(planId));
+    } catch (error) {
+      // On the code, never the detail (ADR-0004).
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code !== "LLM_BUDGET_EXHAUSTED") {
+        console.error("Error refreshing video suggestions:", error);
+      }
+      setFailure(code === "LLM_BUDGET_EXHAUSTED" ? "paused" : "failed");
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   return (
     <Card className="backdrop-blur-sm border-0">
-      <h2 className="text-xl font-semibold p-6 pb-4">
-        Recommended Videos
-      </h2>
+      <div className="flex items-center justify-between gap-4 p-6 pb-4">
+        <h2 className="text-xl font-semibold">Recommended Videos</h2>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={loading || refreshing}
+          className={QUIET_ACTION}
+        >
+          {refreshing ? "Refreshing…" : "Refresh videos"}
+        </button>
+      </div>
       <div className="space-y-4 p-6 pt-0">
-        {loadingVideos ? (
+        {failure && (
+          <p className="text-sm text-muted-foreground" role="status">
+            {failure === "paused"
+              ? "AI is paused until tomorrow, so videos can’t be refreshed."
+              : "Couldn’t refresh videos. Try again."}
+          </p>
+        )}
+        {loading ? (
           <div className="py-4 text-center">
             <p className="text-muted-foreground text-sm">
               Loading video suggestions...
             </p>
           </div>
-        ) : videoSuggestions.length > 0 ? (
+        ) : videos.length > 0 ? (
           <div className="grid grid-cols-cards gap-4">
-            {videoSuggestions.map((video, index) => (
+            {videos.map((video, index) => (
               <a
                 key={index}
                 href={video.url}
@@ -99,7 +144,7 @@ export default function RecommendedVideos({ planId }: { planId: string }) {
         ) : (
           <div className="py-4 text-center">
             <p className="text-muted-foreground text-sm">
-              No video suggestions available.
+              No videos yet. Refresh videos to find some for this plan.
             </p>
           </div>
         )}

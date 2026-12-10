@@ -31,10 +31,19 @@ type recordingVideos struct {
 	gotPlanID uuid.UUID
 	gotUserID uuid.UUID
 	videos    []VideoSuggestionResponse
+	reads     int
+	refreshes int
 }
 
-func (r *recordingVideos) SuggestVideos(ctx context.Context, planID, userID uuid.UUID) ([]VideoSuggestionResponse, error) {
+func (r *recordingVideos) GetSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]VideoSuggestionResponse, error) {
 	r.gotPlanID, r.gotUserID = planID, userID
+	r.reads++
+	return r.videos, nil
+}
+
+func (r *recordingVideos) RefreshSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]VideoSuggestionResponse, error) {
+	r.gotPlanID, r.gotUserID = planID, userID
+	r.refreshes++
 	return r.videos, nil
 }
 
@@ -78,6 +87,14 @@ func TestInsights_CallerIdentityReachesTheService(t *testing.T) {
 		v := &recordingVideos{}
 		api := newInsightsAPIAs(t, &recordingSuggestions{}, v, caller)
 		api.Get("/api/insights/suggest-videos?plan_id=" + planID.String())
+		if v.gotUserID != caller {
+			t.Fatalf("userID = %s, want %s", v.gotUserID, caller)
+		}
+	})
+	t.Run("refresh videos", func(t *testing.T) {
+		v := &recordingVideos{}
+		api := newInsightsAPIAs(t, &recordingSuggestions{}, v, caller)
+		api.Post("/api/insights/suggest-videos?plan_id=" + planID.String())
 		if v.gotUserID != caller {
 			t.Fatalf("userID = %s, want %s", v.gotUserID, caller)
 		}
@@ -135,7 +152,54 @@ func TestInsights_EmptyCollectionsAreArraysNotNull(t *testing.T) {
 
 	path := "/api/insights/suggest-videos?plan_id=" + planID
 	if got := strings.TrimSpace(api.Get(path).Body.String()); got != "[]" {
-		t.Fatalf("%s body = %s, want []", path, got)
+		t.Fatalf("GET %s body = %s, want []", path, got)
+	}
+	if got := strings.TrimSpace(api.Post(path).Body.String()); got != "[]" {
+		t.Fatalf("POST %s body = %s, want []", path, got)
+	}
+}
+
+// ADR-0019 clauses 1-2: the plan page's GET reads the stored videos and never
+// refreshes them; only the POST, the user's Refresh videos press, generates.
+// Both answer the same bare array.
+func TestSuggestedVideos_GetReadsAndOnlyPostRefreshes(t *testing.T) {
+	stored := []VideoSuggestionResponse{{Title: "Go channels", URL: "https://youtu.be/abc"}}
+	path := "/api/insights/suggest-videos?plan_id=" + uuid.NewString()
+
+	t.Run("GET", func(t *testing.T) {
+		v := &recordingVideos{videos: stored}
+		resp := newInsightsAPI(t, &recordingSuggestions{}, v).Get(path)
+
+		if resp.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200: %s", resp.Code, resp.Body.String())
+		}
+		if v.reads != 1 || v.refreshes != 0 {
+			t.Fatalf("reads = %d, refreshes = %d; want 1 read and no refresh", v.reads, v.refreshes)
+		}
+		assertVideosBody(t, resp.Body.Bytes(), stored)
+	})
+	t.Run("POST", func(t *testing.T) {
+		v := &recordingVideos{videos: stored}
+		resp := newInsightsAPI(t, &recordingSuggestions{}, v).Post(path)
+
+		if resp.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200: %s", resp.Code, resp.Body.String())
+		}
+		if v.refreshes != 1 || v.reads != 0 {
+			t.Fatalf("refreshes = %d, reads = %d; want 1 refresh and no read", v.refreshes, v.reads)
+		}
+		assertVideosBody(t, resp.Body.Bytes(), stored)
+	})
+}
+
+func assertVideosBody(t *testing.T, body []byte, want []VideoSuggestionResponse) {
+	t.Helper()
+	var got []VideoSuggestionResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("body is not a bare array of videos: %v: %s", err, body)
+	}
+	if len(got) != len(want) || got[0] != want[0] {
+		t.Fatalf("videos = %+v, want %+v", got, want)
 	}
 }
 
@@ -145,20 +209,27 @@ type failingGenerators struct{ err error }
 func (f failingGenerators) GenerateSuggestions(context.Context, uuid.UUID, uuid.UUID) (string, error) {
 	return "", f.err
 }
-func (f failingGenerators) SuggestVideos(context.Context, uuid.UUID, uuid.UUID) ([]VideoSuggestionResponse, error) {
+func (f failingGenerators) GetSuggestedVideos(context.Context, uuid.UUID, uuid.UUID) ([]VideoSuggestionResponse, error) {
+	return nil, f.err
+}
+func (f failingGenerators) RefreshSuggestedVideos(context.Context, uuid.UUID, uuid.UUID) ([]VideoSuggestionResponse, error) {
 	return nil, f.err
 }
 
 // Over the global token budget insights-service answers ResourceExhausted with
 // LLM_BUDGET_EXHAUSTED; the two generating operations publish it as 429 with
-// that code, and declare the 429 in the contract (FS-02JBZ R33, R60).
+// that code, and declare the 429 in the contract (FS-02JBZ R33, R60). The
+// videos GET is a read that never generates, so it declares no 429.
 func TestInsights_BudgetExhaustedIs429WithItsCode(t *testing.T) {
 	f := failingGenerators{err: commongrpc.WithCode(codes.ResourceExhausted, errcode.LLMBudgetExhausted, "budget spent")}
 	api := newInsightsAPI(t, f, f)
 
-	for _, path := range []string{"/api/insights/checklist-suggestion", "/api/insights/suggest-videos"} {
-		t.Run(path, func(t *testing.T) {
-			resp := api.Get(path + "?plan_id=" + uuid.NewString())
+	for _, r := range []struct{ method, path string }{
+		{http.MethodGet, "/api/insights/checklist-suggestion"},
+		{http.MethodPost, "/api/insights/suggest-videos"},
+	} {
+		t.Run(r.method+" "+r.path, func(t *testing.T) {
+			resp := api.Do(r.method, r.path+"?plan_id="+uuid.NewString())
 
 			if resp.Code != http.StatusTooManyRequests {
 				t.Fatalf("status = %d, want 429: %s", resp.Code, resp.Body.String())
@@ -170,9 +241,17 @@ func TestInsights_BudgetExhaustedIs429WithItsCode(t *testing.T) {
 			if p.Code != errcode.LLMBudgetExhausted {
 				t.Fatalf("code = %q, want LLM_BUDGET_EXHAUSTED", p.Code)
 			}
-			if _, ok := api.OpenAPI().Paths[path].Get.Responses["429"]; !ok {
-				t.Fatalf("%s does not declare 429", path)
+			op := api.OpenAPI().Paths[r.path].Get
+			if r.method == http.MethodPost {
+				op = api.OpenAPI().Paths[r.path].Post
+			}
+			if _, ok := op.Responses["429"]; !ok {
+				t.Fatalf("%s %s does not declare 429", r.method, r.path)
 			}
 		})
+	}
+
+	if _, ok := api.OpenAPI().Paths["/api/insights/suggest-videos"].Get.Responses["429"]; ok {
+		t.Fatal("GET /api/insights/suggest-videos declares 429, but a read never generates")
 	}
 }

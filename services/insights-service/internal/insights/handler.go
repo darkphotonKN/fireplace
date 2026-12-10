@@ -21,7 +21,8 @@ import (
 // InsightsService is the internal service contract the gRPC handler depends on.
 type InsightsService interface {
 	GenerateSuggestion(ctx context.Context, planID, userID uuid.UUID) (string, error)
-	SuggestVideos(ctx context.Context, planID, userID uuid.UUID) ([]Video, error)
+	GetSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]Video, error)
+	RefreshSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]Video, error)
 }
 
 // DayPlanService is the day plan (FS-02JBZ) the handler serves: a read that
@@ -99,17 +100,37 @@ func (h *Handler) GenerateSuggestion(ctx context.Context, req *pb.GenerateSugges
 	return &pb.GenerateSuggestionResponse{Suggestion: suggestion}, nil
 }
 
-func (h *Handler) SuggestVideos(ctx context.Context, req *pb.SuggestVideosRequest) (*pb.SuggestVideosResponse, error) {
+// GetSuggestedVideos serves the plan's stored videos. A read: it never
+// generates (ADR-0019 clause 2).
+func (h *Handler) GetSuggestedVideos(ctx context.Context, req *pb.GetSuggestedVideosRequest) (*pb.GetSuggestedVideosResponse, error) {
 	planID, userID, err := parseIDs(req.PlanId, req.UserId)
 	if err != nil {
-		return nil, commongrpc.Fail(ctx, "insights: suggest videos", err)
+		return nil, commongrpc.Fail(ctx, "insights: get suggested videos", err)
 	}
 
-	videos, err := h.service.SuggestVideos(ctx, planID, userID)
+	videos, err := h.service.GetSuggestedVideos(ctx, planID, userID)
 	if err != nil {
-		return nil, commongrpc.Fail(ctx, "insights: suggest videos", generationStatus(err))
+		return nil, commongrpc.Fail(ctx, "insights: get suggested videos", err)
+	}
+	return &pb.GetSuggestedVideosResponse{Videos: videosToPB(videos)}, nil
+}
+
+// RefreshSuggestedVideos is the user's Refresh videos press: it generates,
+// stores and returns the plan's videos (ADR-0019 clause 1).
+func (h *Handler) RefreshSuggestedVideos(ctx context.Context, req *pb.RefreshSuggestedVideosRequest) (*pb.RefreshSuggestedVideosResponse, error) {
+	planID, userID, err := parseIDs(req.PlanId, req.UserId)
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, "insights: refresh suggested videos", err)
 	}
 
+	videos, err := h.service.RefreshSuggestedVideos(ctx, planID, userID)
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, "insights: refresh suggested videos", generationStatus(err))
+	}
+	return &pb.RefreshSuggestedVideosResponse{Videos: videosToPB(videos)}, nil
+}
+
+func videosToPB(videos []Video) []*pb.Video {
 	out := make([]*pb.Video, 0, len(videos))
 	for _, v := range videos {
 		out = append(out, &pb.Video{
@@ -120,7 +141,7 @@ func (h *Handler) SuggestVideos(ctx context.Context, req *pb.SuggestVideosReques
 			Description: v.Description,
 		})
 	}
-	return &pb.SuggestVideosResponse{Videos: out}, nil
+	return out
 }
 
 // GetDayPlan serves FS-02JBZ's read: the stored day plan or not_planned,

@@ -92,7 +92,8 @@ Full REST catalog exposed by the gateway. All routes are under base path `/api`.
 | GET | `/api/plans/:id/calendar` | JWT | **gateway-local** | Calendar read-model (`?view=week\|month&date=`) |
 | GET | `/api/insights/checklist-suggestion` | JWT | insights domain | routing only; spec in insights-service |
 | GET | `/api/insights/checklist-suggestion-daily` | JWT | insights domain | routing only; spec in insights-service |
-| GET | `/api/insights/suggest-videos` | JWT | insights domain | routing only; spec in insights-service |
+| GET | `/api/insights/suggest-videos` | JWT | insights domain | routing only; spec in insights-service. A read: never generates |
+| POST | `/api/insights/suggest-videos` | JWT | insights domain | routing only; spec in insights-service. Refresh videos: generates and stores |
 | GET | `/api/plans/:id/notes` | JWT | **gateway-local** | List notes (filterable) |
 | GET | `/api/plans/:id/notes/:noteId` | JWT | **gateway-local** | Note by id |
 | POST | `/api/plans/:id/notes` | JWT | **gateway-local** | Create note |

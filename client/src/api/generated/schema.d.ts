@@ -320,12 +320,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Suggest learning videos for a plan
-         * @description Generates search terms from the plan's focus and checklist, then returns one recommended video per term. 429 · LLM_BUDGET_EXHAUSTED: the platform's daily token budget is spent; retry after the next UTC midnight.
+         * Get a plan's recommended videos
+         * @description Returns the videos the plan's last refresh found, or an empty list when it has none. A read never generates anything: POST to this path to refresh them.
          */
         get: operations["getSuggestedVideos"];
         put?: never;
-        post?: never;
+        /**
+         * Refresh a plan's recommended videos
+         * @description Generates search terms from the plan's focus and checklist, finds one video per term, stores them as the plan's videos in place of the last set, and returns them. Call it only on the user's press. 429 · LLM_BUDGET_EXHAUSTED: the platform's daily token budget is spent and the stored videos are unchanged; retry after the next UTC midnight.
+         */
+        post: operations["refreshSuggestedVideos"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3197,6 +3201,74 @@ export interface operations {
         };
     };
     getSuggestedVideos: {
+        parameters: {
+            query?: {
+                /** @description Plan id */
+                plan_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoSuggestionResponse"][] | null;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    refreshSuggestedVideos: {
         parameters: {
             query?: {
                 /** @description Plan id */

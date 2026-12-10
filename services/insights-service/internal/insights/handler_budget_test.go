@@ -20,7 +20,10 @@ type failingInsights struct{ err error }
 func (f failingInsights) GenerateSuggestion(context.Context, uuid.UUID, uuid.UUID) (string, error) {
 	return "", f.err
 }
-func (f failingInsights) SuggestVideos(context.Context, uuid.UUID, uuid.UUID) ([]Video, error) {
+func (f failingInsights) GetSuggestedVideos(context.Context, uuid.UUID, uuid.UUID) ([]Video, error) {
+	return nil, f.err
+}
+func (f failingInsights) RefreshSuggestedVideos(context.Context, uuid.UUID, uuid.UUID) ([]Video, error) {
 	return nil, f.err
 }
 
@@ -36,8 +39,8 @@ func TestHandler_BudgetExhaustedIsResourceExhaustedWithItsCode(t *testing.T) {
 			_, err := h.GenerateSuggestion(ctx, &pb.GenerateSuggestionRequest{PlanId: plan, UserId: user})
 			return err
 		},
-		"SuggestVideos": func() error {
-			_, err := h.SuggestVideos(ctx, &pb.SuggestVideosRequest{PlanId: plan, UserId: user})
+		"RefreshSuggestedVideos": func() error {
+			_, err := h.RefreshSuggestedVideos(ctx, &pb.RefreshSuggestedVideosRequest{PlanId: plan, UserId: user})
 			return err
 		},
 	}

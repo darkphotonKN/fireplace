@@ -81,25 +81,46 @@ func (c *Client) GenerateSuggestions(ctx context.Context, planID, userID uuid.UU
 	return resp.GetSuggestion(), nil
 }
 
-// SuggestVideos returns recommended learning videos for the plan.
-//
-// The proto Video is translated into the gateway's transport mirror here rather
-// than leaking a protobuf message into the serialized surface (ADR-0003 §3).
-func (c *Client) SuggestVideos(ctx context.Context, planID, userID uuid.UUID) ([]insightstransport.VideoSuggestionResponse, error) {
+// GetSuggestedVideos returns the plan's stored videos. A read: insights never
+// generates for it (ADR-0019).
+func (c *Client) GetSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]insightstransport.VideoSuggestionResponse, error) {
 	conn, err := c.ensureConn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := pb.NewInsightsServiceClient(conn).SuggestVideos(ctx, &pb.SuggestVideosRequest{
+	resp, err := pb.NewInsightsServiceClient(conn).GetSuggestedVideos(ctx, &pb.GetSuggestedVideosRequest{
 		PlanId: planID.String(),
 		UserId: userID.String(),
 	})
 	if err != nil {
 		return nil, err
 	}
+	return videosFromPB(resp.GetVideos()), nil
+}
 
-	out := make([]insightstransport.VideoSuggestionResponse, 0, len(resp.GetVideos()))
-	for _, v := range resp.GetVideos() {
+// RefreshSuggestedVideos generates, stores and returns the plan's videos: the
+// user's Refresh videos press.
+func (c *Client) RefreshSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]insightstransport.VideoSuggestionResponse, error) {
+	conn, err := c.ensureConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := pb.NewInsightsServiceClient(conn).RefreshSuggestedVideos(ctx, &pb.RefreshSuggestedVideosRequest{
+		PlanId: planID.String(),
+		UserId: userID.String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return videosFromPB(resp.GetVideos()), nil
+}
+
+// videosFromPB translates the proto Video into the gateway's transport mirror
+// rather than leaking a protobuf message into the serialized surface
+// (ADR-0003 §3).
+func videosFromPB(videos []*pb.Video) []insightstransport.VideoSuggestionResponse {
+	out := make([]insightstransport.VideoSuggestionResponse, 0, len(videos))
+	for _, v := range videos {
 		out = append(out, insightstransport.VideoSuggestionResponse{
 			Title:       v.GetTitle(),
 			URL:         v.GetUrl(),
@@ -108,7 +129,7 @@ func (c *Client) SuggestVideos(ctx context.Context, planID, userID uuid.UUID) ([
 			Description: v.GetDescription(),
 		})
 	}
-	return out, nil
+	return out
 }
 
 // GetDayPlan returns the caller's day plan for the plan and date, or its

@@ -36,6 +36,7 @@ func planScopedRoutes(planID string) []struct{ method, path string } {
 		{http.MethodGet, "/api/plans/" + planID + "/calendar?view=week"},
 		{http.MethodGet, "/api/insights/checklist-suggestion?plan_id=" + planID},
 		{http.MethodGet, "/api/insights/suggest-videos?plan_id=" + planID},
+		{http.MethodPost, "/api/insights/suggest-videos?plan_id=" + planID},
 	}
 }
 
