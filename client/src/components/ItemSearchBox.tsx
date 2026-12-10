@@ -18,8 +18,8 @@ export interface ItemSearchBoxProps {
  *
  * Drawn quiet: a glass and the room it will type into, no border. The whole
  * width is the hit area, so clicking the glass or the space focuses it, and a
- * coral underline draws in from the left (the add bar's) while it has focus
- * or holds a query. It never grows: the space is kept from the start.
+ * plain 1px coral rule, even along its length, runs under it while it has
+ * focus or holds a query. It never grows: the space is kept from the start.
  */
 export function ItemSearchBox({ value, onChange }: ItemSearchBoxProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -36,7 +36,7 @@ export function ItemSearchBox({ value, onChange }: ItemSearchBoxProps) {
       />
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-px origin-left scale-x-0 bg-gradient-to-r from-primary via-primary/60 to-primary/0 transition-transform duration-500 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] group-focus-within/search:scale-x-100 group-data-[has-query]/search:scale-x-100"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-px origin-left scale-x-0 bg-primary transition-transform duration-200 ease-out group-focus-within/search:scale-x-100 group-data-[has-query]/search:scale-x-100"
       />
       <input
         ref={inputRef}
