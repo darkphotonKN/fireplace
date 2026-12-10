@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react';
+import { breakReminder } from '@/lib/breakReminder';
 import { pomodoro } from '@/lib/pomodoro';
+import BreakReminder from './BreakReminder';
 import Pomodoro from './Pomodoro';
 import Scratchpad from './Scratchpad';
 import TodayTally from './TodayTally';
@@ -39,6 +41,7 @@ const registry: Partial<Record<WidgetId, WidgetDefinition>> = {
   pomodoro: { title: 'Pomodoro', component: Pomodoro, onHidden: pomodoro.pause },
   scratchpad: { title: 'Scratchpad', component: Scratchpad },
   today_tally: { title: 'Today', component: TodayTally },
+  break_reminder: { title: 'Break reminder', component: BreakReminder, onHidden: breakReminder.off },
 };
 
 /** The widget's definition, or undefined for one not built yet. */

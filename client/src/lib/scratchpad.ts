@@ -141,7 +141,7 @@ export function createScratchpad(planId: string): ScratchpadSession {
       version = pad.version;
       savedOnce = true;
     } catch (err) {
-      await saveRefused(err);
+      await saveRefused(err, sent);
     } finally {
       inFlight = false;
       changed();
@@ -156,12 +156,17 @@ export function createScratchpad(planId: string): ScratchpadSession {
    * plan can't be reached, and the draft stays to be copied; anything else
    * keeps the text for a retry (R33). Branches on `code` only (R34).
    */
-  async function saveRefused(err: unknown) {
+  async function saveRefused(err: unknown, sent: string) {
     try {
       if (errorCode(err) !== 'VERSION_CONFLICT') throw err;
       const pad = await getScratchpad(planId);
-      saved = theirs = pad.text;
+      saved = pad.text;
       version = pad.version;
+      // Their newer text is the draft, or the text this save sent while the
+      // draft moved on (a save that landed but whose answer was lost):
+      // nothing to choose between, and any newer draft saves from here.
+      if (pad.text === text || pad.text === sent) savedOnce = true;
+      else theirs = pad.text;
     } catch (cause) {
       if (errorCode(cause) === 'NOT_FOUND') phase = 'unreachable';
       else failed = true;

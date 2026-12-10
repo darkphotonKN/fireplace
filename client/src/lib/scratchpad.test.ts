@@ -190,6 +190,41 @@ describe('a stale save (VERSION_CONFLICT)', () => {
     expect(session.getSnapshot()).toMatchObject({ text: 'their words', theirs: null });
     expect(saves()).toHaveLength(1);
   });
+
+  it('should count it saved, with no conflict, when their newer text is the draft', async () => {
+    await started('hello', 2);
+    pads.saveScratchpad.mockRejectedValueOnce(problem('VERSION_CONFLICT', 409));
+    pads.getScratchpad.mockResolvedValueOnce(pad('same words', 5));
+    session.edit('same words');
+    session.flush();
+    await settle();
+
+    expect(session.getSnapshot()).toMatchObject({ text: 'same words', theirs: null, status: 'saved' });
+
+    session.edit('same words, more');
+    session.flush();
+    await settle();
+    expect(saves()[1]).toEqual({ text: 'same words, more', version: 5 });
+  });
+
+  it('should go on from the newer version, with no conflict, when it holds the text sent and the draft moved on', async () => {
+    await started('hello', 2);
+    const refused = deferred<Scratchpad>();
+    pads.saveScratchpad.mockReturnValueOnce(refused.promise);
+    pads.getScratchpad.mockResolvedValueOnce(pad('sent words', 5));
+    session.edit('sent words');
+    session.flush();
+    session.edit('sent words, more'); // typed while the save was in flight
+
+    refused.reject(problem('VERSION_CONFLICT', 409));
+    await settle();
+
+    expect(session.getSnapshot()).toMatchObject({ text: 'sent words, more', theirs: null });
+    expect(session.getSnapshot().status).not.toBe('saved');
+
+    await vi.advanceTimersByTimeAsync(800);
+    expect(saves()[1]).toEqual({ text: 'sent words, more', version: 5 });
+  });
 });
 
 describe('a failed save', () => {

@@ -50,6 +50,7 @@ function ToastItem({ toast, onDismiss }: { toast: ToastProps; onDismiss: (id: st
         {toast.description && (
           <p className="text-xs mt-1 opacity-70">{toast.description}</p>
         )}
+        {toast.action && <div className="mt-2 flex flex-wrap gap-2">{toast.action}</div>}
       </div>
       <button
         onClick={handleClose}
