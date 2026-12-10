@@ -61,7 +61,12 @@ export type ErrorCode =
   | "ITEM_NOT_A_NOTE"
   | "NOTE_HAS_COMMENTS"
   | "DAY_PLAN_ORDER_LIMIT"
-  | "VERSION_CONFLICT";
+  | "VERSION_CONFLICT"
+  | "DRAWING_TOO_LARGE"
+  | "DRAWING_COPY_CHANGED"
+  | "DRAWING_COPY_GONE"
+  | "DRAWING_COPY_UNLINKED"
+  | "ITEM_IS_A_DRAWING";
 
 /**
  * Why a note with comments stays a note when asked to become a task
@@ -102,6 +107,19 @@ const MESSAGES: Record<ErrorCode, string> = {
   // An optimistic write that started from an older version (FS-7VZMC R26).
   // Nothing was lost: the caller reads again and decides.
   VERSION_CONFLICT: "Someone else changed this in the meantime.",
+  // A drawing save over the 2 MiB cap (FS-KP5R3 R10, G23). Nothing was saved.
+  DRAWING_TOO_LARGE: "This drawing is too large to save.",
+  // Updating the board's linked copy, refused with nothing written (FS-KP5R3
+  // R31). The save dialog names the plan; these are the plan-less fallbacks.
+  DRAWING_COPY_CHANGED: "The copy was edited in its plan since. Save a new copy?",
+  DRAWING_COPY_GONE: "The copy is gone. Save a new copy?",
+  // The copy was written in its plan but the board's link wasn't written or
+  // advanced (FS-KP5R3 R33, D21). The problem's `copy` names it; the save
+  // flow words it per case. This is the plan-less fallback.
+  DRAWING_COPY_UNLINKED: "Saved to the plan, but the board isn't linked to the copy.",
+  // A drawing is never done, nested, retyped, dated or duplicated (FS-KP5R3
+  // R43). The plan offers none of these on a drawing; this covers a stale view.
+  ITEM_IS_A_DRAWING: "A drawing can't do that.",
 };
 
 export function messageFor(problem: Problem | undefined): string {

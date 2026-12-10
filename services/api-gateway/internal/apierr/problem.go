@@ -3,12 +3,15 @@ package apierr
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 	commonconstants "github.com/darkphotonKN/fireplace/common/constants"
 	"github.com/darkphotonKN/fireplace/common/errcode"
 	commongrpc "github.com/darkphotonKN/fireplace/common/grpcerror"
+	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -36,6 +39,16 @@ type Problem struct {
 	// downstream failures, so the FE never has to null-check it. omitempty would
 	// drop a zero-length slice entirely.
 	Errors []*huma.ErrorDetail `json:"errors" doc:"Field-level detail; empty for downstream failures"`
+	// Copy is an extension member present only with DRAWING_COPY_UNLINKED
+	// (FS-KP5R3 R76). omitempty, so every other problem body is unchanged.
+	Copy *UnlinkedCopy `json:"copy,omitempty" doc:"Present only with DRAWING_COPY_UNLINKED: the copy that was written in the plan while the board's link was not"`
+}
+
+// UnlinkedCopy names a board copy that stands in its plan unlinked (FS-KP5R3
+// R33, R76).
+type UnlinkedCopy struct {
+	PlanID uuid.UUID `json:"planId" format:"uuid" doc:"The plan the copy stands in"`
+	ItemID uuid.UUID `json:"itemId" format:"uuid" doc:"The copy: a new copy's id, or the linked copy's on an update"`
 }
 
 func (p *Problem) Error() string  { return p.Detail }
@@ -177,6 +190,23 @@ func Conflict(op string, code errcode.Code, detail string) *Problem {
 	}
 }
 
+// Unlinked is the 503 DRAWING_COPY_UNLINKED of a step that failed after an
+// earlier one stood: the copy was written in planID as itemID, but the
+// board's link wasn't written or advanced (FS-KP5R3 R33, R63, R76). The
+// problem names that copy in its `copy` member, so the caller acts on it
+// without re-reading the plan.
+func Unlinked(op string, planID, itemID uuid.UUID, detail string) *Problem {
+	return &Problem{
+		Type:   "about:blank",
+		Title:  http.StatusText(http.StatusServiceUnavailable),
+		Status: http.StatusServiceUnavailable,
+		Detail: op + ": " + detail,
+		Code:   errcode.DrawingCopyUnlinked,
+		Errors: []*huma.ErrorDetail{},
+		Copy:   &UnlinkedCopy{PlanID: planID, ItemID: itemID},
+	}
+}
+
 func containsFold(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		match := true
@@ -220,4 +250,65 @@ func CodeForStatus(status int) errcode.Code {
 	default:
 		return errcode.Internal
 	}
+}
+
+// bodyTooLargeKey is the operation Metadata key LimitBody stores its
+// bodyLimit under, read back by CodeForOperation and DetailForOperation.
+const bodyTooLargeKey = "apierr.bodyTooLarge"
+
+// bodyLimit is what LimitBody records on an operation: the code a too-large
+// body is refused with, and the real cap (MaxBodyBytes is one more).
+type bodyLimit struct {
+	code  errcode.Code
+	limit int64
+}
+
+// LimitBody caps op's request body at exactly limit bytes and names the code
+// a larger body is refused with (413). It is the one seam for a raised body
+// limit (FS-KP5R3 R10, R63): huma's own 413 carries no domain code, so without
+// it the refusal would leave as CodeForStatus's INTERNAL_ERROR.
+//
+// huma refuses a body that reaches MaxBodyBytes, so the cap is stored as
+// limit+1: a body of limit bytes is read, one byte more is refused. 413 is
+// added to op.Errors so the contract publishes it.
+func LimitBody(op huma.Operation, limit int64, code errcode.Code) huma.Operation {
+	op.MaxBodyBytes = limit + 1
+	op.Metadata = maps.Clone(op.Metadata)
+	if op.Metadata == nil {
+		op.Metadata = map[string]any{}
+	}
+	op.Metadata[bodyTooLargeKey] = bodyLimit{code: code, limit: limit}
+	if !slices.Contains(op.Errors, http.StatusRequestEntityTooLarge) {
+		op.Errors = append(slices.Clone(op.Errors), http.StatusRequestEntityTooLarge)
+	}
+	return op
+}
+
+// opBodyLimit is the bodyLimit LimitBody recorded on op, if it did.
+func opBodyLimit(op *huma.Operation) (bodyLimit, bool) {
+	if op == nil {
+		return bodyLimit{}, false
+	}
+	l, ok := op.Metadata[bodyTooLargeKey].(bodyLimit)
+	return l, ok
+}
+
+// CodeForOperation is CodeForStatus for an error huma raised while serving op:
+// a 413 on an operation capped through LimitBody carries that operation's
+// code. op may be nil when huma has no operation in hand.
+func CodeForOperation(op *huma.Operation, status int) errcode.Code {
+	if l, ok := opBodyLimit(op); ok && status == http.StatusRequestEntityTooLarge {
+		return l.code
+	}
+	return CodeForStatus(status)
+}
+
+// DetailForOperation is the detail for an error huma raised while serving op,
+// msg being huma's own: a 413 on an operation capped through LimitBody states
+// the real cap, where huma's message names MaxBodyBytes, one byte more.
+func DetailForOperation(op *huma.Operation, status int, msg string) string {
+	if l, ok := opBodyLimit(op); ok && status == http.StatusRequestEntityTooLarge {
+		return fmt.Sprintf("request body is too large limit=%d bytes", l.limit)
+	}
+	return msg
 }

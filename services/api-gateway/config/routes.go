@@ -10,6 +10,7 @@ import (
 	commondiscovery "github.com/darkphotonKN/fireplace/common/discovery"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/ai"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/auth"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/drawingboard"
 	authgw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/auth"
 	calendargw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/calendar"
 	insightsgw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/insights"
@@ -106,6 +107,13 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 	// with access answered by planAccess at the operation (R21).
 	scratchpadService := scratchpad.NewService(scratchpad.NewRepository(db))
 
+	// The Drawing board is gateway-LOCAL like the layout (FS-KP5R3 R14): one
+	// per account in its own table, no downstream call. Its copies are
+	// drawings in plan-service, behind planAccess (R27–R34).
+	drawingBoardRepo := drawingboard.NewRepository(db)
+	drawingBoardService := drawingboard.NewService(drawingBoardRepo)
+	boardCopier := drawingboard.NewCopier(drawingBoardRepo, planGwClient, planAccess)
+
 	// --- PROTECTED ROUTES (auth middleware) ---
 
 	protected := api.Group("")
@@ -133,6 +141,7 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 		Notes:      notesService,
 
 		NoteComments: planGwClient,
+		PlanDrawings: planGwClient,
 
 		Suggestions:      insightsGwClient,
 		VideoSuggestions: insightsGwClient,
@@ -143,6 +152,8 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 		Calendar:         calendarGwClient,
 		PlanLayout:       planLayoutService,
 		Scratchpad:       scratchpadService,
+		DrawingBoard:     drawingBoardService,
+		BoardCopies:      boardCopier,
 	})
 
 	// Plan routes are SERIALIZED (FS-0004, I-0016) and registered above via

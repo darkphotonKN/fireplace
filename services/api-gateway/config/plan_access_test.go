@@ -33,6 +33,8 @@ func planScopedRoutes(planID string) []struct{ method, path string } {
 		{http.MethodDelete, "/api/plans/" + planID + "/checklists/" + uuid.NewString() + "/comments/" + uuid.NewString()},
 		{http.MethodGet, "/api/plans/" + planID + "/members"},
 		{http.MethodDelete, "/api/plans/" + planID + "/members/" + uuid.NewString()},
+		{http.MethodGet, "/api/plans/" + planID + "/drawings/" + uuid.NewString()},
+		{http.MethodGet, "/api/plans/" + planID + "/drawings/" + uuid.NewString() + "/thumbnail"},
 		{http.MethodGet, "/api/plans/" + planID + "/calendar?view=week"},
 		{http.MethodGet, "/api/insights/checklist-suggestion?plan_id=" + planID},
 		{http.MethodGet, "/api/insights/suggest-videos?plan_id=" + planID},

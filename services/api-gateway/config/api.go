@@ -5,6 +5,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humagin"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/apierr"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/auth"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/drawingboard"
 	authgw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/auth"
 	calendargw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/calendar"
 	plangw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/plan"
@@ -35,14 +36,31 @@ func init() {
 	// code (ADR-0004). This covers huma's own errors (validation, 404, 422) —
 	// handler-returned errors already come back as *apierr.Problem.
 	huma.NewError = func(status int, msg string, errs ...error) huma.StatusError {
-		p := apierr.ProblemFor("request", nil)
-		p.Status = status
-		p.Title = statusTitle(status)
-		p.Detail = msg
-		p.Code = apierr.CodeForStatus(status)
-		p.Errors = []*huma.ErrorDetail{}
-		return p
+		return humaProblem(nil, status, msg)
 	}
+	// huma raises its own errors through this one when it has the request in
+	// hand (body limit, validation), so the operation can choose a code: a 413
+	// on an operation capped through apierr.LimitBody carries that operation's
+	// code instead of INTERNAL_ERROR (FS-KP5R3 R63).
+	huma.NewErrorWithContext = func(ctx huma.Context, status int, msg string, errs ...error) huma.StatusError {
+		var op *huma.Operation
+		if ctx != nil {
+			op = ctx.Operation()
+		}
+		return humaProblem(op, status, msg)
+	}
+}
+
+// humaProblem is the problem+json for an error huma raised itself while
+// serving op (nil when huma has no operation in hand).
+func humaProblem(op *huma.Operation, status int, msg string) *apierr.Problem {
+	p := apierr.ProblemFor("request", nil)
+	p.Status = status
+	p.Title = statusTitle(status)
+	p.Detail = apierr.DetailForOperation(op, status, msg)
+	p.Code = apierr.CodeForOperation(op, status)
+	p.Errors = []*huma.ErrorDetail{}
+	return p
 }
 
 // APIDeps is the (currently tiny) set of collaborators serialized operations
@@ -67,6 +85,10 @@ type APIDeps struct {
 	// NoteComments is plan-service's comment half (FS-65B3N); authors are
 	// named through People.
 	NoteComments plangw.NoteCommentsClient
+
+	// PlanDrawings is plan-service's drawing half (FS-KP5R3 R47): a plan
+	// drawing's document, save and thumbnail, behind PlanAccess.
+	PlanDrawings plangw.PlanDrawingsClient
 
 	// Notes is a gateway-LOCAL domain: unlike the fields above it is not a
 	// downstream client but this service's own service object.
@@ -99,6 +121,13 @@ type APIDeps struct {
 	// Scratchpad is gateway-LOCAL like Notes: one shared scratchpad per plan in
 	// the gateway's own table, behind PlanAccess (FS-7VZMC R19, R21).
 	Scratchpad scratchpad.ScratchpadService
+
+	// DrawingBoard is gateway-LOCAL like PlanLayout: one Drawing board per
+	// account in the gateway's own table (FS-KP5R3 R14, ADR-0022).
+	DrawingBoard drawingboard.DrawingBoardService
+	// BoardCopies saves the board into a plan: the copy in plan-service, the
+	// link in the board's row, behind the plan-access seam (FS-KP5R3 R27–R34).
+	BoardCopies drawingboard.BoardCopyService
 }
 
 // Doc surface paths. Public by design: the contract is browsable without a
@@ -191,6 +220,7 @@ func RegisterAPI(engine *gin.Engine, deps APIDeps, protect func(huma.Context, fu
 	plangw.RegisterChecklistOperations(api, deps.Checklists, deps.PlanAccess, protect, Secured)
 	plangw.RegisterNoteCommentOperations(api, deps.NoteComments, deps.People, deps.PlanAccess, protect, Secured)
 	plangw.RegisterMemberOperations(api, deps.Members, deps.People, deps.PlanAccess, protect, Secured)
+	plangw.RegisterDrawingOperations(api, deps.PlanDrawings, deps.PlanAccess, protect, Secured)
 	notes.RegisterNotesOperations(api, deps.Notes, deps.PlanAccess, protect, Secured)
 	insights.RegisterInsightsOperations(api, deps.Suggestions, deps.VideoSuggestions, deps.PlanAccess, protect, Secured)
 	insights.RegisterDayPlanOperations(api, deps.DayPlans, deps.PlanAccess, protect, Secured)
@@ -200,6 +230,8 @@ func RegisterAPI(engine *gin.Engine, deps APIDeps, protect func(huma.Context, fu
 	calendargw.RegisterCalendarOperations(api, deps.Calendar, protect, Secured)
 	planlayout.RegisterPlanLayoutOperations(api, deps.PlanLayout, protect, Secured)
 	scratchpad.RegisterScratchpadOperations(api, deps.Scratchpad, deps.PlanAccess, protect, Secured)
+	drawingboard.RegisterDrawingBoardOperations(api, deps.DrawingBoard, protect, Secured)
+	drawingboard.RegisterBoardCopyOperations(api, deps.BoardCopies, protect, Secured)
 	return api
 }
 
@@ -220,6 +252,8 @@ func statusTitle(status int) string {
 		return "Not Found"
 	case 409:
 		return "Conflict"
+	case 413:
+		return "Request Entity Too Large"
 	case 422:
 		return "Unprocessable Entity"
 	default:
