@@ -68,8 +68,11 @@ describe('Todo — longterm list is not clobbered by the daily fetch', () => {
       await screen.findByText('the long-term item I just created')
     ).toBeTruthy();
 
-    // ...and must still be there once loadPlanDetails settles.
-    await waitFor(() => expect(getPlan).toHaveBeenCalled());
+    // ...and must still be there once a slower answer would have landed.
+    // Todo no longer reads the plan at all (its Sharing moved to the title
+    // card's cog), so nothing may overwrite the list behind it.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getPlan).not.toHaveBeenCalled();
 
     await waitFor(() => {
       expect(

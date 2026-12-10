@@ -10,7 +10,8 @@ import {
 } from '@/api/plans';
 
 /**
- * The Sharing section of a plan's Settings (FS-12ZMF R28–R30).
+ * The Sharing section of a plan's settings, behind the title card's cog
+ * (FS-12ZMF R28–R30, FS-QMRB1 §Change: Plan settings cog).
  *
  * Sharing here is two people keeping each other going on the same plan, not a
  * team being administered: there are no roles, no invitations and no cap. The
