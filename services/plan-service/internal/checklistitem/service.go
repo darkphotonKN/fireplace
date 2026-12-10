@@ -135,8 +135,37 @@ func (s *service) validateParent(ctx context.Context, planID, parentID uuid.UUID
 	if parent.PlanID != planID {
 		return fmt.Errorf("%w: parent belongs to a different plan", commonconstants.ErrInvalidInput)
 	}
+	if parent.Type == TypeDrawing {
+		return refuseDrawing("an item cannot be nested under a drawing")
+	}
 	if parent.ParentID != nil {
 		return fmt.Errorf("%w: cannot nest under a child item (two-tier max)", commonconstants.ErrInvalidInput)
+	}
+	return nil
+}
+
+// refuseDrawing refuses an item write a drawing never takes (FS-KP5R3 R43,
+// charter default D12), before anything is written. Like refuseDailyScope it
+// is returned unwrapped, so the status and its ITEM_IS_A_DRAWING detail reach
+// the handler intact.
+func refuseDrawing(msg string) error {
+	return commongrpc.WithCode(codes.FailedPrecondition, errcode.ItemIsADrawing, msg)
+}
+
+// refuseDrawingUpdate holds what an update may not do to a drawing: mark it
+// done, nest it, or change its type. Renaming, archiving and clearing done or
+// a parent it never has pass through.
+func refuseDrawingUpdate(in UpdateItemInput, current *Item) error {
+	if current.Type != TypeDrawing {
+		return nil
+	}
+	switch {
+	case in.Done != nil && *in.Done:
+		return refuseDrawing("a drawing is never done")
+	case in.SetParent && in.ParentID != nil:
+		return refuseDrawing("a drawing cannot be nested")
+	case in.Type != nil && *in.Type != TypeDrawing:
+		return refuseDrawing("a drawing cannot be converted to another type")
 	}
 	return nil
 }
@@ -154,6 +183,9 @@ func (s *service) Update(ctx context.Context, in UpdateItemInput) (*Item, error)
 	current, err := s.repo.GetInPlan(ctx, in.PlanID, in.ID)
 	if err != nil {
 		return nil, fmt.Errorf("checklistitem: update: %w", err)
+	}
+	if err := refuseDrawingUpdate(in, current); err != nil {
+		return nil, err
 	}
 
 	if in.SetIntention {
@@ -289,6 +321,10 @@ func (s *service) UpdateDates(ctx context.Context, in UpdateDatesInput) (*Item, 
 	if !in.SetStart && !in.SetDue {
 		return current, nil
 	}
+	// A drawing is never dated (R43). Clearing a date it never has is let through.
+	if current.Type == TypeDrawing && ((in.SetStart && in.StartDate != nil) || (in.SetDue && in.DueDate != nil)) {
+		return nil, refuseDrawing("a drawing cannot be dated")
+	}
 
 	finalStart := current.StartDate
 	finalDue := current.DueDate
@@ -352,6 +388,9 @@ func (s *service) Duplicate(ctx context.Context, planID, id uuid.UUID) ([]*Item,
 	source, err := s.repo.GetInPlan(ctx, planID, id)
 	if err != nil {
 		return nil, fmt.Errorf("checklistitem: duplicate: %w", err)
+	}
+	if source.Type == TypeDrawing {
+		return nil, refuseDrawing("a drawing cannot be duplicated")
 	}
 	if source.Archived {
 		return nil, fmt.Errorf("%w: an archived item cannot be duplicated", commonconstants.ErrInvalidInput)

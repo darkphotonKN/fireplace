@@ -730,3 +730,82 @@ func (c *Client) DeleteNoteComment(ctx context.Context, planID, itemID, commentI
 	})
 	return err
 }
+
+// --- drawings (FS-KP5R3) -----------------------------------------------------
+//
+// Every call names the caller as user_id, like every call above, over the one
+// cached conn, with gRPC's default message sizes: the 2 MiB cap keeps every
+// drawing message under 4 MiB (R11).
+
+// CreateDrawing makes a drawing in planID titled title with its document and
+// thumbnail, placed last, at version 1.
+func (c *Client) CreateDrawing(ctx context.Context, planID, userID uuid.UUID, in NewDrawing) (*CreatedDrawing, error) {
+	items, err := c.checklistClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := items.CreateDrawing(ctx, &pb.CreateDrawingRequest{
+		PlanId: planID.String(), UserId: userID.String(), Title: in.Title,
+		Document: in.Document, Thumbnail: in.Thumbnail, ThumbnailType: in.ThumbnailType,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &CreatedDrawing{Item: checklistFromProto(resp.GetItem()), Version: resp.GetVersion()}, nil
+}
+
+// GetDrawing reads a drawing's document as stored, with its version. A
+// missing, archived, non-drawing or other plan's item is NotFound.
+func (c *Client) GetDrawing(ctx context.Context, planID, itemID, userID uuid.UUID) (*PlanDrawing, error) {
+	items, err := c.checklistClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := items.GetDrawing(ctx, &pb.GetDrawingRequest{
+		PlanId: planID.String(), ItemId: itemID.String(), UserId: userID.String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	id, err := uuid.Parse(resp.GetItemId())
+	if err != nil {
+		return nil, fmt.Errorf("plan client: drawing item id %q: %w", resp.GetItemId(), err)
+	}
+	return &PlanDrawing{
+		ItemID: id, Document: resp.GetDocument(), Version: resp.GetVersion(),
+		UpdatedAt: resp.GetUpdatedAt().AsTime(),
+	}, nil
+}
+
+// SaveDrawing writes the document and thumbnail over in.ExpectedVersion. A
+// stale version is plan-service's Aborted (VERSION_CONFLICT), returned as is.
+func (c *Client) SaveDrawing(ctx context.Context, planID, itemID, userID uuid.UUID, in DrawingSave) (*SavedDrawing, error) {
+	items, err := c.checklistClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := items.SaveDrawing(ctx, &pb.SaveDrawingRequest{
+		PlanId: planID.String(), ItemId: itemID.String(), UserId: userID.String(),
+		Document: in.Document, Thumbnail: in.Thumbnail, ThumbnailType: in.ThumbnailType,
+		ExpectedVersion: in.ExpectedVersion,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &SavedDrawing{Version: resp.GetVersion(), UpdatedAt: resp.GetUpdatedAt().AsTime()}, nil
+}
+
+// GetDrawingThumbnail reads a drawing's thumbnail alone, never its document.
+func (c *Client) GetDrawingThumbnail(ctx context.Context, planID, itemID, userID uuid.UUID) (*DrawingThumbnail, error) {
+	items, err := c.checklistClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := items.GetDrawingThumbnail(ctx, &pb.GetDrawingThumbnailRequest{
+		PlanId: planID.String(), ItemId: itemID.String(), UserId: userID.String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &DrawingThumbnail{Image: resp.GetImage(), ContentType: resp.GetContentType(), Version: resp.GetVersion()}, nil
+}

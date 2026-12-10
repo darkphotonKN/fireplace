@@ -70,12 +70,13 @@ read-model, HTTP REST surface, AI suggestions) are listed under **Owned elsewher
 
 ### Nested Items + Notes
 
-- [x] Item type (`task` | `note`) with self-referencing parent
+- [x] Item type with self-referencing parent
 - [x] Notes can never be done
 - [x] Two-tier nesting maximum
 - [x] Indent / outdent, and filter by type
 - [x] Long-form note body with a summary → FS-PGG2N
 - [x] Authored comments on a note → FS-65B3N
+- [x] Drawing items and their documents → FS-KP5R3
 
 ### Resources
 

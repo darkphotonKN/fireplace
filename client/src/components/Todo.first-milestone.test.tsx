@@ -51,6 +51,14 @@ describe('Todo first-milestone invitation', () => {
     expect(screen.queryByRole('button', { name: 'New milestone' })).toBeNull();
   });
 
+  it('should show a plan of only drawings, not invite into it as if it were empty (FS-KP5R3 R59)', async () => {
+    await renderPlan([item('S', { type: 'drawing' })]);
+
+    expect(invitation()).toBeNull();
+    expect(screen.getByText('item S')).toBeInTheDocument();
+    expect(restingBar()).toBeTruthy();
+  });
+
   it('should give way to the grid once the first milestone is named, the composer filling', async () => {
     const user = userEvent.setup();
     await renderPlan();

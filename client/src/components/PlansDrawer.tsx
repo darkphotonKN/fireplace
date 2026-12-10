@@ -64,7 +64,7 @@ export function PlansMenuButton({ drawer }: { drawer: PlansDrawerState }) {
         FOCUS_RING,
       )}
     >
-      <Menu aria-hidden className="h-5 w-5" />
+      <Menu aria-hidden strokeWidth={1.5} className="h-5 w-5" />
     </button>
   );
 }

@@ -2,6 +2,7 @@ package plangw
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -129,5 +130,26 @@ func TestThreeStateFields_AreNeverRequired(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// FS-KP5R3 R37, R47: an item response may say type "drawing"; the list's
+// ?type= filter stays task or note.
+func TestChecklistType_ResponseGainsDrawing_FilterDoesNot(t *testing.T) {
+	_, api := humatest.New(t, huma.DefaultConfig("test", "1"))
+	RegisterChecklistOperations(api, nil, nil, nil, nil)
+
+	resp := api.OpenAPI().Components.Schemas.Map()["ChecklistResp"].Properties["type"]
+	if got := fmt.Sprint(resp.Enum); got != "[task note drawing]" {
+		t.Errorf("ChecklistResp.type enum = %s, want [task note drawing]", got)
+	}
+	var filter []any
+	for _, p := range api.OpenAPI().Paths["/api/plans/{id}/checklists"].Get.Parameters {
+		if p.Name == "type" {
+			filter = p.Schema.Enum
+		}
+	}
+	if got := fmt.Sprint(filter); got != "[task note]" {
+		t.Errorf("?type= enum = %s, want [task note]", got)
 	}
 }

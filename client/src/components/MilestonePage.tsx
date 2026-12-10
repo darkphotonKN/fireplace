@@ -34,6 +34,7 @@ import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import { cardText, NOTE_ROW_LINK, notePageHref } from '@/lib/noteText';
 import {
   findMilestone,
+  isNote,
   nextStep,
   type Milestone,
   type MilestoneDetail,
@@ -73,8 +74,6 @@ type Load =
 const NOT_HERE_STATUSES = new Set([403, 404, 422]);
 const isNotHere = (err: unknown) =>
   err instanceof ApiError && NOT_HERE_STATUSES.has(err.status);
-
-const isNote = (item: ChecklistItem) => (item.type ?? 'task') === 'note';
 
 /** What the page can do to its milestone and steps; each one optimistic (R32). */
 interface MilestoneActions {

@@ -24,6 +24,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the Drawing board
+         * @description Returns the caller's Drawing board: the document as saved, its version, when it last changed and the plan drawing it was last copied into. With none stored it returns a null document, version 0, a null updatedAt and a null link, and writes nothing.
+         */
+        get: operations["getDrawingBoard"];
+        /**
+         * Save the Drawing board
+         * @description Saves the whole document over the version the edit started from and returns the new state. When version equals the stored one (0 when none is saved) the document is written and the version goes up by one; the same document at the current version changes nothing. Any other version is stale: 409 VERSION_CONFLICT and nothing is written, so read again and retry. The document is any JSON object, stored and returned as sent. A body over 2 MiB (2,097,152 bytes) is refused with 413 DRAWING_TOO_LARGE. The link is kept.
+         */
+        put: operations["putDrawingBoard"];
+        post?: never;
+        /**
+         * Start a new Drawing board
+         * @description Removes the caller's Drawing board, its document and its link. Answers 204 whether a board was stored or not. The next save starts from version 0, so a save another tab makes from an older version is refused with 409 VERSION_CONFLICT.
+         */
+        delete: operations["deleteDrawingBoard"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/board/copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save the Drawing board into a plan
+         * @description Creates a drawing in the plan from the board as stored at boardVersion, titled with the name and carrying the thumbnail, placed last in the plan, then links the board to it and returns the copy and the link. A new copy always moves the link; an earlier copy is left as it is. Open for a plan the caller owns or belongs to, else 404. A boardVersion that isn't the stored one, or no board, is 409 VERSION_CONFLICT and nothing is created. When the copy is created but the link can't be written, the answer is 503 DRAWING_COPY_UNLINKED, with copy naming the copy that stands; the board keeps its previous link. 503 SERVICE_UNAVAILABLE means nothing was written. A body over 1 MiB is refused with 413 DRAWING_TOO_LARGE.
+         */
+        post: operations["createBoardCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/board/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update the Drawing board's linked copy
+         * @description Replaces the linked copy's document and thumbnail with the board as stored at boardVersion, from the copy version the link records, and advances the link. The copy keeps its title. Refused with nothing written: 409 DRAWING_COPY_CHANGED when the copy was edited in its plan since; 409 DRAWING_COPY_GONE when there is no link, or the copy is deleted, archived or its plan gone, or the caller no longer owns or belongs to that plan; 409 VERSION_CONFLICT when boardVersion isn't the stored one. Save a new copy instead of the first two. When the copy is written but the link can't be advanced, including when a newer copy moved it meanwhile, the answer is 503 DRAWING_COPY_UNLINKED, with copy naming the copy that stands; the link is left as it is. 503 SERVICE_UNAVAILABLE means nothing was written. A body over 1 MiB is refused with 413 DRAWING_TOO_LARGE.
+         */
+        put: operations["updateBoardCopy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/board/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the Drawing board's link
+         * @description Returns only the plan drawing the caller's board was last copied into: its plan, its item, the copy's version the board last wrote and the board version copied. Null when the board is unlinked or none is stored. Never the document, its version or updatedAt; writes nothing.
+         */
+        get: operations["getDrawingBoardLink"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/insights/checklist-suggestion": {
         parameters: {
             query?: never;
@@ -463,7 +551,7 @@ export interface paths {
         put?: never;
         /**
          * Create a checklist item
-         * @description Creates a task or note under the plan. `scope` and `type` are optional; plan-service defaults them to longterm and task. Parent nesting is validated downstream — a parent must be a top-level item in the same plan. The daily scope is retired: `scope: daily` is well-formed but refused with 400 DAILY_SCOPE_RETIRED.
+         * @description Creates a task or note under the plan. `scope` and `type` are optional; plan-service defaults them to longterm and task. Parent nesting is validated downstream — a parent must be a top-level item in the same plan. The daily scope is retired: `scope: daily` is well-formed but refused with 400 DAILY_SCOPE_RETIRED. `type` is task or note: a drawing is never created through this route. A `parentId` naming a drawing is refused with 400 ITEM_IS_A_DRAWING.
          */
         post: operations["createChecklist"];
         delete?: never;
@@ -555,7 +643,7 @@ export interface paths {
         head?: never;
         /**
          * Update a checklist item
-         * @description Partial update. `parentId` is three-state: send a UUID to re-parent, null to clear, or omit to leave unchanged. `intention` is free text: omit it to leave it unchanged or send a string to set it; the server trims it, an empty result clears it, and more than 280 characters after trimming is 400 VALIDATION_FAILED. `summary` is the short text a note carries, set the same way: omit to leave it, send a string to set it, an empty result after trimming clears it. More than 280 characters after trimming, or a non-empty summary for an item that is a task or that this update makes a task, is 400 VALIDATION_FAILED. Setting `type: task` on a note clears its summary in the same update. Setting `type: task` on a note that has comments is refused with 400 NOTE_HAS_COMMENTS and changes nothing. Conversion, re-parenting and the intention and summary rules are enforced downstream. The daily scope is retired: `scope: daily` is well-formed but refused with 400 DAILY_SCOPE_RETIRED.
+         * @description Partial update. `parentId` is three-state: send a UUID to re-parent, null to clear, or omit to leave unchanged. `intention` is free text: omit it to leave it unchanged or send a string to set it; the server trims it, an empty result clears it, and more than 280 characters after trimming is 400 VALIDATION_FAILED. `summary` is the short text a note carries, set the same way: omit to leave it, send a string to set it, an empty result after trimming clears it. More than 280 characters after trimming, or a non-empty summary for an item that is a task or that this update makes a task, is 400 VALIDATION_FAILED. Setting `type: task` on a note clears its summary in the same update. Setting `type: task` on a note that has comments is refused with 400 NOTE_HAS_COMMENTS and changes nothing. A drawing is never done, nested or retyped: `done: true`, a non-null `parentId` or a type change on a drawing, or a `parentId` naming a drawing, is refused with 400 ITEM_IS_A_DRAWING and changes nothing. `type: drawing` is never accepted here: it is 400 VALIDATION_FAILED on any item. Renaming and archiving a drawing work. Conversion, re-parenting and the intention and summary rules are enforced downstream. The daily scope is retired: `scope: daily` is well-formed but refused with 400 DAILY_SCOPE_RETIRED.
          */
         patch: operations["updateChecklist"];
         trace?: never;
@@ -643,7 +731,7 @@ export interface paths {
         head?: never;
         /**
          * Set or clear a checklist item's dates
-         * @description Both dates are three-state: send "YYYY-MM-DD" to set, null to clear, or omit to leave unchanged. When both are present, startDate must be on or before dueDate — enforced downstream, not by this schema.
+         * @description Both dates are three-state: send "YYYY-MM-DD" to set, null to clear, or omit to leave unchanged. When both are present, startDate must be on or before dueDate — enforced downstream, not by this schema. A drawing is never dated: setting either date on one is refused with 400 ITEM_IS_A_DRAWING.
          */
         patch: operations["updateChecklistDates"];
         trace?: never;
@@ -659,9 +747,53 @@ export interface paths {
         put?: never;
         /**
          * Duplicate a checklist item
-         * @description Copies a live item with its description, intention, summary, type, scope, parent and dates; the copy is never done. A top-level item brings a copy of each of its non-archived children, in their order. The copy is placed directly after the source in its sibling set, and everything is written in one transaction. Returns the created items: the copy first, then its copied children. An archived source is refused with 400.
+         * @description Copies a live item with its description, intention, summary, type, scope, parent and dates; the copy is never done. A top-level item brings a copy of each of its non-archived children, in their order. The copy is placed directly after the source in its sibling set, and everything is written in one transaction. Returns the created items: the copy first, then its copied children. An archived source is refused with 400. A drawing is never duplicated: 400 ITEM_IS_A_DRAWING.
          */
         post: operations["duplicateChecklist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plans/{id}/drawings/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a plan drawing
+         * @description Returns the drawing's document as saved, its version and when it was last edited. Open to the plan's owner and members. 404 when the item is missing, archived, not a drawing or in another plan.
+         */
+        get: operations["getPlanDrawing"];
+        /**
+         * Save a plan drawing
+         * @description Saves the whole document and its thumbnail over the version the edit started from, and returns the new version and edited time; the document isn't echoed. Open to the plan's owner and members. The same document at the current version changes nothing. Any other version is stale: 409 VERSION_CONFLICT and nothing is written, so read again and retry. The thumbnail must be a WebP or PNG image of at most 100 KiB, else 400 VALIDATION_FAILED. A body over 2 MiB (2,097,152 bytes), thumbnail included, is refused with 413 DRAWING_TOO_LARGE. 404 as getPlanDrawing.
+         */
+        put: operations["putPlanDrawing"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plans/{id}/drawings/{itemId}/thumbnail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a plan drawing's thumbnail
+         * @description Returns the drawing's stored preview as the image itself, image/webp or image/png, never its document. ETag is the drawing's version, quoted, and Cache-Control is private, no-cache: send the ETag back as If-None-Match and an unchanged thumbnail answers 304 with no body. Open to the plan's owner and members. 404 as getPlanDrawing.
+         */
+        get: operations["getPlanDrawingThumbnail"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1014,6 +1146,12 @@ export interface components {
             /** @description The authenticated user */
             userInfo: components["schemas"]["UserResponse"];
         };
+        BoardCopyResp: {
+            /** @description The copy, an item of type drawing */
+            item: components["schemas"]["ChecklistResp"];
+            /** @description The board's new link, to this copy */
+            link: components["schemas"]["DrawingBoardLink"];
+        };
         CalendarItemResponse: {
             description: string;
             done: boolean;
@@ -1082,12 +1220,32 @@ export interface components {
              */
             summary?: string;
             /**
+             * @description task, note or drawing. A drawing is never created or retyped through the item routes
              * @example task
              * @enum {string}
              */
-            type: "task" | "note";
+            type: "task" | "note" | "drawing";
             /** Format: date-time */
             updatedAt: string;
+        };
+        CreateBoardCopyReq: {
+            /**
+             * Format: int64
+             * @description The board version being copied: the version last saved
+             */
+            boardVersion: number;
+            /**
+             * Format: uuid
+             * @description The plan to copy the board into: one the caller owns or belongs to
+             */
+            planId: string;
+            /**
+             * Format: byte
+             * @description The board's preview, base64: a WebP or PNG image of at most 100 KiB decoded, else 400 VALIDATION_FAILED
+             */
+            thumbnail: string;
+            /** @description The copy's name, 1 to 200 characters after trimming, else 400 VALIDATION_FAILED */
+            title: string;
         };
         CreateChecklistReq: {
             /** @example Write the integration test plan */
@@ -1276,6 +1434,61 @@ export interface components {
             /** @description Keep to-dos, part of the caller's daily reset for this plan and shared by both day plans: true, while resetEnabled is true a new day starts with the latest stored day's to-dos, every one unticked; false, it starts fresh. false when the caller never saved one, and kept, unused, while resetEnabled is false */
             resetKeepTodos: boolean;
         };
+        DrawingBoardLink: {
+            /**
+             * Format: int64
+             * @description The board version that was copied
+             */
+            boardVersion: number;
+            /**
+             * Format: int64
+             * @description The copy's document version the board last wrote
+             */
+            copyVersion: number;
+            /**
+             * Format: uuid
+             * @description The linked copy
+             */
+            itemId: string;
+            /**
+             * Format: uuid
+             * @description The linked copy's plan
+             */
+            planId: string;
+        };
+        DrawingBoardLinkResp: {
+            /** @description The plan drawing the board was last copied into; null when unlinked or no board is stored */
+            link: components["schemas"]["DrawingBoardLink"] | null;
+        };
+        DrawingBoardReq: {
+            /** @description The whole drawing, a JSON object owned by the client, stored and returned as sent */
+            document: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: int64
+             * @description The version the edit started from: the version last read or saved, 0 when there was none
+             */
+            version: number;
+        };
+        DrawingBoardResp: {
+            /** @description The stored document, the same JSON value that was saved; null when no board is stored */
+            document: {
+                [key: string]: unknown;
+            } | null;
+            /** @description The plan drawing the board was last copied into; null when unlinked */
+            link: components["schemas"]["DrawingBoardLink"] | null;
+            /**
+             * Format: date-time
+             * @description When the document last changed; null when no board is stored
+             */
+            updatedAt: string | null;
+            /**
+             * Format: int64
+             * @description The version to send with the next save; 0 when no board is stored, +1 per write
+             */
+            version: number;
+        };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
             location?: string;
@@ -1370,6 +1583,39 @@ export interface components {
             /** @description The custom day plan as the key now serves it */
             plan: components["schemas"]["CustomDayPlanResponse"];
         };
+        PlanDrawingResp: {
+            /** @description The stored document, the same JSON value that was saved */
+            document: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: uuid
+             * @description The drawing's item id
+             */
+            itemId: string;
+            /**
+             * Format: date-time
+             * @description When the drawing was last edited
+             */
+            updatedAt: string;
+            /**
+             * Format: int64
+             * @description The version to send with the next save, +1 per write
+             */
+            version: number;
+        };
+        PlanDrawingSavedResp: {
+            /**
+             * Format: date-time
+             * @description When the drawing was last edited
+             */
+            updatedAt: string;
+            /**
+             * Format: int64
+             * @description The new version, to send with the next save
+             */
+            version: number;
+        };
         PlanLayout: {
             /** @description Hidden ids, in no order; empty when nothing is hidden. Only videos and widgets can be hidden */
             hidden: string[];
@@ -1455,6 +1701,8 @@ export interface components {
              * @example NOT_FOUND
              */
             code: string;
+            /** @description Present only with DRAWING_COPY_UNLINKED: the copy that was written in the plan while the board's link was not */
+            copy?: components["schemas"]["UnlinkedCopy"];
             /** @description Explanation specific to this occurrence */
             detail?: string;
             /** @description Field-level detail; empty for downstream failures */
@@ -1499,6 +1747,22 @@ export interface components {
              * @description When the profile was last changed
              */
             updatedAt: string;
+        };
+        PutPlanDrawingReq: {
+            /** @description The whole drawing, a JSON object owned by the client, stored and returned as sent */
+            document: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: byte
+             * @description The drawing's preview, base64: a WebP or PNG image of at most 100 KiB decoded, else 400 VALIDATION_FAILED
+             */
+            thumbnail: string;
+            /**
+             * Format: int64
+             * @description The version the edit started from: the version last read or saved
+             */
+            version: number;
         };
         RefreshRequest: {
             /** @description Refresh token from signin or an earlier refresh */
@@ -1644,6 +1908,30 @@ export interface components {
              * @description The item created from a new_step entry (required to tick an unbound new_step); for an existing_item entry, omit it or send the entry's own item
              */
             itemId?: string;
+        };
+        UnlinkedCopy: {
+            /**
+             * Format: uuid
+             * @description The copy: a new copy's id, or the linked copy's on an update
+             */
+            itemId: string;
+            /**
+             * Format: uuid
+             * @description The plan the copy stands in
+             */
+            planId: string;
+        };
+        UpdateBoardCopyReq: {
+            /**
+             * Format: int64
+             * @description The board version being copied: the version last saved
+             */
+            boardVersion: number;
+            /**
+             * Format: byte
+             * @description The board's preview, base64: a WebP or PNG image of at most 100 KiB decoded, else 400 VALIDATION_FAILED
+             */
+            thumbnail: string;
         };
         UpdateChecklistReq: {
             /** @example false */
@@ -1827,6 +2115,406 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getDrawingBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawingBoardResp"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putDrawingBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DrawingBoardReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawingBoardResp"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteDrawingBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createBoardCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBoardCopyReq"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCopyResp"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateBoardCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBoardCopyReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCopyResp"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getDrawingBoardLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawingBoardLinkResp"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5153,6 +5841,265 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPlanDrawing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Plan id */
+                id: string;
+                /** @description The drawing's item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDrawingResp"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putPlanDrawing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Plan id */
+                id: string;
+                /** @description The drawing's item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPlanDrawingReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDrawingSavedResp"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPlanDrawingThumbnail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the thumbnail the caller holds; a match answers 304 */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description Plan id */
+                id: string;
+                /** @description The drawing's item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thumbnail image */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Content-Type"?: string;
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description The thumbnail is unchanged since the ETag sent */
+            304: {
+                headers: {
+                    /** @description private, no-cache */
+                    "Cache-Control"?: string;
+                    /** @description The drawing's document version, quoted */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

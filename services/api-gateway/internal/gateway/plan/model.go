@@ -245,7 +245,7 @@ type ChecklistResp struct {
 	Description string     `json:"description" example:"Write the integration test plan"`
 	Done        bool       `json:"done" example:"false"`
 	Sequence    string     `json:"sequence" example:"1"`
-	Type        string     `json:"type" enum:"task,note" example:"task"`
+	Type        string     `json:"type" enum:"task,note,drawing" example:"task" doc:"task, note or drawing. A drawing is never created or retyped through the item routes"`
 	ParentID    *uuid.UUID `json:"parentId,omitempty" format:"uuid"`
 	StartDate   *time.Time `json:"startDate,omitempty" format:"date-time"`
 	DueDate     *time.Time `json:"dueDate,omitempty" format:"date-time"`

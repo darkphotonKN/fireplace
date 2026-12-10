@@ -37,6 +37,8 @@ func TestListPickableItems_PickableItemsInTreeOrderFilteredByQ(t *testing.T) {
 	items = append(items,
 		guided.PlanItem{ID: sorting, Description: "Sorting", Type: "task", Scope: "longterm", Done: true},
 		guided.PlanItem{ID: done, ParentID: &sorting, Description: "Quick sort", Type: "task", Scope: "longterm", Done: true},
+		// A drawing is never pickable (FS-KP5R3 R61), and q never finds it.
+		guided.PlanItem{ID: uuid.New(), Description: "Sorting whiteboard", Type: "drawing", Scope: "longterm"},
 	)
 	f := newFixture(items)
 

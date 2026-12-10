@@ -25,6 +25,7 @@ const item = (
 // are, in an order the reading has to keep.
 const MIXED = [
   item('N0', { type: 'note' }), // top-level note: not a milestone (R5)
+  item('S0', { type: 'drawing' }), // drawing: never a milestone (FS-KP5R3 R56)
   item('M1'),
   item('M1a', { parentId: 'M1', done: true }),
   item('M1b', { parentId: 'M1', done: true }),

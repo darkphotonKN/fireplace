@@ -89,6 +89,19 @@ components:
         - refreshExpiresIn
         - userInfo
       type: object
+    BoardCopyResp:
+      additionalProperties: false
+      properties:
+        item:
+          $ref: "#/components/schemas/ChecklistResp"
+          description: The copy, an item of type drawing
+        link:
+          $ref: "#/components/schemas/DrawingBoardLink"
+          description: The board's new link, to this copy
+      required:
+        - item
+        - link
+      type: object
     CalendarItemResponse:
       additionalProperties: false
       properties:
@@ -208,9 +221,11 @@ components:
             - Three ideas for the launch, ranked
           type: string
         type:
+          description: task, note or drawing. A drawing is never created or retyped through the item routes
           enum:
             - task
             - note
+            - drawing
           examples:
             - task
           type: string
@@ -228,6 +243,32 @@ components:
         - createdAt
         - updatedAt
         - planId
+      type: object
+    CreateBoardCopyReq:
+      additionalProperties: false
+      properties:
+        boardVersion:
+          description: "The board version being copied: the version last saved"
+          format: int64
+          minimum: 1
+          type: integer
+        planId:
+          description: "The plan to copy the board into: one the caller owns or belongs to"
+          format: uuid
+          type: string
+        thumbnail:
+          contentEncoding: base64
+          description: "The board's preview, base64: a WebP or PNG image of at most 100 KiB decoded, else 400 VALIDATION_FAILED"
+          format: byte
+          type: string
+        title:
+          description: The copy's name, 1 to 200 characters after trimming, else 400 VALIDATION_FAILED
+          type: string
+      required:
+        - planId
+        - title
+        - boardVersion
+        - thumbnail
       type: object
     CreateChecklistReq:
       additionalProperties: false
@@ -533,6 +574,91 @@ components:
         - resetKeepTodos
         - focusStyle
       type: object
+    DrawingBoardLink:
+      additionalProperties: false
+      properties:
+        boardVersion:
+          description: The board version that was copied
+          format: int64
+          minimum: 1
+          type: integer
+        copyVersion:
+          description: The copy's document version the board last wrote
+          format: int64
+          minimum: 1
+          type: integer
+        itemId:
+          description: The linked copy
+          format: uuid
+          type: string
+        planId:
+          description: The linked copy's plan
+          format: uuid
+          type: string
+      required:
+        - planId
+        - itemId
+        - copyVersion
+        - boardVersion
+      type: object
+    DrawingBoardLinkResp:
+      additionalProperties: false
+      properties:
+        link:
+          anyOf:
+            - $ref: "#/components/schemas/DrawingBoardLink"
+            - type: "null"
+          description: The plan drawing the board was last copied into; null when unlinked or no board is stored
+      required:
+        - link
+      type: object
+    DrawingBoardReq:
+      additionalProperties: false
+      properties:
+        document:
+          additionalProperties: true
+          description: The whole drawing, a JSON object owned by the client, stored and returned as sent
+          type: object
+        version:
+          description: "The version the edit started from: the version last read or saved, 0 when there was none"
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - document
+        - version
+      type: object
+    DrawingBoardResp:
+      additionalProperties: false
+      properties:
+        document:
+          additionalProperties: true
+          description: The stored document, the same JSON value that was saved; null when no board is stored
+          type:
+            - object
+            - "null"
+        link:
+          anyOf:
+            - $ref: "#/components/schemas/DrawingBoardLink"
+            - type: "null"
+          description: The plan drawing the board was last copied into; null when unlinked
+        updatedAt:
+          description: When the document last changed; null when no board is stored
+          format: date-time
+          type:
+            - string
+            - "null"
+        version:
+          description: The version to send with the next save; 0 when no board is stored, +1 per write
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - document
+        - version
+        - updatedAt
+        - link
+      type: object
     ErrorDetail:
       additionalProperties: false
       properties:
@@ -712,6 +838,48 @@ components:
         - outcome
         - plan
       type: object
+    PlanDrawingResp:
+      additionalProperties: false
+      properties:
+        document:
+          additionalProperties: true
+          description: The stored document, the same JSON value that was saved
+          type: object
+        itemId:
+          description: The drawing's item id
+          format: uuid
+          type: string
+        updatedAt:
+          description: When the drawing was last edited
+          format: date-time
+          type: string
+        version:
+          description: The version to send with the next save, +1 per write
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - itemId
+        - document
+        - version
+        - updatedAt
+      type: object
+    PlanDrawingSavedResp:
+      additionalProperties: false
+      properties:
+        updatedAt:
+          description: When the drawing was last edited
+          format: date-time
+          type: string
+        version:
+          description: The new version, to send with the next save
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - version
+        - updatedAt
+      type: object
     PlanLayout:
       additionalProperties: false
       properties:
@@ -873,6 +1041,9 @@ components:
           examples:
             - NOT_FOUND
           type: string
+        copy:
+          $ref: "#/components/schemas/UnlinkedCopy"
+          description: "Present only with DRAWING_COPY_UNLINKED: the copy that was written in the plan while the board's link was not"
         detail:
           description: Explanation specific to this occurrence
           type: string
@@ -941,6 +1112,28 @@ components:
         - bio
         - createdAt
         - updatedAt
+      type: object
+    PutPlanDrawingReq:
+      additionalProperties: false
+      properties:
+        document:
+          additionalProperties: true
+          description: The whole drawing, a JSON object owned by the client, stored and returned as sent
+          type: object
+        thumbnail:
+          contentEncoding: base64
+          description: "The drawing's preview, base64: a WebP or PNG image of at most 100 KiB decoded, else 400 VALIDATION_FAILED"
+          format: byte
+          type: string
+        version:
+          description: "The version the edit started from: the version last read or saved"
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - document
+        - version
+        - thumbnail
       type: object
     RefreshRequest:
       additionalProperties: false
@@ -1188,6 +1381,38 @@ components:
           description: The item created from a new_step entry (required to tick an unbound new_step); for an existing_item entry, omit it or send the entry's own item
           format: uuid
           type: string
+      type: object
+    UnlinkedCopy:
+      additionalProperties: false
+      properties:
+        itemId:
+          description: "The copy: a new copy's id, or the linked copy's on an update"
+          format: uuid
+          type: string
+        planId:
+          description: The plan the copy stands in
+          format: uuid
+          type: string
+      required:
+        - planId
+        - itemId
+      type: object
+    UpdateBoardCopyReq:
+      additionalProperties: false
+      properties:
+        boardVersion:
+          description: "The board version being copied: the version last saved"
+          format: int64
+          minimum: 1
+          type: integer
+        thumbnail:
+          contentEncoding: base64
+          description: "The board's preview, base64: a WebP or PNG image of at most 100 KiB decoded, else 400 VALIDATION_FAILED"
+          format: byte
+          type: string
+      required:
+        - boardVersion
+        - thumbnail
       type: object
     UpdateChecklistReq:
       additionalProperties: false
@@ -1468,6 +1693,282 @@ paths:
       security:
         - bearerAuth: []
       summary: Get a user's daily analytics
+  /api/board:
+    delete:
+      description: Removes the caller's Drawing board, its document and its link. Answers 204 whether a board was stored or not. The next save starts from version 0, so a save another tab makes from an older version is refused with 409 VERSION_CONFLICT.
+      operationId: deleteDrawingBoard
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Start a new Drawing board
+    get:
+      description: "Returns the caller's Drawing board: the document as saved, its version, when it last changed and the plan drawing it was last copied into. With none stored it returns a null document, version 0, a null updatedAt and a null link, and writes nothing."
+      operationId: getDrawingBoard
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DrawingBoardResp"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Get the Drawing board
+    put:
+      description: "Saves the whole document over the version the edit started from and returns the new state. When version equals the stored one (0 when none is saved) the document is written and the version goes up by one; the same document at the current version changes nothing. Any other version is stale: 409 VERSION_CONFLICT and nothing is written, so read again and retry. The document is any JSON object, stored and returned as sent. A body over 2 MiB (2,097,152 bytes) is refused with 413 DRAWING_TOO_LARGE. The link is kept."
+      operationId: putDrawingBoard
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DrawingBoardReq"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DrawingBoardResp"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Save the Drawing board
+  /api/board/copies:
+    post:
+      description: Creates a drawing in the plan from the board as stored at boardVersion, titled with the name and carrying the thumbnail, placed last in the plan, then links the board to it and returns the copy and the link. A new copy always moves the link; an earlier copy is left as it is. Open for a plan the caller owns or belongs to, else 404. A boardVersion that isn't the stored one, or no board, is 409 VERSION_CONFLICT and nothing is created. When the copy is created but the link can't be written, the answer is 503 DRAWING_COPY_UNLINKED, with copy naming the copy that stands; the board keeps its previous link. 503 SERVICE_UNAVAILABLE means nothing was written. A body over 1 MiB is refused with 413 DRAWING_TOO_LARGE.
+      operationId: createBoardCopy
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBoardCopyReq"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BoardCopyResp"
+          description: Created
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Save the Drawing board into a plan
+  /api/board/copy:
+    put:
+      description: "Replaces the linked copy's document and thumbnail with the board as stored at boardVersion, from the copy version the link records, and advances the link. The copy keeps its title. Refused with nothing written: 409 DRAWING_COPY_CHANGED when the copy was edited in its plan since; 409 DRAWING_COPY_GONE when there is no link, or the copy is deleted, archived or its plan gone, or the caller no longer owns or belongs to that plan; 409 VERSION_CONFLICT when boardVersion isn't the stored one. Save a new copy instead of the first two. When the copy is written but the link can't be advanced, including when a newer copy moved it meanwhile, the answer is 503 DRAWING_COPY_UNLINKED, with copy naming the copy that stands; the link is left as it is. 503 SERVICE_UNAVAILABLE means nothing was written. A body over 1 MiB is refused with 413 DRAWING_TOO_LARGE."
+      operationId: updateBoardCopy
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBoardCopyReq"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BoardCopyResp"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Update the Drawing board's linked copy
+  /api/board/link:
+    get:
+      description: "Returns only the plan drawing the caller's board was last copied into: its plan, its item, the copy's version the board last wrote and the board version copied. Null when the board is unlinked or none is stored. Never the document, its version or updatedAt; writes nothing."
+      operationId: getDrawingBoardLink
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DrawingBoardLinkResp"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Get the Drawing board's link
   /api/insights/checklist-suggestion:
     get:
       description: "Returns one concrete, verb-first next task derived from the plan's focus and current checklist. The body is the suggestion itself. 429 · LLM_BUDGET_EXHAUSTED: the platform's daily token budget is spent; retry after the next UTC midnight."
@@ -3153,7 +3654,7 @@ paths:
         - bearerAuth: []
       summary: List a plan's checklist items
     post:
-      description: "Creates a task or note under the plan. `scope` and `type` are optional; plan-service defaults them to longterm and task. Parent nesting is validated downstream — a parent must be a top-level item in the same plan. The daily scope is retired: `scope: daily` is well-formed but refused with 400 DAILY_SCOPE_RETIRED."
+      description: "Creates a task or note under the plan. `scope` and `type` are optional; plan-service defaults them to longterm and task. Parent nesting is validated downstream — a parent must be a top-level item in the same plan. The daily scope is retired: `scope: daily` is well-formed but refused with 400 DAILY_SCOPE_RETIRED. `type` is task or note: a drawing is never created through this route. A `parentId` naming a drawing is refused with 400 ITEM_IS_A_DRAWING."
       operationId: createChecklist
       parameters:
         - description: Plan id
@@ -3545,7 +4046,7 @@ paths:
         - bearerAuth: []
       summary: Get a checklist item
     patch:
-      description: "Partial update. `parentId` is three-state: send a UUID to re-parent, null to clear, or omit to leave unchanged. `intention` is free text: omit it to leave it unchanged or send a string to set it; the server trims it, an empty result clears it, and more than 280 characters after trimming is 400 VALIDATION_FAILED. `summary` is the short text a note carries, set the same way: omit to leave it, send a string to set it, an empty result after trimming clears it. More than 280 characters after trimming, or a non-empty summary for an item that is a task or that this update makes a task, is 400 VALIDATION_FAILED. Setting `type: task` on a note clears its summary in the same update. Setting `type: task` on a note that has comments is refused with 400 NOTE_HAS_COMMENTS and changes nothing. Conversion, re-parenting and the intention and summary rules are enforced downstream. The daily scope is retired: `scope: daily` is well-formed but refused with 400 DAILY_SCOPE_RETIRED."
+      description: "Partial update. `parentId` is three-state: send a UUID to re-parent, null to clear, or omit to leave unchanged. `intention` is free text: omit it to leave it unchanged or send a string to set it; the server trims it, an empty result clears it, and more than 280 characters after trimming is 400 VALIDATION_FAILED. `summary` is the short text a note carries, set the same way: omit to leave it, send a string to set it, an empty result after trimming clears it. More than 280 characters after trimming, or a non-empty summary for an item that is a task or that this update makes a task, is 400 VALIDATION_FAILED. Setting `type: task` on a note clears its summary in the same update. Setting `type: task` on a note that has comments is refused with 400 NOTE_HAS_COMMENTS and changes nothing. A drawing is never done, nested or retyped: `done: true`, a non-null `parentId` or a type change on a drawing, or a `parentId` naming a drawing, is refused with 400 ITEM_IS_A_DRAWING and changes nothing. `type: drawing` is never accepted here: it is 400 VALIDATION_FAILED on any item. Renaming and archiving a drawing work. Conversion, re-parenting and the intention and summary rules are enforced downstream. The daily scope is retired: `scope: daily` is well-formed but refused with 400 DAILY_SCOPE_RETIRED."
       operationId: updateChecklist
       parameters:
         - description: Plan id
@@ -4001,7 +4502,7 @@ paths:
       summary: Edit a comment on a note
   /api/plans/{id}/checklists/{checklist_id}/dates:
     patch:
-      description: "Both dates are three-state: send \"YYYY-MM-DD\" to set, null to clear, or omit to leave unchanged. When both are present, startDate must be on or before dueDate — enforced downstream, not by this schema."
+      description: "Both dates are three-state: send \"YYYY-MM-DD\" to set, null to clear, or omit to leave unchanged. When both are present, startDate must be on or before dueDate — enforced downstream, not by this schema. A drawing is never dated: setting either date on one is refused with 400 ITEM_IS_A_DRAWING."
       operationId: updateChecklistDates
       parameters:
         - description: Plan id
@@ -4078,7 +4579,7 @@ paths:
       summary: Set or clear a checklist item's dates
   /api/plans/{id}/checklists/{checklist_id}/duplicate:
     post:
-      description: "Copies a live item with its description, intention, summary, type, scope, parent and dates; the copy is never done. A top-level item brings a copy of each of its non-archived children, in their order. The copy is placed directly after the source in its sibling set, and everything is written in one transaction. Returns the created items: the copy first, then its copied children. An archived source is refused with 400."
+      description: "Copies a live item with its description, intention, summary, type, scope, parent and dates; the copy is never done. A top-level item brings a copy of each of its non-archived children, in their order. The copy is placed directly after the source in its sibling set, and everything is written in one transaction. Returns the created items: the copy first, then its copied children. An archived source is refused with 400. A drawing is never duplicated: 400 ITEM_IS_A_DRAWING."
       operationId: duplicateChecklist
       parameters:
         - description: Plan id
@@ -4151,6 +4652,243 @@ paths:
       security:
         - bearerAuth: []
       summary: Duplicate a checklist item
+  /api/plans/{id}/drawings/{itemId}:
+    get:
+      description: Returns the drawing's document as saved, its version and when it was last edited. Open to the plan's owner and members. 404 when the item is missing, archived, not a drawing or in another plan.
+      operationId: getPlanDrawing
+      parameters:
+        - description: Plan id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Plan id
+            type: string
+        - description: The drawing's item id
+          in: path
+          name: itemId
+          required: true
+          schema:
+            description: The drawing's item id
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanDrawingResp"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Get a plan drawing
+    put:
+      description: "Saves the whole document and its thumbnail over the version the edit started from, and returns the new version and edited time; the document isn't echoed. Open to the plan's owner and members. The same document at the current version changes nothing. Any other version is stale: 409 VERSION_CONFLICT and nothing is written, so read again and retry. The thumbnail must be a WebP or PNG image of at most 100 KiB, else 400 VALIDATION_FAILED. A body over 2 MiB (2,097,152 bytes), thumbnail included, is refused with 413 DRAWING_TOO_LARGE. 404 as getPlanDrawing."
+      operationId: putPlanDrawing
+      parameters:
+        - description: Plan id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Plan id
+            type: string
+        - description: The drawing's item id
+          in: path
+          name: itemId
+          required: true
+          schema:
+            description: The drawing's item id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutPlanDrawingReq"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanDrawingSavedResp"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Save a plan drawing
+  /api/plans/{id}/drawings/{itemId}/thumbnail:
+    get:
+      description: "Returns the drawing's stored preview as the image itself, image/webp or image/png, never its document. ETag is the drawing's version, quoted, and Cache-Control is private, no-cache: send the ETag back as If-None-Match and an unchanged thumbnail answers 304 with no body. Open to the plan's owner and members. 404 as getPlanDrawing."
+      operationId: getPlanDrawingThumbnail
+      parameters:
+        - description: Plan id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Plan id
+            type: string
+        - description: The drawing's item id
+          in: path
+          name: itemId
+          required: true
+          schema:
+            description: The drawing's item id
+            type: string
+        - description: The ETag of the thumbnail the caller holds; a match answers 304
+          in: header
+          name: If-None-Match
+          schema:
+            description: The ETag of the thumbnail the caller holds; a match answers 304
+            type: string
+      responses:
+        "200":
+          content:
+            image/png:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+            image/webp:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The thumbnail image
+          headers:
+            Cache-Control:
+              schema:
+                description: "private, no-cache: keep it, but check the ETag before reuse"
+                type: string
+            Content-Type:
+              schema:
+                description: image/webp or image/png
+                type: string
+            ETag:
+              schema:
+                description: The drawing's document version, quoted
+                type: string
+        "304":
+          description: The thumbnail is unchanged since the ETag sent
+          headers:
+            Cache-Control:
+              description: private, no-cache
+              schema:
+                type: string
+            ETag:
+              description: The drawing's document version, quoted
+              schema:
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Get a plan drawing's thumbnail
   /api/plans/{id}/members:
     get:
       description: The plan's owner first, then its members in the order they were added. Open to the owner and to members. Answers 404 when the caller has no relation to the plan, exactly as when no such plan exists.

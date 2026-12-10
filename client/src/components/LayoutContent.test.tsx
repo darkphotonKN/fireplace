@@ -185,3 +185,38 @@ describe('LayoutContent — home respects the remembered choice (FS-S6WVY R10)',
     expect(localStorage.getItem('sidebar')).toBe('open');
   });
 });
+
+describe('LayoutContent — the Drawing board keeps the chrome (FS-KP5R3 R19)', () => {
+  it('should render /board under the top bar and beside the sidebar, outside the centred column', () => {
+    pathname = '/board';
+
+    const { getByRole, getByTestId, getByText } = render(<LayoutContent>the board</LayoutContent>);
+
+    expect(getByRole('banner')).toBeTruthy();
+    expect(getByTestId('sidebar')).toBeTruthy();
+    expect(getByText('the board').closest('.max-w-7xl')).toBeNull();
+  });
+});
+
+describe('LayoutContent — a plan drawing covers the sidebar (FS-KP5R3 R51)', () => {
+  it('should render it under the top bar, edge to edge, with no sidebar and no offset for one', () => {
+    pathname = '/plan/abc/d/item-1';
+
+    const { getByRole, queryByTestId, getByText } = render(<LayoutContent>the drawing</LayoutContent>);
+
+    expect(getByRole('banner')).toBeTruthy();
+    expect(queryByTestId('sidebar')).toBeNull();
+    expect(getByText('the drawing').closest('.max-w-7xl')).toBeNull();
+    expect(getByText('the drawing').closest('.fp-sidebar-offset')).toBeNull();
+  });
+
+  it('should not point a first-timer at a sidebar it covers', () => {
+    pathname = '/plan/abc/d/item-1';
+
+    render(<LayoutContent>the drawing</LayoutContent>);
+    letTheHintFire();
+
+    expect(toast).not.toHaveBeenCalled();
+    expect(localStorage.getItem('hasSeenSidebarHint')).toBeNull();
+  });
+});

@@ -8,9 +8,9 @@ import (
 	pb "github.com/darkphotonKN/fireplace/common/api/proto/plan"
 	commonconstants "github.com/darkphotonKN/fireplace/common/constants"
 	commongrpc "github.com/darkphotonKN/fireplace/common/grpcerror"
+	"github.com/darkphotonKN/fireplace/services/plan-service/internal/itemrow"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/emptypb"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type Service interface {
@@ -91,7 +91,7 @@ func (h *Handler) CreateItem(ctx context.Context, req *pb.CreateItemRequest) (*p
 	if err != nil {
 		return nil, commongrpc.Fail(ctx, "checklistitem: create", err)
 	}
-	return itemToProto(item), nil
+	return itemrow.ToProto(item), nil
 }
 
 func (h *Handler) GetItem(ctx context.Context, req *pb.GetItemRequest) (*pb.ChecklistItem, error) {
@@ -103,7 +103,7 @@ func (h *Handler) GetItem(ctx context.Context, req *pb.GetItemRequest) (*pb.Chec
 	if err != nil {
 		return nil, commongrpc.Fail(ctx, "checklistitem: get", err)
 	}
-	return itemToProto(item), nil
+	return itemrow.ToProto(item), nil
 }
 
 func (h *Handler) ListItems(ctx context.Context, req *pb.ListItemsRequest) (*pb.ListItemsResponse, error) {
@@ -221,7 +221,7 @@ func (h *Handler) UpdateItem(ctx context.Context, req *pb.UpdateItemRequest) (*p
 	if err != nil {
 		return nil, commongrpc.Fail(ctx, "checklistitem: update", err)
 	}
-	return itemToProto(item), nil
+	return itemrow.ToProto(item), nil
 }
 
 func (h *Handler) ReorderItems(ctx context.Context, req *pb.ReorderItemsRequest) (*pb.ListItemsResponse, error) {
@@ -300,7 +300,7 @@ func (h *Handler) UpdateItemDates(ctx context.Context, req *pb.UpdateItemDatesRe
 	if err != nil {
 		return nil, commongrpc.Fail(ctx, "checklistitem: update dates", err)
 	}
-	return itemToProto(item), nil
+	return itemrow.ToProto(item), nil
 }
 
 func (h *Handler) ArchiveItem(ctx context.Context, req *pb.ArchiveItemRequest) (*pb.ChecklistItem, error) {
@@ -312,7 +312,7 @@ func (h *Handler) ArchiveItem(ctx context.Context, req *pb.ArchiveItemRequest) (
 	if err != nil {
 		return nil, commongrpc.Fail(ctx, "checklistitem: archive", err)
 	}
-	return itemToProto(item), nil
+	return itemrow.ToProto(item), nil
 }
 
 func (h *Handler) DeleteItem(ctx context.Context, req *pb.DeleteItemRequest) (*emptypb.Empty, error) {
@@ -328,71 +328,10 @@ func (h *Handler) DeleteItem(ctx context.Context, req *pb.DeleteItemRequest) (*e
 
 // --- helpers ---
 
-func itemToProto(i *Item) *pb.ChecklistItem {
-	out := &pb.ChecklistItem{
-		Id:          i.ID.String(),
-		PlanId:      i.PlanID.String(),
-		Description: i.Description,
-		Done:        i.Done,
-		Sequence:    fmtSequence(i.Sequence),
-		Type:        i.Type,
-		Scope:       i.Scope,
-		Archived:    i.Archived,
-		CreatedAt:   timestamppb.New(i.CreatedAt),
-		UpdatedAt:   timestamppb.New(i.UpdatedAt),
-		Intention:   i.Intention,
-		Summary:     i.Summary,
-	}
-	if i.ParentID != nil {
-		s := i.ParentID.String()
-		out.ParentId = &s
-	}
-	if i.StartDate != nil {
-		out.StartDate = timestamppb.New(*i.StartDate)
-	}
-	if i.DueDate != nil {
-		out.DueDate = timestamppb.New(*i.DueDate)
-	}
-	return out
-}
-
 func itemListToProto(items []*Item) *pb.ListItemsResponse {
 	out := make([]*pb.ChecklistItem, 0, len(items))
 	for _, i := range items {
-		out = append(out, itemToProto(i))
+		out = append(out, itemrow.ToProto(i))
 	}
 	return &pb.ListItemsResponse{Items: out}
-}
-
-// fmtSequence converts the int sequence to a string for the proto field. The
-// monolith stored sequences as ints in the DB; the proto is a string so the
-// client can carry alphanumeric ordering keys in the future without breaking.
-func fmtSequence(seq int) string {
-	if seq == 0 {
-		return ""
-	}
-	return itoa(seq)
-}
-
-func itoa(i int) string {
-	if i == 0 {
-		return "0"
-	}
-	neg := false
-	if i < 0 {
-		neg = true
-		i = -i
-	}
-	var b [20]byte
-	idx := len(b)
-	for i > 0 {
-		idx--
-		b[idx] = byte('0' + i%10)
-		i /= 10
-	}
-	if neg {
-		idx--
-		b[idx] = '-'
-	}
-	return string(b[idx:])
 }

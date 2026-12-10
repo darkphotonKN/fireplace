@@ -3,28 +3,14 @@ package checklistitem
 import (
 	"time"
 
+	"github.com/darkphotonKN/fireplace/services/plan-service/internal/itemrow"
 	"github.com/darkphotonKN/fireplace/services/plan-service/internal/itemtype"
 	"github.com/google/uuid"
 )
 
-// Item mirrors the checklist_items table.
-type Item struct {
-	ID          uuid.UUID  `db:"id" json:"id"`
-	PlanID      uuid.UUID  `db:"plan_id" json:"plan_id"`
-	Description string     `db:"description" json:"description"`
-	Done        bool       `db:"done" json:"done"`
-	Sequence    int        `db:"sequence" json:"sequence"`
-	Type        string     `db:"type" json:"type"`
-	ParentID    *uuid.UUID `db:"parent_id" json:"parent_id,omitempty"`
-	StartDate   *time.Time `db:"start_date" json:"start_date,omitempty"`
-	DueDate     *time.Time `db:"due_date" json:"due_date,omitempty"`
-	Intention   *string    `db:"intention" json:"intention,omitempty"`
-	Summary     *string    `db:"summary" json:"summary,omitempty"`
-	Scope       string     `db:"scope" json:"scope"`
-	Archived    bool       `db:"archived" json:"archived"`
-	CreatedAt   time.Time  `db:"created_at" json:"created_at"`
-	UpdatedAt   time.Time  `db:"updated_at" json:"updated_at"`
-}
+// Item mirrors the checklist_items table. Its wire form, shared with every
+// package that answers an item, is itemrow.ToProto.
+type Item = itemrow.Item
 
 // String constants ported from monolith internal/constants/checklistitems.go.
 const (
@@ -34,6 +20,7 @@ const (
 	UpcomingMonth = "month"
 	TypeTask      = itemtype.Task
 	TypeNote      = itemtype.Note
+	TypeDrawing   = itemtype.Drawing
 
 	// MaxIntentionChars bounds an item's intention, counted in characters
 	// (runes), not bytes. The column's CHECK holds the same limit.

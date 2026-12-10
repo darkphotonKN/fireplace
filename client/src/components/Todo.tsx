@@ -18,12 +18,23 @@ import {
 import { onPlanItemsChanged } from '@/lib/planItemsChanged';
 import {
   applyOrder,
-  canMove,
   moveOneStep,
   moveOnto,
   siblingsOf,
   type MoveDirection,
 } from '@/lib/reorder';
+import {
+  moveDrawingOnto,
+  moveDrawingStep,
+  moveRowOnto,
+  moveRowStep,
+  placeAfterRow,
+  planRows,
+} from '@/lib/marginOrder';
+import { besidePhrase, marginRows } from '@/lib/margin';
+import { clippedItemIn, useBoardLink } from '@/lib/useBoardLink';
+import { DrawingRowText, drawingSpotId, FROM_YOUR_BOARD } from '@/components/DrawingTile';
+import { MARGIN_DROP_PREFIX, useWideEnough } from '@/components/PlanMargin';
 import {
   DndContext,
   KeyboardSensor,
@@ -65,18 +76,19 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import {
+  type ChecklistGroup,
   collapsedCount,
   findAddBarTarget,
   groupChecklistItems,
   resolveAddBarTarget,
   visibleRows,
 } from '@/lib/nesting';
-import { clampPage, pageCount, pageOfItem, pageSlice, PAGE_SIZE } from '@/lib/paging';
+import { pagesOf, PAGE_SIZE } from '@/lib/paging';
 import ChecklistGrid from '@/components/ChecklistGrid';
 import MilestoneStrip from '@/components/MilestoneStrip';
 import MilestoneComposer from '@/components/MilestoneComposer';
-import { readMilestones } from '@/lib/milestones';
-import { MATCH_WASH, searchGroups } from '@/lib/itemSearch';
+import { isTask, readMilestones } from '@/lib/milestones';
+import { MATCH_WASH, searchRows } from '@/lib/itemSearch';
 import ItemActions from '@/components/ItemActions';
 import { ItemSearchBox } from '@/components/ItemSearchBox';
 import ItemDateChip from '@/components/ItemDateChip';
@@ -158,11 +170,24 @@ interface TodoProps {
    * `fixedTaskType="longterm"` still type-checks.
    */
   fixedTaskType?: 'longterm';
-  /** Surfaces the All | Notes | Checklist filter tabs over the list (longterm only). */
+  /** Surfaces the All | Notes | Checklist | Drawings filter tabs over the list (longterm only). */
   enableTypeFilter?: boolean;
 }
 
-type ListTypeFilter = 'all' | 'note' | 'task';
+type ListTypeFilter = 'all' | 'note' | 'task' | 'drawing';
+
+const isDrawing = (item: { type?: string | null }) => item.type === 'drawing';
+
+/** The 1-based page holding an item, heading a group or inside one, or null. */
+function pageHolding(pages: readonly ChecklistGroup[][], id: string): number | null {
+  const index = pages.findIndex((p) =>
+    p.some((g) => g.item.id === id || g.children.some((c) => c.id === id))
+  );
+  return index === -1 ? null : index + 1;
+}
+
+// How long a drawing arrived at by `#drawing-<id>` stays highlighted (FS-KP5R3 G32).
+const ARRIVAL_HIGHLIGHT_MS = 2000;
 
 export default function Todo({
   enableTypeFilter = false,
@@ -203,7 +228,7 @@ export default function Todo({
   // component is reshaped (the archived list is driven by showArchived).
   const taskType = 'longterm' as 'longterm' | 'archived';
 
-  // Filter tab for All | Notes | Checklist (only used when enableTypeFilter).
+  // Filter tab for All | Notes | Checklist | Drawings (only used when enableTypeFilter).
   const [listTypeFilter, setListTypeFilter] = useState<ListTypeFilter>('all');
 
   // The Items search (FS-MKX8V). Component state only, never stored anywhere
@@ -699,8 +724,6 @@ export default function Todo({
     }
   };
 
-  console.log('@Debug todos:', todos);
-
   // Delete a todo.
   //
   // Through the API layer like every other mutation (I-0058): the generated
@@ -752,11 +775,11 @@ export default function Todo({
     }
   };
 
-  // Flip type between 'task' and 'note'.
+  // Flip type between 'task' and 'note'. A drawing has no flip (FS-KP5R3 D12).
   // Switching to 'note' optimistically clears `done` (backend enforces the same).
   const toggleTodoType = async (id: string) => {
     const todo = todos?.find((t) => t.id === id);
-    if (!todo) return;
+    if (!todo || todo.type === 'drawing') return;
     const currentType = todo.type ?? 'task';
     const nextType = currentType === 'task' ? 'note' : 'task';
     const previous = { type: currentType, done: todo.done };
@@ -793,14 +816,31 @@ export default function Todo({
     }
   };
 
-  // Apply the active type filter (used by the longterm "All | Notes | Checklist"
-  // tab strip). For archived, this is a no-op.
+  // Apply the active type filter (used by the longterm "All | Notes |
+  // Checklist | Drawings" tab strip). For archived, this is a no-op. Drawings
+  // are read like any item (FS-KP5R3 R59): All shows them beside the item
+  // they follow, Drawings shows only them, Notes and Checklist none.
+  const isAll = !enableTypeFilter || taskType !== 'longterm' || listTypeFilter === 'all';
   const filteredTodos = useMemo(() => {
-    if (!todos) return [];
-    if (!enableTypeFilter || taskType !== 'longterm') return todos;
-    if (listTypeFilter === 'all') return todos;
-    return todos.filter((t) => (t.type ?? 'task') === listTypeFilter);
-  }, [todos, enableTypeFilter, listTypeFilter, taskType]);
+    if (isAll) return todos ?? [];
+    return (todos ?? []).filter((t) => (t.type ?? 'task') === listTypeFilter);
+  }, [todos, isAll, listTypeFilter]);
+
+  // The viewer's own clipped copy, if it is in this plan: the only drawing
+  // that wears the clip (FS-KP5R3 G31, R75).
+  const clippedId = clippedItemIn(useBoardLink(), planId);
+
+  // Where each drawing sits, in the words a caption uses: "beside ‹item›", or
+  // the lead row's (G25). Read off the whole plan, not this page or filter.
+  const besideOf = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const row of marginRows(todos ?? [])) {
+      const phrase = besidePhrase(row.item ? { kind: 'item', item: row.item } : { kind: 'lead' });
+      for (const d of row.drawings) out.set(d.id, phrase);
+    }
+    return out;
+  }, [todos]);
+  const drawingCount = useMemo(() => (todos ?? []).filter(isDrawing).length, [todos]);
 
   // What the type filter is letting through. A move steps between these, so
   // "one place" means one place as the user sees it — stepping through the
@@ -808,6 +848,12 @@ export default function Todo({
   // request carries is still the whole set.
   const visibleIds = useMemo(
     () => new Set(filteredTodos.map((t) => t.id)),
+    [filteredTodos]
+  );
+  // The visible milestones and notes: the rows a row's move steps among and
+  // is counted in, its drawings riding with it (FS-KP5R3 G28).
+  const visibleRowIds = useMemo(
+    () => new Set(filteredTodos.filter((t) => !isDrawing(t)).map((t) => t.id)),
     [filteredTodos]
   );
 
@@ -840,10 +886,24 @@ export default function Todo({
   // hands rowGroups back untouched.
   const searchedQuery = query.trim();
   const isSearching = searchedQuery !== '';
-  const { groups: searchedGroups, matchedIds } = useMemo(
-    () => searchGroups(rowGroups, query, itemName),
-    [rowGroups, query]
+  // Under All, the unit is the plan's row: an item with the drawings beside
+  // it, so a drawing's match shows its neighbour too (FS-KP5R3 G30) and a
+  // page never splits them (G27). Under a type filter each group is its own.
+  const planRowsShown = useMemo(
+    () => (isAll ? planRows(rowGroups) : rowGroups.map((g) => [g])),
+    [isAll, rowGroups]
   );
+  const { rows: searchedRows, matchedIds } = useMemo(
+    () =>
+      searchRows<ChecklistGroup[], ChecklistItem>(
+        planRowsShown,
+        query,
+        (row) => row.flatMap((g) => [g.item, ...g.children]),
+        itemName
+      ),
+    [planRowsShown, query]
+  );
+  const searchedGroups = useMemo(() => searchedRows.flat(), [searchedRows]);
 
   // Render order: each top-level row followed by its children.
   const orderedRows = useMemo(
@@ -872,18 +932,33 @@ export default function Todo({
   // under nothing (R46). Empty means the whole list, as the strip reads it,
   // so a list the filter has emptied keeps its filter-empty text (R47); and
   // under Notes the composer makes notes, so the notes-empty text stays too.
+  // A plan of only drawings shows them in its lead row, so it isn't empty.
   const invitesFirstMilestone =
-    isGrid && !todos?.length && !(enableTypeFilter && listTypeFilter === 'note');
+    isGrid &&
+    !todos.length &&
+    !(enableTypeFilter && listTypeFilter === 'note');
   const pageSize = isGrid ? GRID_PAGE_SIZE : PAGE_SIZE;
 
-  // Cut from the searched groups, so what is paged is what is shown (FS-MKX8V
-  // R15); with no query they are rowGroups.
-  const totalPages = pageCount(searchedGroups.length, pageSize);
-  const currentPage = clampPage(page, searchedGroups.length, pageSize);
-  const pagedGroups = useMemo(
-    () => pageSlice(searchedGroups, currentPage, pageSize),
-    [searchedGroups, currentPage, pageSize]
+  // Cut from the searched rows, so what is paged is what is shown (FS-MKX8V
+  // R15); with no query they are every row. Under All only milestones and
+  // notes count: a drawing rides on its row's page, the lead row on page 1
+  // (FS-KP5R3 G27). Under Drawings, the drawings are what is paged.
+  // Each page keeps its rows, so the margin reading draws the rows the search
+  // and the pages left, in their order, rather than cutting them again (G25, G30).
+  const rowPages = useMemo(
+    () =>
+      pagesOf(
+        searchedRows,
+        pageSize,
+        isAll ? (row) => !isDrawing(row[0].item) : undefined
+      ),
+    [searchedRows, pageSize, isAll]
   );
+  const pages = useMemo(() => rowPages.map((p) => p.flat()), [rowPages]);
+  const totalPages = pages.length;
+  const currentPage = Math.min(Math.max(page, 1), totalPages);
+  const pagedRows = rowPages[currentPage - 1];
+  const pagedGroups = pages[currentPage - 1];
 
   // Keep the state honest once clamped, or a page the list has grown back into
   // would resurrect the moment the items return.
@@ -911,10 +986,10 @@ export default function Todo({
   // current filter hides has no page to go to, and nothing moves.
   useEffect(() => {
     if (!pendingJumpId) return;
-    const landed = pageOfItem(searchedGroups, pendingJumpId, pageSize);
+    const landed = pageHolding(pages, pendingJumpId);
     if (landed) setPage(landed);
     setPendingJumpId(null);
-  }, [pendingJumpId, searchedGroups, pageSize]);
+  }, [pendingJumpId, pages]);
 
   // The add bar's target while nested, re-checked on every render so it drops
   // out once the parent is archived, converted, outdented or filtered out.
@@ -993,6 +1068,57 @@ export default function Todo({
   const drawnCollapsedIds = isSearching ? NO_IDS : collapsedIds;
   // A query that matches nothing: the empty state shows, the drawings hide.
   const nothingMatched = isSearching && searchedGroups.length === 0;
+
+  // The margin reading (FS-KP5R3 R67, G26): the All filter, the grid, an item
+  // area at least ~900px wide (its own width, not the viewport's) and a
+  // drawing on this page. Anything else is today's card grid, a drawing
+  // woven in as a tile after the item it follows (R72).
+  const [listArea, setListArea] = useState<HTMLDivElement | null>(null);
+  const wideArea = useWideEnough(listArea);
+  const showsMargin = isGrid && isAll && wideArea && pagedGroups.some((g) => isDrawing(g.item));
+
+  // Arriving at `/plan/<planId>#drawing-<itemId>` (G32): the page holding it,
+  // scrolled into view, briefly highlighted. An id that isn't one of this
+  // plan's drawings, or one the search or a type filter hides (no page holds
+  // it), leaves the plan where it is: arriving would light it up later with
+  // no scroll.
+  const [spotId, setSpotId] = useState<string | null>(null);
+  const [arrivedId, setArrivedId] = useState<string | null>(null);
+  // The arrival scrolled to, so it scrolls once however often the page redraws.
+  const [scrolledId, setScrolledId] = useState<string | null>(null);
+  useEffect(() => {
+    const read = () => {
+      const match = window.location.hash.match(/^#drawing-(.+)$/);
+      setSpotId(match ? decodeURIComponent(match[1]) : null);
+    };
+    read();
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, []);
+  useEffect(() => {
+    if (!spotId || loading) return;
+    setSpotId(null);
+    if (!todos.some((t) => t.id === spotId && isDrawing(t))) return;
+    if (pageHolding(pages, spotId) === null) return;
+    setScrolledId(null);
+    setPendingJumpId(spotId);
+    setArrivedId(spotId);
+  }, [spotId, loading, todos, pages]);
+  // Scrolled once it is drawn, which may be a page change later.
+  useEffect(() => {
+    if (!arrivedId || scrolledId === arrivedId) return;
+    const el = document.getElementById(drawingSpotId(arrivedId));
+    if (!el) return;
+    setScrolledId(arrivedId);
+    el.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  }, [arrivedId, scrolledId, currentPage, showsMargin]);
+  // The highlight fades a fixed while after the scroll, apart from the redraws above: a page or
+  // reading that changes mid-highlight must not keep it on.
+  useEffect(() => {
+    if (!arrivedId || scrolledId !== arrivedId) return;
+    const fade = setTimeout(() => setArrivedId(null), ARRIVAL_HIGHLIGHT_MS);
+    return () => clearTimeout(fade);
+  }, [arrivedId, scrolledId]);
 
   // What the list draws: this page's rows minus the children of collapsed
   // parents. Everything else — counts, the rail, collapse — stays over the
@@ -1143,7 +1269,8 @@ export default function Todo({
    * Every order reaching here is already the WHOLE set — the panel's step and
    * the drag both compute it over `todos`, never over the rows on screen,
    * because the type filter hides siblings without removing them and a set
-   * sent short of them is not a permutation of itself (R7.2).
+   * sent short of them is not a permutation of itself (R7.2). Only the move
+   * announcement reads the visible rows.
    *
    * The screen changes before the request is sent (R9.1). If the write fails
    * the set goes back to the order it had and a toast says so, because a
@@ -1157,10 +1284,16 @@ export default function Todo({
     const before = siblingsOf(todos, id).map((s) => s.id);
 
     setTodos((prev) => applyOrder(prev, ids));
+    // The reading is of what is on screen, though the request carries the
+    // whole set: a sibling the type filter hides is not a place anyone can
+    // hear counted (FS-KP5R3 R57). A row is counted among the rows, its
+    // drawings riding with it; a drawing among everything shown (G28).
+    const counted = movesAsRow(id) ? visibleRowIds : visibleIds;
+    const shown = ids.filter((s) => counted.has(s));
     setMoveAnnouncement(
       `${item?.description ?? 'Item'} moved to position ${
-        ids.indexOf(id) + 1
-      } of ${ids.length}`
+        shown.indexOf(id) + 1
+      } of ${shown.length}`
     );
 
     try {
@@ -1182,9 +1315,30 @@ export default function Todo({
     }
   };
 
+  /**
+   * Whether `id` moves as a row: a top-level milestone or note, carrying the
+   * drawings that follow it so they stay beside it (FS-KP5R3 G28). A drawing
+   * moves alone (`movesAlone`); a step moves within its parent.
+   */
+  const movesAsRow = (id: string) => {
+    const self = todos.find((t) => t.id === id);
+    return !!self && !self.parentId && !isDrawing(self);
+  };
+
+  /** Whether `id` is a drawing: it moves alone, only its own place changing (G28). */
+  const movesAlone = (id: string) => todos.some((t) => t.id === id && isDrawing(t));
+
+  /** The whole set's order after one step, or null at an end (R6.1, G28). */
+  const stepOrder = (id: string, direction: MoveDirection) =>
+    movesAsRow(id)
+      ? moveRowStep(todos, id, direction, visibleIds)
+      : movesAlone(id)
+        ? moveDrawingStep(todos, id, direction, visibleIds)
+        : moveOneStep(todos, id, direction, visibleIds);
+
   /** One place within the sibling set, from the actions panel (R6.1). */
   const moveItem = (id: string, direction: MoveDirection) => {
-    const ids = moveOneStep(todos, id, direction, visibleIds);
+    const ids = stepOrder(id, direction);
     // An end of the set, or a set of one: there is no new order to write.
     if (!ids) return;
     void commitOrder(id, ids);
@@ -1203,9 +1357,20 @@ export default function Todo({
    */
   const dropItem = ({ active, over }: DragEndEvent) => {
     if (!over) return;
-    const ids = moveOnto(todos, String(active.id), String(over.id), visibleIds);
+    const id = String(active.id);
+    const overId = String(over.id);
+    // A drawing dropped into a margin with no drawing yet goes first in it,
+    // right after that row's item; a row dropped anywhere in a row lands in
+    // its place, drawings and all (FS-KP5R3 G28).
+    const ids = overId.startsWith(MARGIN_DROP_PREFIX)
+      ? placeAfterRow(todos, id, overId.slice(MARGIN_DROP_PREFIX.length))
+      : movesAsRow(id)
+        ? moveRowOnto(todos, id, overId, visibleIds)
+        : movesAlone(id)
+          ? moveDrawingOnto(todos, id, overId, visibleIds)
+          : moveOnto(todos, id, overId, visibleIds);
     if (!ids) return;
-    void commitOrder(String(active.id), ids);
+    void commitOrder(id, ids);
   };
 
   /**
@@ -1216,8 +1381,8 @@ export default function Todo({
    * happens to be on screen (R6.2, R7.2).
    */
   const roomToMove = (id: string) => ({
-    up: canMove(todos, id, 'up', visibleIds),
-    down: canMove(todos, id, 'down', visibleIds),
+    up: stepOrder(id, 'up') !== null,
+    down: stepOrder(id, 'down') !== null,
   });
 
   /**
@@ -1256,10 +1421,13 @@ export default function Todo({
   const indentTodo = async (id: string) => {
     const idx = orderedRows.findIndex((t) => t.id === id);
     if (idx <= 0) return; // first row, nothing above
+    // A drawing is never nested, nor anything under one (FS-KP5R3 R43): its
+    // row's indent is display only, so the walk passes over drawings.
+    if (isDrawing(orderedRows[idx])) return;
     // Walk up to find the nearest top-level row
     let above: ChecklistItem | null = null;
     for (let i = idx - 1; i >= 0; i--) {
-      if (!orderedRows[i].parentId) {
+      if (!orderedRows[i].parentId && !isDrawing(orderedRows[i])) {
         above = orderedRows[i];
         break;
       }
@@ -1466,6 +1634,7 @@ export default function Todo({
                     ['all', 'All'],
                     ['note', 'Notes'],
                     ['task', 'Checklist'],
+                    ['drawing', 'Drawings'],
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -1475,7 +1644,8 @@ export default function Todo({
                       // (R19, R20). Only on the click that changes the
                       // filter, so the type icon still wins afterwards —
                       // re-choosing the tab you are on changes nothing (R21).
-                      if (value !== 'all' && value !== listTypeFilter)
+                      // Nothing makes a drawing here, so Drawings leaves it.
+                      if ((value === 'note' || value === 'task') && value !== listTypeFilter)
                         setNewTodoType(value);
                       setListTypeFilter(value);
                     }}
@@ -1487,6 +1657,10 @@ export default function Todo({
                     aria-pressed={listTypeFilter === value}
                   >
                     {label}
+                    {/* How many drawings the plan has (FS-KP5R3 R70). */}
+                    {value === 'drawing' && (
+                      <span className="text-xs tabular-nums opacity-70"> {drawingCount}</span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1710,6 +1884,7 @@ export default function Todo({
               the content by the 2px a traced card's ring draws outside its
               edge — without it the edge cards lose their outer side. */}
           <div
+            ref={setListArea}
             data-list-area
             className={cn(
               'flex flex-col space-y-4',
@@ -1739,6 +1914,8 @@ export default function Todo({
               <p className="text-muted-foreground text-base">
                 {enableTypeFilter && taskType === 'longterm' && listTypeFilter === 'note'
                   ? 'No notes yet.'
+                  : enableTypeFilter && taskType === 'longterm' && listTypeFilter === 'drawing'
+                  ? 'No drawings yet.'
                   : enableTypeFilter && taskType === 'longterm' && listTypeFilter === 'task'
                   ? 'No tasks yet.'
                   : taskType === 'longterm'
@@ -1802,6 +1979,16 @@ export default function Todo({
                 onDuplicate={duplicateTodo}
                 matchedIds={matchedIds}
                 searching={isSearching}
+                drawings={{
+                  planId,
+                  clippedId,
+                  captionOf:
+                    listTypeFilter === 'drawing' && !isAll
+                      ? (id) => besideOf.get(id) ?? null
+                      : undefined,
+                  highlightedId: arrivedId,
+                }}
+                margin={showsMargin ? pagedRows : undefined}
               />
             </div>
           ) : (
@@ -1839,8 +2026,17 @@ export default function Todo({
                   // indent/outdent, so keyboard focus must show — but a mouse
                   // click on the row, its chevron or a hover action should not
                   // leave a ring drawn around the whole row.
+                  // A drawing's row is indented under the item it follows,
+                  // display only (FS-KP5R3 R71), and is `#drawing-<id>`'s
+                  // target (G32).
+                  id={isDrawing(todo) ? drawingSpotId(todo.id) : undefined}
                   className={`relative flex items-center justify-between group group/row transition-all duration-200 outline-none focus-visible:ring-1 focus-visible:ring-primary/30 rounded pt-4 first:pt-0 ${
-                    guideRail.get(todo.id) === 'child' ? 'ml-6' : ''
+                    guideRail.get(todo.id) === 'child' ||
+                    (isDrawing(todo) && isAll)
+                      ? 'ml-6'
+                      : ''
+                  } ${
+                    arrivedId === todo.id ? 'ring-2 ring-primary/60' : ''
                   } ${
                     todo.parentId && revealedIds.current.has(todo.parentId)
                       ? 'animate-groupReveal'
@@ -1943,22 +2139,50 @@ export default function Todo({
                         </button>
                       </div>
                     </div>
+                  ) : isDrawing(todo) ? (
+                    // A drawing's row (R70, R71): its icon and title, what
+                    // trails it, its grip and its own menu (R58). No
+                    // thumbnail, so none is fetched.
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <DrawingRowText
+                        planId={planId}
+                        item={todo}
+                        trail={[
+                          ...(isAll ? [] : [besideOf.get(todo.id) ?? '']),
+                          ...(clippedId === todo.id ? [FROM_YOUR_BOARD] : []),
+                        ].filter(Boolean)}
+                      />
+                      {handle && (
+                        <span className="self-center" onClick={(e) => e.stopPropagation()}>
+                          {handle}
+                        </span>
+                      )}
+                      <span className="self-center" onClick={(e) => e.stopPropagation()}>
+                        <ItemActions
+                          item={todo}
+                          onEdit={() => startEditing(todo)}
+                          onArchive={() => archiveTodo(todo.id)}
+                          onDelete={() => deleteTodo(todo.id)}
+                          {...moveProps(todo.id)}
+                        />
+                      </span>
+                    </div>
                   ) : (
                     <>
                       <div
                         className="flex min-w-0 items-center space-x-3 flex-1"
                         onClick={
-                          (todo.type ?? 'task') === 'task'
+                          isTask(todo)
                             ? () => toggleTodo(todo.id)
                             : undefined
                         }
                         style={{
                           cursor:
-                            (todo.type ?? 'task') === 'task' ? 'pointer' : 'default',
+                            isTask(todo) ? 'pointer' : 'default',
                         }}
                       >
                         <div className="flex min-w-0 flex-1 items-center space-x-2">
-                          {(todo.type ?? 'task') === 'task' && (
+                          {isTask(todo) && (
                             <input
                               type="checkbox"
                               checked={todo.done}

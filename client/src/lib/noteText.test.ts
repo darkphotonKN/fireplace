@@ -52,9 +52,10 @@ describe('itemName', () => {
     expect(itemName({ type: 'note', description: 'Body\nmore', summary: 'Gist' })).toBe('Gist');
   });
 
-  it('should name a task by its description, as before', () => {
+  it('should name a task, and a drawing, by its description (FS-KP5R3 R44)', () => {
     expect(itemName({ type: 'task', description: 'Book flights' })).toBe('Book flights');
     expect(itemName({ description: 'Untyped' })).toBe('Untyped');
+    expect(itemName({ type: 'drawing', description: 'Floor plan\nv2' })).toBe('Floor plan\nv2');
   });
 });
 

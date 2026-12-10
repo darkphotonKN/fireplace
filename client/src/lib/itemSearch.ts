@@ -79,44 +79,35 @@ export function matchName(query: string, name: string): MatchKind | null {
   return matchNormalised(normaliseQuery(query), name);
 }
 
-/** A top-level item with its children, as the list and the grid group them. */
-export interface SearchGroup<T> {
-  item: T;
-  children: T[];
-}
-
-export interface GroupSearch<T> {
-  /** The groups to show, exact-tier then fuzzy-tier, plan order within each (R9, R10). */
-  groups: SearchGroup<T>[];
-  /** Every item, top-level or child, that matched (R11). */
-  matchedIds: ReadonlySet<string>;
-}
-
 /**
- * The groups a query leaves (R9, R10): a group shows, whole, when its item or
- * any child matches; a group holding an exact match comes before one holding
- * only fuzzy ones. No query hands the groups back as they came.
+ * The rows a query leaves (R9, R10), over whatever a row holds: a row shows
+ * whole when any of its items matches, a row holding an exact match before one
+ * holding only fuzzy ones, plan order within each, and only the matching items
+ * are washed (R11). No query hands the rows back as they came. A row is a
+ * top-level item with its children, or under the margin reading that and the
+ * drawings beside it (FS-KP5R3 G30).
  */
-export function searchGroups<T extends { id: string }>(
-  groups: SearchGroup<T>[],
+export function searchRows<R, T extends { id: string }>(
+  rows: R[],
   query: string,
+  itemsOf: (row: R) => readonly T[],
   nameOf: (item: T) => string
-): GroupSearch<T> {
+): { rows: R[]; matchedIds: ReadonlySet<string> } {
   const matchedIds = new Set<string>();
   const q = normaliseQuery(query);
-  if (!q) return { groups, matchedIds };
-  const exact: SearchGroup<T>[] = [];
-  const fuzzy: SearchGroup<T>[] = [];
-  for (const g of groups) {
+  if (!q) return { rows, matchedIds };
+  const exact: R[] = [];
+  const fuzzy: R[] = [];
+  for (const row of rows) {
     let best: MatchKind | null = null;
-    for (const it of [g.item, ...g.children]) {
+    for (const it of itemsOf(row)) {
       const kind = matchNormalised(q, nameOf(it));
       if (!kind) continue;
       matchedIds.add(it.id);
       if (kind === 'exact' || !best) best = kind;
     }
-    if (best === 'exact') exact.push(g);
-    else if (best === 'fuzzy') fuzzy.push(g);
+    if (best === 'exact') exact.push(row);
+    else if (best === 'fuzzy') fuzzy.push(row);
   }
-  return { groups: [...exact, ...fuzzy], matchedIds };
+  return { rows: [...exact, ...fuzzy], matchedIds };
 }

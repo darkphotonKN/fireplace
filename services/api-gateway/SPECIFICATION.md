@@ -54,6 +54,11 @@ The api-gateway is the **only HTTP surface** in the Fireplace platform — the e
 
 - [x] Shared scratchpad per plan → FS-7VZMC
 
+## Drawings
+
+- [x] Drawing board stored per account → FS-KP5R3
+- [x] Plan drawings and saving the board into a plan → FS-KP5R3
+
 <!--
 LEGACY BELOW: every section from here down predates the thin format and still carries
 FS-level detail inline. Per migrate-only-what-you-touch, they are left as found rather

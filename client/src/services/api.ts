@@ -8,6 +8,7 @@ import {
   updateChecklistDates as updateDates,
   reorderChecklists as reorderItems,
   type ChecklistItem as ApiChecklistItem,
+  type ItemType,
 } from "@/api/checklists";
 import { sessionFetchOrThrow } from "@/api/session";
 import { config } from "@/config/environment";
@@ -33,7 +34,9 @@ export const scope = {
 } as const;
 export type ScopeEnum = (typeof scope)[keyof typeof scope];
 
-export type ChecklistItemType = "task" | "note";
+/** What an item may be. A drawing is read here but never created, retyped or
+ *  filtered for through the item routes (FS-KP5R3 R47): those take ItemType. */
+export type ChecklistItemType = "task" | "note" | "drawing";
 
 export interface ChecklistItem {
   id: string;
@@ -118,7 +121,7 @@ export interface UpdateChecklistItemRequest {
   description?: string;
   done?: boolean;
   scope?: ScopeEnum;
-  type?: ChecklistItemType;
+  type?: ItemType;
   /** Omit to leave parent_id alone; null to outdent; UUID to indent. */
   parentId?: string | null;
   /** Omit to leave it alone; the server trims it, and empty clears it. */
@@ -219,7 +222,7 @@ export const fetchChecklist = async (
   planId: string,
   scope: "daily" | "longterm" = "daily",
   _archived: boolean = false,
-  type?: ChecklistItemType,
+  type?: ItemType,
 ): Promise<ApiChecklistItem[]> => listChecklists(planId, scope, type);
 
 export const fetchArchivedChecklist = async (
@@ -231,7 +234,7 @@ export const createChecklistItem = async (
   description: string,
   planId: string,
   scope: "daily" | "longterm" = "daily",
-  opts?: { type?: ChecklistItemType; parentId?: string | null },
+  opts?: { type?: ItemType; parentId?: string | null },
 ): Promise<ApiChecklistItem> =>
   createItem(planId, {
     description,

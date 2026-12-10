@@ -212,7 +212,9 @@ func RegisterChecklistOperations(api huma.API, c ChecklistsClient, access *Acces
 			"plan-service defaults them to longterm and task. Parent nesting is validated " +
 			"downstream — a parent must be a top-level item in the same plan. The daily " +
 			"scope is retired: `scope: daily` is well-formed but refused with 400 " +
-			"DAILY_SCOPE_RETIRED.",
+			"DAILY_SCOPE_RETIRED. `type` is task or note: a drawing is never created through " +
+			"this route. A `parentId` naming a drawing is refused with 400 " +
+			"ITEM_IS_A_DRAWING.",
 		Errors: writeErrs,
 	}, func(ctx context.Context, in *CreateChecklistInput) (*ChecklistOutput, error) {
 		userID, err := authorize(ctx, "create checklist item", in.PlanID)
@@ -271,6 +273,11 @@ func RegisterChecklistOperations(api huma.API, c ChecklistsClient, access *Acces
 			"Setting `type: task` on a note clears its summary in the same update. " +
 			"Setting `type: task` on a note that has comments is refused with 400 " +
 			"NOTE_HAS_COMMENTS and changes nothing. " +
+			"A drawing is never done, nested or retyped: `done: true`, a non-null `parentId` " +
+			"or a type change on a drawing, or a `parentId` naming a drawing, is refused " +
+			"with 400 ITEM_IS_A_DRAWING and changes nothing. `type: drawing` is never " +
+			"accepted here: it is 400 VALIDATION_FAILED on any item. Renaming and archiving " +
+			"a drawing work. " +
 			"Conversion, re-parenting and the intention and summary rules are " +
 			"enforced downstream. The daily scope is retired: `scope: daily` is well-formed " +
 			"but refused with 400 DAILY_SCOPE_RETIRED.",
@@ -298,7 +305,8 @@ func RegisterChecklistOperations(api huma.API, c ChecklistsClient, access *Acces
 			"its non-archived children, in their order. The copy is placed directly after " +
 			"the source in its sibling set, and everything is written in one transaction. " +
 			"Returns the created items: the copy first, then its copied children. An " +
-			"archived source is refused with 400.",
+			"archived source is refused with 400. A drawing is never duplicated: 400 " +
+			"ITEM_IS_A_DRAWING.",
 		Errors: writeErrs,
 	}, func(ctx context.Context, in *ChecklistItemInput) (*ChecklistListOutput, error) {
 		userID, err := authorize(ctx, "duplicate checklist item", in.PlanID)
@@ -319,7 +327,8 @@ func RegisterChecklistOperations(api huma.API, c ChecklistsClient, access *Acces
 		Summary: "Set or clear a checklist item's dates",
 		Description: "Both dates are three-state: send \"YYYY-MM-DD\" to set, null to clear, " +
 			"or omit to leave unchanged. When both are present, startDate must be on or before " +
-			"dueDate — enforced downstream, not by this schema.",
+			"dueDate — enforced downstream, not by this schema. A drawing is never dated: " +
+			"setting either date on one is refused with 400 ITEM_IS_A_DRAWING.",
 		Errors: writeErrs,
 	}, func(ctx context.Context, in *UpdateDatesInput) (*ChecklistOutput, error) {
 		userID, err := authorize(ctx, "update checklist dates", in.PlanID)

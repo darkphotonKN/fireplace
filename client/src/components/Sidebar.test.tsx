@@ -59,6 +59,17 @@ describe('Sidebar', () => {
       );
     });
 
+    it('should hold the Plans heading as the link to the overview (FS-3YT0H R8)', async () => {
+      pathname = '/myplans';
+      renderDock();
+      await screen.findByRole('link', { name: /My garden/ });
+
+      const panel = screen.getByRole('complementary', { name: 'Plans panel' });
+      const heading = within(panel).getByRole('link', { name: 'Plans, all plans' });
+      expect(heading).toHaveAttribute('href', '/myplans');
+      expect(heading).toHaveAttribute('aria-current', 'page');
+    });
+
     it('should start on All, first of three, listing every plan in API order', async () => {
       listPlans.mockResolvedValue([
         { id: 'l', name: 'A course', planType: 'learning' },
@@ -189,8 +200,9 @@ describe('Sidebar', () => {
 
     const renderHidden = async () => {
       isCollapsed = true;
-      renderDock();
+      const view = renderDock();
       await act(async () => {}); // let the plan list settle
+      return view;
     };
 
     beforeEach(() => {
@@ -293,6 +305,133 @@ describe('Sidebar', () => {
 
       expect(panel()).toHaveAttribute('inert');
       expect(screen.getByRole('button', { name: 'Show plans panel' })).toHaveFocus();
+    });
+
+    describe('on /board, where the rail stays and the panel floats (FS-3YT0H R19)', () => {
+      // The board always paints the rail, so the dock reads as hidden there.
+      const renderBoard = async () => {
+        pathname = '/board';
+        return renderHidden();
+      };
+      const toggle = () => screen.getByRole('button', { name: /plans panel/ });
+
+      it('should float the panel on a press and close it on a second, never writing the choice', async () => {
+        const setItem = vi.spyOn(Storage.prototype, 'setItem');
+        await renderBoard();
+
+        fireEvent.click(toggle());
+        expect(rail()).toHaveAttribute('data-peek', 'true');
+        expect(panel()).not.toHaveAttribute('inert');
+        expect(toggle()).toHaveAccessibleName('Hide plans panel');
+        expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+        // globals.css shows the toggle's close icon while the panel is held, in
+        // step with its "Hide" label, though the dock still paints as the rail.
+        expect(rail()).toHaveAttribute('data-held', 'true');
+
+        fireEvent.click(toggle());
+        expect(panel()).toHaveAttribute('inert');
+        expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+        expect(rail()).toHaveAttribute('data-held', 'false');
+        expect(setIsCollapsed).not.toHaveBeenCalled();
+        expect(setItem).not.toHaveBeenCalledWith('sidebar', expect.anything());
+      });
+
+      it('should keep a pressed-open panel when the pointer leaves the rail', async () => {
+        await renderBoard();
+        fireEvent.mouseEnter(rail());
+        await wait(200);
+
+        fireEvent.click(toggle());
+        fireEvent.mouseLeave(rail());
+        // Coming back over the rail must not turn it back into a plain peek.
+        fireEvent.mouseEnter(rail());
+        await wait(200);
+        fireEvent.mouseLeave(rail());
+
+        expect(panel()).not.toHaveAttribute('inert');
+        expect(setIsCollapsed).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+        [
+          'focus leaving it',
+          () => {
+            const link = screen.getByRole('link', { name: /My garden/ });
+            fireEvent.focus(link);
+            fireEvent.blur(link, { relatedTarget: document.body });
+          },
+        ],
+      ])('should close the floating panel on %s', async (_how, close) => {
+        await renderBoard();
+        fireEvent.click(toggle());
+        expect(panel()).not.toHaveAttribute('inert');
+
+        act(close);
+
+        expect(panel()).toHaveAttribute('inert');
+      });
+
+      it('should close the floating panel on a press outside it, though focus never moves (Safari)', async () => {
+        // Safari doesn't focus a pressed button, so a press on the canvas may
+        // bring no focus-out: the press alone must close it (D19).
+        const canvas = document.body.appendChild(document.createElement('div'));
+        await renderBoard();
+        fireEvent.click(toggle());
+        expect(panel()).not.toHaveAttribute('inert');
+
+        fireEvent.pointerDown(canvas);
+        canvas.remove();
+
+        expect(panel()).toHaveAttribute('inert');
+        expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+        expect(rail()).toHaveAttribute('data-held', 'false');
+      });
+
+      it('should keep the floating panel on a press inside it or on the rail', async () => {
+        await renderBoard();
+        fireEvent.click(toggle());
+
+        fireEvent.pointerDown(screen.getByRole('link', { name: /My garden/ }));
+        fireEvent.pointerDown(rail());
+
+        expect(panel()).not.toHaveAttribute('inert');
+        expect(rail()).toHaveAttribute('data-held', 'true');
+      });
+
+      it('should toggle once on a press of the toggle, not close and reopen', async () => {
+        await renderBoard();
+        const press = () => {
+          fireEvent.pointerDown(toggle());
+          fireEvent.click(toggle());
+        };
+
+        press();
+        expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+        press();
+        expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+        expect(panel()).toHaveAttribute('inert');
+      });
+
+      it('should close the floating panel on navigation', async () => {
+        const { rerender } = await renderBoard();
+        fireEvent.click(toggle());
+        expect(panel()).not.toHaveAttribute('inert');
+
+        pathname = '/';
+        rerender(<Sidebar />);
+
+        expect(panel()).toHaveAttribute('inert');
+      });
+
+      it('should peek on hover as on every route', async () => {
+        await renderBoard();
+
+        fireEvent.mouseEnter(rail());
+        await wait(200);
+
+        expect(panel()).not.toHaveAttribute('inert');
+      });
     });
 
     describe('on a device that cannot hover (FS-49CQ2 §Peek needs a real hover)', () => {

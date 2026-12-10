@@ -6,6 +6,7 @@ import {
   isRangePast,
   itemStartDate,
 } from "./itemDates";
+import { isTask } from "./milestones";
 
 /**
  * What home has to show you, derived once from the capped fan-out
@@ -79,9 +80,12 @@ export type HomeWork = {
   planCount: number;
 };
 
-/** Notes are not work (R26), and archived items are nowhere on home (R27). */
+/**
+ * Only a task is work: notes are not (R26), nor drawings (FS-KP5R3 R56), and
+ * archived items are nowhere on home (R27).
+ */
 function isWork(item: ChecklistItem): boolean {
-  return !item.archived && (item.type ?? "task") !== "note";
+  return !item.archived && isTask(item);
 }
 
 /** Unfinished work — the pool both modes draw from (R28). */

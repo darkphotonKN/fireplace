@@ -72,7 +72,8 @@ export function firstLine(text: string, max?: number): string {
 /**
  * How a one-line place names an item: a note by its card text's first line, so
  * a menu or a confirmation never reads out a whole body; anything else by its
- * description, as before (R11).
+ * description, as before (R11). A drawing's description is its title
+ * (FS-KP5R3 R44).
  */
 export function itemName(item: NoteTextSource & { type?: string }): string {
   return item.type === 'note' ? firstLine(cardText(item)) : item.description;

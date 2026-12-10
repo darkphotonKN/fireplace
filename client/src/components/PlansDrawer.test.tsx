@@ -97,10 +97,15 @@ describe('PlansDrawer — open (R4, R8)', () => {
     const button = screen.getByRole('button', { name: 'Close plans panel' });
     expect(button).toHaveAttribute('aria-expanded', 'true');
     const panel = drawer()!;
-    // The first control is the All segment, pressed by default (FS-S6WVY R41).
-    const all = within(panel).getByRole('button', { name: 'All' });
-    expect(all).toHaveFocus();
-    expect(all).toHaveAttribute('aria-pressed', 'true');
+    // The first control is the Plans heading, the link to the overview
+    // (FS-3YT0H R8, R24); the All segment is pressed by default (FS-S6WVY R41).
+    const heading = within(panel).getByRole('link', { name: 'Plans, all plans' });
+    expect(heading).toHaveFocus();
+    expect(heading).toHaveAttribute('href', '/myplans');
+    expect(within(panel).getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(
       within(within(panel).getByRole('link', { name: /Their kitchen/ })).getByText('shared'),
     ).toBeInTheDocument();
@@ -138,10 +143,13 @@ describe('PlansDrawer — closing (R5, R7, R8)', () => {
     expect(menuButton()).toHaveFocus();
   });
 
-  it('should close on a tap on the current plan, though the route does not change', async () => {
+  it.each([
+    ['the current plan, though the route does not change', /My garden/],
+    ['the Plans heading (FS-3YT0H R24)', 'Plans, all plans'],
+  ])('should close on a tap on %s', async (_what, name) => {
     shell();
     await openDrawer();
-    fireEvent.click(within(drawer()!).getByRole('link', { name: /My garden/ }));
+    fireEvent.click(within(drawer()!).getByRole('link', { name }));
 
     expect(drawer()).toBeNull();
   });

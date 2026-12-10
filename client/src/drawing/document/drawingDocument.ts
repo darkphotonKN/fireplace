@@ -1,0 +1,197 @@
+import type { BoxShape, BoxType, Drawing, LineShape, Shape, TextShape } from '../model/shape'
+import { capLabel } from '../model/label'
+
+/**
+ * The stored drawing format (FS-KP5R3 R4, ADR-0022): `{ "version": 3, "shapes": [...] }`, shapes
+ * in z-order, bottom first, each with exactly its type's fields. Saves always write v3, and only
+ * v3 is read: no older documents exist, so there is no migration. Pure: no storage, no DOM. The
+ * servers store this string opaquely; the client alone reads it.
+ */
+
+const VERSION = 3
+
+const BOX_TYPES: readonly BoxType[] = ['rectangle', 'ellipse']
+
+/** What a stored string turned out to be: absent (nothing saved yet), a drawing, or unreadable. */
+export type ParsedDrawing = { kind: 'missing' } | { kind: 'ok'; shapes: Drawing } | { kind: 'unreadable' }
+
+const UNREADABLE: ParsedDrawing = { kind: 'unreadable' }
+
+/** `fields` plus `label` only when the shape has one, so an unlabelled shape stores no `label` key. */
+function withLabel<T extends object>(fields: T, label: string | undefined): T & { label?: string } {
+  return label === undefined ? fields : { ...fields, label }
+}
+
+/** Only a rectangle/ellipse's fields are written, in this order; Selection, Tool and any extra field never are. */
+function boxFields({ id, type, x, y, width, height, stroke, fill, strokeWidth, fontSize, label }: BoxShape): BoxShape {
+  return withLabel({ id, type, x, y, width, height, stroke, fill, strokeWidth, fontSize }, label)
+}
+
+/** Only a line's fields are written, in this order; another type's fields (e.g. `fill`) never are. */
+function lineFields({ id, type, x1, y1, x2, y2, startArrow, endArrow, stroke, strokeWidth, fontSize, label }: LineShape): LineShape {
+  return withLabel({ id, type, x1, y1, x2, y2, startArrow, endArrow, stroke, strokeWidth, fontSize }, label)
+}
+
+/** Only a text's fields are written, in this order, including its measured box. */
+function textFields({ id, type, x, y, text, fontSize, width, height, stroke }: TextShape): TextShape {
+  return { id, type, x, y, text, fontSize, width, height, stroke }
+}
+
+function elementFields(shape: Shape): Shape {
+  switch (shape.type) {
+    case 'line':
+      return lineFields(shape)
+    case 'text':
+      return textFields(shape)
+    default:
+      return boxFields(shape)
+  }
+}
+
+/** The v3 document for `shapes`, before serializing: what a save sends. */
+export function drawingDocument(shapes: Drawing): { version: typeof VERSION; shapes: Shape[] } {
+  return { version: VERSION, shapes: shapes.map(elementFields) }
+}
+
+export function serializeDrawing(shapes: Drawing): string {
+  return JSON.stringify(drawingDocument(shapes))
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** `#` and exactly six hex digits, either case. */
+function isColour(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)
+}
+
+/** Any finite number > 0, not only the current choices. Also the rule for a font size in px. */
+function isPositiveFinite(value: unknown): value is number {
+  return isFiniteNumber(value) && value > 0
+}
+
+function isNonNegativeFinite(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value !== ''
+}
+
+/** A box: non-empty string id, a box type, finite x/y, finite positive width/height. */
+function isValidBox(fields: Record<string, unknown>): boolean {
+  const { id, type, x, y, width, height } = fields
+  return (
+    isNonEmptyString(id) &&
+    BOX_TYPES.includes(type as BoxType) &&
+    isFiniteNumber(x) &&
+    isFiniteNumber(y) &&
+    isFiniteNumber(width) &&
+    width > 0 &&
+    isFiniteNumber(height) &&
+    height > 0
+  )
+}
+
+/** A valid box plus a colour stroke, a colour-or-null fill (missing is invalid), a valid stroke width. */
+function isValidStyledBox(fields: Record<string, unknown>): boolean {
+  const { stroke, fill, strokeWidth } = fields
+  return isValidBox(fields) && isColour(stroke) && (fill === null || isColour(fill)) && isPositiveFinite(strokeWidth)
+}
+
+/** Finite endpoints, boolean arrowheads, a colour stroke, a valid stroke width. Zero length is valid. */
+function isValidLine(fields: Record<string, unknown>): boolean {
+  const { id, x1, y1, x2, y2, startArrow, endArrow, stroke, strokeWidth } = fields
+  return (
+    isNonEmptyString(id) &&
+    isFiniteNumber(x1) &&
+    isFiniteNumber(y1) &&
+    isFiniteNumber(x2) &&
+    isFiniteNumber(y2) &&
+    typeof startArrow === 'boolean' &&
+    typeof endArrow === 'boolean' &&
+    isColour(stroke) &&
+    isPositiveFinite(strokeWidth)
+  )
+}
+
+/**
+ * Finite x/y; a non-empty string, no length cap, control characters allowed; a font size in px
+ * that is any finite number > 0; a measured box that may be 0; a colour stroke.
+ */
+function isValidText(fields: Record<string, unknown>): boolean {
+  const { id, x, y, text, fontSize, width, height, stroke } = fields
+  return (
+    isNonEmptyString(id) &&
+    isFiniteNumber(x) &&
+    isFiniteNumber(y) &&
+    isNonEmptyString(text) &&
+    isPositiveFinite(fontSize) &&
+    isNonNegativeFinite(width) &&
+    isNonNegativeFinite(height) &&
+    isColour(stroke)
+  )
+}
+
+/** The per-type geometry and style rules: dispatch on `type`; an unknown type is invalid. */
+function isValidShapeFields(value: unknown): value is Shape {
+  if (typeof value !== 'object' || value === null) return false
+  const fields = value as Record<string, unknown>
+  switch (fields.type) {
+    case 'line':
+      return isValidLine(fields)
+    case 'text':
+      return isValidText(fields)
+    default:
+      return isValidStyledBox(fields)
+  }
+}
+
+/**
+ * A box's or line's font size is required and any finite number > 0; a `label`, when present, is a
+ * non-empty string of any characters. One over MAX_LABEL_LENGTH is valid and cut on read.
+ */
+function hasValidSizeAndLabel(fields: Record<string, unknown>): boolean {
+  const { fontSize, label } = fields
+  return isPositiveFinite(fontSize) && (!('label' in fields) || isNonEmptyString(label))
+}
+
+/** The v3 rules: the per-type rules, plus font size and label on every rectangle, ellipse and line. */
+function isValidElement(value: unknown): value is Shape {
+  return isValidShapeFields(value) && (value.type === 'text' || hasValidSizeAndLabel(value as unknown as Record<string, unknown>))
+}
+
+function hasUniqueIds(shapes: readonly { id: unknown }[]): boolean {
+  return new Set(shapes.map((shape) => shape.id)).size === shapes.length
+}
+
+/**
+ * All shapes valid and no id shared: one bad shape makes the whole document unreadable. A Label
+ * over the cap, saved around the editor, is cut to it rather than refused, so the drawing still
+ * opens and its next save is accepted.
+ */
+function readShapes(shapes: unknown[]): Drawing | null {
+  if (!shapes.every(isValidElement) || !hasUniqueIds(shapes)) return null
+  return shapes.map((shape) => elementFields(shape.type !== 'text' && shape.label !== undefined ? { ...shape, label: capLabel(shape.label) } : shape))
+}
+
+/**
+ * Reads a stored string back into a drawing (FS-KP5R3 R4). An absent or empty string is missing.
+ * Anything else that is not a valid v3 document is unreadable as a whole, even if some shapes are
+ * valid. Never throws.
+ */
+export function parseDrawing(raw: string | null | undefined): ParsedDrawing {
+  if (raw === null || raw === undefined || raw === '') return { kind: 'missing' }
+  let doc: unknown
+  try {
+    doc = JSON.parse(raw)
+  } catch {
+    return UNREADABLE
+  }
+  if (typeof doc !== 'object' || doc === null) return UNREADABLE
+  const { version, shapes } = doc as { version?: unknown; shapes?: unknown }
+  if (version !== VERSION || !Array.isArray(shapes)) return UNREADABLE
+  const drawing = readShapes(shapes)
+  return drawing ? { kind: 'ok', shapes: drawing } : UNREADABLE
+}

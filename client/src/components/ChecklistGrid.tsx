@@ -16,7 +16,13 @@ import CompletionNudge, { useCompletionNudges } from '@/components/CompletionNud
 import ProgressMeter from '@/components/ProgressMeter';
 import { cn } from '@/lib/utils';
 import { MATCH_WASH } from '@/lib/itemSearch';
-import { isComplete, readMilestones, type Milestone } from '@/lib/milestones';
+import {
+  isComplete,
+  isNote,
+  isTask,
+  readMilestones,
+  type Milestone,
+} from '@/lib/milestones';
 import {
   cardText,
   clampClass,
@@ -30,6 +36,8 @@ import { BOUNDED_MILESTONE_CARDS, fitCard, type CardFit } from '@/lib/boundedCar
 import { useFoldMotion, type CardFrame } from '@/lib/useFoldMotion';
 import type { ChecklistGroup } from '@/lib/nesting';
 import type { ChecklistItem } from '@/services/api';
+import { DrawingTile } from '@/components/DrawingTile';
+import { MARGIN_DROP_PREFIX, MARGIN_SET, PlanMargin } from '@/components/PlanMargin';
 
 /**
  * The same groups the list renders, drawn as cards: one card per top-level
@@ -44,8 +52,32 @@ import type { ChecklistItem } from '@/services/api';
  */
 
 export interface ChecklistGridProps {
-  /** This page's groups, already filtered — same input the list rows get. */
+  /**
+   * This page's groups, already filtered — same input the list rows get. A
+   * drawing's group is drawn as its tile (FS-KP5R3 R68), every other one as a
+   * milestone's or a note's card.
+   */
   groups: ChecklistGroup[];
+  /**
+   * What a drawing's tile needs from the plan (FS-KP5R3 R68, R70, G31, G32):
+   * the plan, the viewer's own clipped copy, the Drawings filter's "beside"
+   * caption, and the drawing just arrived at. Without it no tile can be drawn,
+   * so the caller passes it whenever a group may be a drawing.
+   */
+  drawings?: {
+    planId: string;
+    clippedId: string | null;
+    captionOf?: (id: string) => string | null;
+    highlightedId?: string | null;
+  };
+  /**
+   * This page's rows, to lay it out as the margin reading (FS-KP5R3 R67): each
+   * row's card in the plan column, the drawings after it in its margin, a row
+   * led by a drawing being the lead row. Drawn as given, in the caller's order,
+   * so a search's order never moves a drawing into another row (G25, G30).
+   * Omitted, the card grid, a drawing a tile among the cards (R72).
+   */
+  margin?: readonly ChecklistGroup[][];
   /** The cards drawn collapsed. While searching the caller passes none. */
   collapsedIds: ReadonlySet<string>;
   onToggleCollapsed: (id: string) => void;
@@ -149,8 +181,6 @@ export interface ChecklistGridProps {
  */
 const ROW_WASH = cn(MATCH_WASH, '-mx-1.5 px-1.5');
 
-const isNote = (item: ChecklistItem) => (item.type ?? 'task') === 'note';
-
 /**
  * A task step's text on a bounded card (R58): line breaks kept, a long word
  * wrapping, clamped to the note row's lines.
@@ -172,9 +202,12 @@ function Count({ n, pulse }: { n: number; pulse: boolean }) {
   );
 }
 
-/** done / total over the task children only; notes never count as progress. */
+/**
+ * done / total over the task children only; notes never count as progress,
+ * and nor would a drawing (FS-KP5R3 R56).
+ */
 function taskProgress(children: ChecklistItem[]) {
-  const tasks = children.filter((c) => !isNote(c));
+  const tasks = children.filter(isTask);
   return { done: tasks.filter((c) => c.done).length, total: tasks.length };
 }
 
@@ -202,6 +235,8 @@ export default function ChecklistGrid({
   boundedCards = BOUNDED_MILESTONE_CARDS,
   matchedIds,
   searching = false,
+  drawings,
+  margin,
 }: ChecklistGridProps) {
   // Rename and add live here rather than in the list's shared edit state: the
   // two views are never on screen together, and a card's input has nothing to
@@ -378,15 +413,8 @@ export default function ChecklistGrid({
   const editFor = (item: ChecklistItem) =>
     isNote(item) && onEditNote ? () => onEditNote(item.id) : () => startEdit(item);
 
-  return (
-    // items-start so a one-line block stays one line instead of stretching to
-    // its neighbour's height — a block with no steps yet should look like it.
-    <SortableContext
-      items={groups.map((g) => g.item.id)}
-      strategy={rectSortingStrategy}
-    >
-    <div className="grid grid-cols-cards items-start gap-4">
-      {groups.map(({ item, children }) => {
+  /** A milestone's or a note's card: the head, its meter and its steps. */
+  const renderCard = ({ item, children }: ChecklistGroup) => {
         const collapsed = collapsedIds.has(item.id);
         const milestone = milestones.get(item.id);
         const { done, total } = milestone?.steps ?? taskProgress(children);
@@ -785,8 +813,83 @@ export default function ChecklistGrid({
           )}
           </SortableItem>
         );
-      })}
-    </div>
+  };
+
+  /**
+   * A drawing's tile (FS-KP5R3 R68): its menu is the drawing's own (R58),
+   * Rename renaming the title in place. Its grip drags it among the tiles.
+   */
+  const renderTile = (item: ChecklistItem, tilt: 'left' | 'right' | null) => (
+    <SortableItem
+      key={item.id}
+      id={item.id}
+      label={itemName(item)}
+      disabled={!canDrag(item.id)}
+      handleClassName="group-hover/card:opacity-100"
+    >
+      {({ bind, handle }) => (
+        <DrawingTile
+          bind={bind}
+          planId={drawings?.planId ?? ''}
+          item={item}
+          clipped={drawings?.clippedId === item.id}
+          caption={drawings?.captionOf?.(item.id)}
+          tilt={tilt}
+          title={
+            editingId === item.id ? (
+              <span className="relative z-10 flex">{renderInput(item, 'text-sm font-semibold leading-5')}</span>
+            ) : (
+              item.description
+            )
+          }
+          handle={handle}
+          actions={
+            <ItemActions
+              item={item}
+              onEdit={() => startEdit(item)}
+              onArchive={() => onArchive(item.id)}
+              onDelete={() => onDelete(item.id)}
+              {...moveProps(item.id)}
+            />
+          }
+          matched={matchedIds?.has(item.id)}
+          highlighted={drawings?.highlightedId === item.id}
+          arriving={arriving[item.id]}
+        />
+      )}
+    </SortableItem>
+  );
+
+  const isDrawingGroup = (g: ChecklistGroup) => g.item.type === 'drawing';
+  // Cards and tiles are separate drag sets: a card moves among cards, with its
+  // drawings (FS-KP5R3 G28), and a tile among tiles and empty margins.
+  const cardIds = groups.filter((g) => !isDrawingGroup(g)).map((g) => g.item.id);
+  const tileIds = groups.filter(isDrawingGroup).map((g) => g.item.id);
+
+  return (
+    <SortableContext items={cardIds} strategy={rectSortingStrategy}>
+    <SortableContext id={MARGIN_SET} items={tileIds} strategy={rectSortingStrategy}>
+    {margin ? (
+      <PlanMargin
+        rows={margin.map((row) => {
+          const head = isDrawingGroup(row[0]) ? null : row[0];
+          const beside = head ? row.slice(1) : row;
+          return {
+            key: head?.item.id ?? 'lead',
+            card: head && renderCard(head),
+            tiles: beside.map((g, i) => renderTile(g.item, i % 2 === 0 ? 'left' : 'right')),
+            dropId: head ? `${MARGIN_DROP_PREFIX}${head.item.id}` : undefined,
+          };
+        })}
+      />
+    ) : (
+      // items-start so a one-line block stays one line instead of stretching to
+      // its neighbour's height — a block with no steps yet should look like it.
+      <div className="grid grid-cols-cards items-start gap-4">
+        {groups.map((g) => (isDrawingGroup(g) ? renderTile(g.item, null) : renderCard(g)))}
+      </div>
+    )}
+    </SortableContext>
     </SortableContext>
   );
 }

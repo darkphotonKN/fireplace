@@ -1,0 +1,108 @@
+import type { Box, Point } from './geometry'
+import type { BoxStyle, LineStyle, Style } from './style'
+
+/** Box shape types this app can draw. An ellipse is inscribed in its box. */
+export type BoxType = 'rectangle' | 'ellipse'
+
+/**
+ * A rectangle or ellipse; `x`,`y` is its bounding box's top-left. It carries its own Style,
+ * including a font size, and at most one Label: absent, or a non-empty string kept
+ * exactly as typed.
+ */
+export interface BoxShape extends BoxStyle {
+  id: string
+  type: BoxType
+  x: number
+  y: number
+  width: number
+  height: number
+  label?: string
+}
+
+/**
+ * A straight two-point Line with an optional arrowhead at each end. It has
+ * no inside, so no fill. A zero-length line (both endpoints equal) is a valid line. Like a box
+ * it has a font size and an optional Label.
+ */
+export interface LineShape extends LineStyle {
+  id: string
+  type: 'line'
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  startArrow: boolean
+  endArrow: boolean
+  label?: string
+}
+
+/**
+ * Typed, possibly multi-line Text. `x`,`y` is its box's top-left;
+ * `width`/`height` are its measured box, stored rather than derived, and may be 0.
+ * `fontSize` is in CSS px. Its colour is its `stroke`; it has no fill or stroke width.
+ */
+export interface TextShape extends Pick<Style, 'stroke' | 'fontSize'> {
+  id: string
+  type: 'text'
+  x: number
+  y: number
+  text: string
+  width: number
+  height: number
+}
+
+/** One element of the Drawing; narrow on `type` before reading type-specific fields. */
+export type Shape = BoxShape | LineShape | TextShape
+
+/**
+ * The geometry of a shape still being drawn: no id and no style of its own (it paints in the style
+ * the new shape will get). A box shape previews as its box, a line as its endpoints and arrowhead
+ * flags.
+ */
+export type ShapePreview =
+  | { type: BoxType; box: Box }
+  | Pick<LineShape, 'type' | 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow'>
+
+/** Which ends of a line carry an arrowhead; set only by the tool that draws it. */
+export type ArrowFlags = Pick<LineShape, 'startArrow' | 'endArrow'>
+
+/** A plain Line: no arrowheads. */
+export const NO_ARROWS: Readonly<ArrowFlags> = Object.freeze({ startArrow: false, endArrow: false })
+
+/** The ordered list of shapes; list order is z-order, newest last. */
+export type Drawing = Shape[]
+
+/**
+ * Makes an unlabelled shape filling `box` in `style` (the Current style);
+ * production passes `crypto.randomUUID` as `newId`.
+ */
+export function createShape(type: BoxType, box: Box, newId: () => string, style: Readonly<BoxStyle>): BoxShape {
+  const { stroke, fill, strokeWidth, fontSize } = style
+  return { id: newId(), type, x: box.x, y: box.y, width: box.width, height: box.height, stroke, fill, strokeWidth, fontSize }
+}
+
+/**
+ * Makes an unlabelled line from `start` (the press) to `end` (the release), kept as drawn,
+ * with the given arrowheads (none by default) and the stroke, width and font size of `style`.
+ */
+export function createLine(
+  start: Point,
+  end: Point,
+  newId: () => string,
+  style: Readonly<LineStyle>,
+  arrows: Readonly<ArrowFlags> = NO_ARROWS,
+): LineShape {
+  return {
+    id: newId(),
+    type: 'line',
+    x1: start.x,
+    y1: start.y,
+    x2: end.x,
+    y2: end.y,
+    startArrow: arrows.startArrow,
+    endArrow: arrows.endArrow,
+    stroke: style.stroke,
+    strokeWidth: style.strokeWidth,
+    fontSize: style.fontSize,
+  }
+}

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act, fireEvent } from '@testing-library/react';
-import { SIDEBAR_HEAD_SCRIPT } from '@/lib/sidebarState';
+import { chooseSidebarState, SIDEBAR_HEAD_SCRIPT } from '@/lib/sidebarState';
 
 /**
  * The sidebar's remembered open/hidden choice, as the app sees it
@@ -18,6 +18,15 @@ vi.mock('@/context/ThemeContext', () => ({
 }));
 vi.mock('@/components/ui/Toaster', () => ({ default: () => null }));
 
+let pathname = '/';
+vi.mock('next/navigation', () => ({ usePathname: () => pathname }));
+
+/** Puts the page on a route, for the head script (location) and React (usePathname). */
+const visit = (path: string) => {
+  pathname = path;
+  window.history.replaceState(null, '', path);
+};
+
 import LayoutWrapper, { useSidebar } from './LayoutWrapper';
 
 /** Shows the state and exposes the toggle, the way Sidebar uses them. */
@@ -33,19 +42,25 @@ function Probe() {
 }
 
 /** A page load: the head script runs, then React renders. */
+const tree = () => (
+  <LayoutWrapper>
+    <Probe />
+  </LayoutWrapper>
+);
 const load = () => {
   new Function(SIDEBAR_HEAD_SCRIPT)();
-  return render(
-    <LayoutWrapper>
-      <Probe />
-    </LayoutWrapper>,
-  );
+  return render(tree());
 };
 
 const shown = () => screen.getByRole('paragraph').textContent;
 const html = document.documentElement;
 
 beforeEach(() => {
+  // A blocked write leaves its choice held in the module for the page (R8),
+  // and only a write that lands clears it. Land one, so no test inherits it.
+  chooseSidebarState('open');
+  localStorage.clear();
+  visit('/');
   html.removeAttribute('data-sidebar');
   html.removeAttribute('data-sidebar-ready');
 });
@@ -139,6 +154,54 @@ describe('LayoutWrapper: other tabs (R7)', () => {
     load();
 
     fromAnotherTab('theme', 'light');
+
+    expect(shown()).toBe('hidden');
+  });
+});
+
+describe('LayoutWrapper: the board keeps the rail (FS-3YT0H R18, R20)', () => {
+  it('should show the rail on entering /board and the remembered open state on leaving, writing nothing', () => {
+    localStorage.setItem('sidebar', 'open');
+    const { rerender } = load();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+    visit('/board');
+    rerender(tree());
+    expect(shown()).toBe('hidden');
+    expect(html.getAttribute('data-sidebar')).toBe('hidden');
+
+    visit('/');
+    rerender(tree());
+    expect(shown()).toBe('open');
+    expect(html.getAttribute('data-sidebar')).toBe('open');
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('should show the remembered state after a reload on /board', () => {
+    localStorage.setItem('sidebar', 'open');
+    visit('/board');
+    const { rerender } = load();
+    expect(shown()).toBe('hidden');
+
+    visit('/plan/mine');
+    rerender(tree());
+
+    expect(shown()).toBe('open');
+  });
+
+  it('should keep an unsaved in-page choice across a visit to /board (R8)', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('SecurityError');
+    });
+    const { rerender } = load();
+    fireEvent.click(screen.getByText('hide'));
+    fireEvent.click(screen.getByText('pin'));
+    fireEvent.click(screen.getByText('hide'));
+
+    visit('/board');
+    rerender(tree());
+    visit('/');
+    rerender(tree());
 
     expect(shown()).toBe('hidden');
   });

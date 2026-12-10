@@ -152,6 +152,27 @@ describe('ItemActions', () => {
     ).toEqual(['Make a task', 'Delete']);
   });
 
+  it('should cut a drawing to Rename, Move up, Move down, Archive and Delete (FS-KP5R3 R58, G17)', () => {
+    // Handed everything a card or a list row can hand: the drawing's own
+    // rules decide, not the caller (D12).
+    render(
+      <ItemActions
+        item={item({ type: 'drawing' })}
+        {...handlers()}
+        onOpen={vi.fn()}
+        onDuplicate={vi.fn()}
+        onIndent={vi.fn()}
+        onOutdent={vi.fn()}
+        onMoveUp={vi.fn()}
+        onMoveDown={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Learn Go' }));
+    expect(
+      screen.getAllByRole('menuitem').map((r) => r.textContent)
+    ).toEqual(['Rename', 'Move up', 'Move down', 'Archive', 'Delete']);
+  });
+
   it('should open its date picker when asked from outside the menu (FS-043WP R19)', () => {
     const h = handlers();
     const ref = createRef<ItemActionsHandle>();

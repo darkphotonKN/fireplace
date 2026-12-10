@@ -2,6 +2,7 @@ import { beforeEach, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import type Todo from '@/components/Todo';
+import { forgetThumbnails } from '@/components/DrawingTile';
 
 /**
  * The shared harness for the `Todo.*.test.tsx` files.
@@ -38,6 +39,13 @@ export const api = {
   listPlanMembers: apiFn([]),
   addPlanMember: apiFn(),
   removePlanMember: apiFn(),
+  // The viewer's board link (FS-KP5R3 R75): none by default.
+  getBoardLink: apiFn(null),
+  // A drawing's thumbnail (R41). A fresh image each call; structuredClone has no Blob.
+  getPlanDrawingThumbnail: vi.fn<ApiFn>(async () => new Blob(['RIFF'], { type: 'image/webp' })),
+  // The plan page never reads a drawing's document or the whole board (R59, R75).
+  getPlanDrawing: apiFn(),
+  getBoard: apiFn(),
 };
 
 export const toast = vi.fn();
@@ -84,11 +92,29 @@ vi.mock('@/api/plans', () => ({
   removePlanMember: (...a: unknown[]) => api.removePlanMember(...a),
 }));
 
+vi.mock('@/api/board', () => ({
+  getBoardLink: (...a: unknown[]) => api.getBoardLink(...a),
+  getBoard: (...a: unknown[]) => api.getBoard(...a),
+}));
+
+vi.mock('@/api/drawings', () => ({
+  getPlanDrawingThumbnail: (...a: unknown[]) => api.getPlanDrawingThumbnail(...a),
+  getPlanDrawing: (...a: unknown[]) => api.getPlanDrawing(...a),
+}));
+
+// jsdom has no object URLs; a tile turns its thumbnail into one and revokes it on unmount.
+if (!URL.createObjectURL) {
+  URL.createObjectURL = () => 'blob:thumbnail';
+  URL.revokeObjectURL = () => {};
+}
+
 let nextId = 0;
 
 beforeEach(() => {
   // mockReset puts each fn back on the default it was created with.
   Object.values(api).forEach((fn) => fn.mockReset());
+  window.location.hash = '';
+  forgetThumbnails();
   toast.mockReset();
   Object.values(router).forEach((fn) => fn.mockReset());
   routeParams.planId = 'plan-1';
@@ -105,7 +131,8 @@ export type TestItem = {
   description: string;
   done: boolean;
   scope: string;
-  type: 'task' | 'note';
+  /** A drawing is only ever read: the item routes never create one (FS-KP5R3 R47). */
+  type: 'task' | 'note' | 'drawing';
   parentId: string | null;
   planId: string;
   [key: string]: unknown;
@@ -122,6 +149,10 @@ export const item = (id: string, extra: Partial<TestItem> = {}): TestItem => ({
   planId: 'plan-1',
   ...extra,
 });
+
+/** A drawing (FS-KP5R3), described as `item ${id}` like any other, edited at noon. */
+export const drawing = (id: string, extra: Partial<TestItem> = {}): TestItem =>
+  item(id, { type: 'drawing', updatedAt: '2026-12-11T12:00:00Z', ...extra });
 
 /** n top-level tasks named `${prefix}1`..`${prefix}n`. */
 export const topLevel = (n: number, prefix = 't') =>
@@ -167,6 +198,12 @@ export async function renderTodo(items: unknown[] = [], options: RenderOptions =
   await screen.findByText(options.ready ?? first ?? 'No items yet. Add one below!');
   return view;
 }
+
+/**
+ * Gives the item area `width` px (FS-KP5R3 G26): the margin reading starts at 900. Call before
+ * rendering. jsdom lays nothing out, so without it every area is 0 wide and drawings fold.
+ */
+export { installFakeResizeObserver as setItemAreaWidth } from '@/drawing/test/fakeResizeObserver';
 
 // ---------------------------------------------------------------------------
 // Queries

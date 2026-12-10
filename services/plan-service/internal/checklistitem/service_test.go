@@ -375,3 +375,18 @@ func TestReorder_WriteFailureIsNotReportedAsSuccess(t *testing.T) {
 
 func isInvalidInput(err error) bool { return errors.Is(err, commonconstants.ErrInvalidInput) }
 func isNotFound(err error) bool     { return errors.Is(err, commonconstants.ErrNotFound) }
+
+// FS-KP5R3 R38, R43: a drawing is made only with its document, by the drawing
+// package. The generic create and update keep refusing type "drawing" as an
+// unknown type, before the repository is reached (fakeRepo panics if it is).
+func TestCreateAndUpdate_TypeDrawing_IsRefused(t *testing.T) {
+	svc := newTestService(&fakeRepo{})
+	drawingType := "drawing"
+
+	_, createErr := svc.Create(context.Background(), CreateItemInput{PlanID: uuid.New(), Description: "d", Type: &drawingType})
+	_, updateErr := svc.Update(context.Background(), UpdateItemInput{ID: uuid.New(), PlanID: uuid.New(), Type: &drawingType})
+
+	if !isInvalidInput(createErr) || !isInvalidInput(updateErr) {
+		t.Fatalf("create = %v, update = %v; want ErrInvalidInput for both", createErr, updateErr)
+	}
+}

@@ -24,7 +24,9 @@ type PlanContext struct {
 }
 
 // ChecklistItem is the slim projection of a plan-service checklist item used
-// purely as prompt context. Type is "task" or "note"; Summary is a note's
+// purely as prompt context. Type is plan-service's item type as sent: only
+// "task" and "note" reach a prompt, and any other ("drawing", or a type added
+// later) is dropped by formatChecklist (FS-KP5R3 R62). Summary is a note's
 // short form, nil when it has none (FS-PGG2N R45).
 type ChecklistItem struct {
 	Description string

@@ -228,6 +228,16 @@ describe('selectHomeWork — the Next up fallback', () => {
     expect(work.waitingCount).toBe(1);
   });
 
+  // FS-KP5R3 R56, §Edge States "A plan with only drawings": a drawing is
+  // never done, so read as work it would wait forever and head Next up.
+  it('should pass over a plan of only drawings and count no drawing as waiting', () => {
+    const work = selectHomeWork([plan('a'), plan('b')], {
+      a: ready([undated('sketch', { type: 'drawing' })]),
+      b: ready([undated('b1'), undated('b-sketch', { type: 'drawing' })]),
+    });
+    expect(work.rows.map((r) => r.description)).toEqual(['b1']);
+    expect(work.waitingCount).toBe(1);
+  });
 });
 
 describe('selectHomeWork — over the wire format the API really sends (I-0059)', () => {

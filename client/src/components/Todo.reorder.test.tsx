@@ -7,6 +7,7 @@ import {
   order,
   renderTodo,
   toast,
+  typeFilter,
 } from '@/test/todoHarness';
 
 /**
@@ -18,7 +19,11 @@ import {
  */
 
 const { reorderChecklistItems } = api;
-const item = (id: string, type: 'task' | 'note' = 'task', parentId: string | null = null) =>
+const item = (
+  id: string,
+  type: 'task' | 'note' | 'drawing' = 'task',
+  parentId: string | null = null
+) =>
   baseItem(id, { type, parentId });
 
 const THREE = [item('A'), item('B'), item('C')];
@@ -61,6 +66,73 @@ describe('Todo reorder from the actions panel', () => {
       parentId: null,
       ids: ['T1', 'N2', 'T2', 'N1'],
     });
+    // Read over the two notes on screen, not the four in the set.
+    expect(screen.getByTestId('move-live').textContent).toBe(
+      'item N1 moved to position 2 of 2'
+    );
+  });
+
+  it('should carry the drawings that follow a row when it moves (FS-KP5R3 G28)', async () => {
+    // A drawing sits beside the item before it, so a row moves with it: the
+    // whole set is still sent, the drawing in its new place.
+    await renderList([item('A'), item('S', 'drawing'), item('B'), item('N', 'note')]);
+    expect(order()).toEqual(['item A', 'item S', 'item B', 'item N']);
+
+    move('item A', 'Move down');
+
+    expect(order()).toEqual(['item B', 'item A', 'item S', 'item N']);
+    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['B', 'A', 'S', 'N'],
+    });
+    // Counted among the rows, not the drawings riding with them.
+    expect(screen.getByTestId('move-live').textContent).toBe('item A moved to position 2 of 3');
+  });
+
+  it('should move a drawing alone, one place in the top-level order, into the next row (G28)', async () => {
+    await renderList([item('A'), item('S', 'drawing'), item('B')]);
+
+    move('item S', 'Move down');
+
+    expect(order()).toEqual(['item A', 'item B', 'item S']);
+    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['A', 'B', 'S'],
+    });
+    expect(screen.getByTestId('move-live').textContent).toBe('item S moved to position 3 of 3');
+  });
+
+  it('should move a drawing under the Drawings filter without trading rows with another drawing (G28)', async () => {
+    // A swap among the drawings shown would send M1, D2, N1, D1: D2 would leave N1 for M1.
+    await renderList([item('M1'), item('D1', 'drawing'), item('N1', 'note'), item('D2', 'drawing')]);
+    fireEvent.click(typeFilter('Drawings 2'));
+
+    move('item D1', 'Move down');
+
+    expect(order()).toEqual(['item D2', 'item D1']);
+    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['M1', 'N1', 'D2', 'D1'],
+    });
+  });
+
+  it('should send the drawings the Checklist filter hides, still riding with their rows (R57)', async () => {
+    await renderList([item('A'), item('S', 'drawing'), item('B')]);
+    fireEvent.click(typeFilter('Checklist'));
+    expect(order()).toEqual(['item A', 'item B']);
+
+    move('item A', 'Move down');
+
+    expect(order()).toEqual(['item B', 'item A']);
+    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['B', 'A', 'S'],
+    });
+    expect(screen.getByTestId('move-live').textContent).toBe('item A moved to position 2 of 2');
   });
 
   it('should put the order back and say so when the save fails (R9.2)', async () => {

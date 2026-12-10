@@ -50,28 +50,33 @@ func TestPlanTree_ParentItemsAreOpenTopLevelTasks(t *testing.T) {
 	}
 }
 
-// FS-PGG2N R45: notes are not in the plan tree, so a note's body, however
-// long or however edited, changes neither the tree the model sees nor its
-// state hash.
-func TestNewPlanTree_NotesNeverReachTheTreeOrItsHash(t *testing.T) {
+// Notes (FS-PGG2N R45) and drawings (FS-KP5R3 R61, D11) are not in the plan
+// tree, so such an item, whatever its text, changes neither the tree the model
+// sees nor its state hash.
+func TestNewPlanTree_NotesAndDrawingsNeverReachTheTreeOrItsHash(t *testing.T) {
 	task := PlanItem{ID: uuid.New(), Description: "Ship the API", Type: "task", Scope: "longterm"}
-	noteID := uuid.New()
-	withNote := func(body string) []PlanItem {
-		return []PlanItem{task, {ID: noteID, Description: body, Type: "note", Scope: "longterm"}}
-	}
-
-	short := NewPlanTree(withNote("short"))
-	long := NewPlanTree(withNote(strings.Repeat("a long body ", 500)))
 	none := NewPlanTree([]PlanItem{task})
 
-	for _, tr := range []PlanTree{short, long} {
-		for _, it := range tr.Items {
-			if it.ID == noteID {
-				t.Fatalf("the note is in the tree: %+v", it)
+	for _, typ := range []string{"note", "drawing"} {
+		t.Run(typ, func(t *testing.T) {
+			otherID := uuid.New()
+			with := func(text string) []PlanItem {
+				return []PlanItem{task, {ID: otherID, Description: text, Type: typ, Scope: "longterm"}}
 			}
-		}
-	}
-	if short.StateHash() != none.StateHash() || long.StateHash() != none.StateHash() {
-		t.Fatal("a note changed the plan tree's state hash")
+
+			short := NewPlanTree(with("short"))
+			long := NewPlanTree(with(strings.Repeat("a long text ", 500)))
+
+			for _, tr := range []PlanTree{short, long} {
+				for _, it := range tr.Items {
+					if it.ID == otherID {
+						t.Fatalf("the %s is in the tree: %+v", typ, it)
+					}
+				}
+			}
+			if short.StateHash() != none.StateHash() || long.StateHash() != none.StateHash() {
+				t.Fatalf("a %s changed the plan tree's state hash", typ)
+			}
+		})
 	}
 }

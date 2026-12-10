@@ -62,6 +62,32 @@ service ChecklistService {
   // neither its author nor the plan's owner is PermissionDenied (R19
   // backstop). Scope refusals are GetNoteComment's.
   rpc DeleteNoteComment(DeleteNoteCommentRequest) returns (google.protobuf.Empty);
+
+  // CreateDrawing makes a drawing item and its document in one transaction
+  // (FS-KP5R3 R38): a top-level, long-term, undone item of type drawing,
+  // placed last in plan_id (after its top-level long-term items), with the
+  // document stored beside it at version 1. The title is trimmed and must
+  // then be 1-200 characters; the document must be at most 2 MiB; the
+  // thumbnail must start with the signature of thumbnail_type (image/webp or
+  // image/png) and be at most 100 KiB (R10, R42). Any of those is
+  // InvalidArgument. A missing plan is NotFound. Who may create is the
+  // gateway's decision (ADR-0015).
+  rpc CreateDrawing(CreateDrawingRequest) returns (CreateDrawingResponse);
+  // GetDrawing reads a drawing's document, unchanged, with its version
+  // (R39). An item that is missing, in another plan than plan_id, archived,
+  // or not a drawing is NotFound.
+  rpc GetDrawing(GetDrawingRequest) returns (GetDrawingResponse);
+  // SaveDrawing replaces a drawing's document and thumbnail when its stored
+  // version is expected_version, as one compare-and-write, and bumps the
+  // item's updated_at in the same transaction (R40, R12). Any other version
+  // writes nothing and is Aborted with ErrorInfo reason VERSION_CONFLICT. The
+  // same document bytes at the current version write nothing and answer the
+  // current state (R13). NotFound as GetDrawing; InvalidArgument as
+  // CreateDrawing's document and thumbnail rules.
+  rpc SaveDrawing(SaveDrawingRequest) returns (SaveDrawingResponse);
+  // GetDrawingThumbnail reads a drawing's thumbnail alone, so a grid of
+  // drawings never loads a document (R41). NotFound as GetDrawing.
+  rpc GetDrawingThumbnail(GetDrawingThumbnailRequest) returns (GetDrawingThumbnailResponse);
 }
 
 message ChecklistItem {
@@ -264,4 +290,70 @@ message DeleteNoteCommentRequest {
   // user_id is the caller, who must be the comment's author or the plan's
   // owner.
   string user_id = 4;
+}
+
+// --- drawings (FS-KP5R3) ---
+//
+// A drawing is a checklist item of type "drawing" whose document and
+// thumbnail live beside it, never on ChecklistItem (ADR-0022). The document is
+// opaque bytes: plan-service stores and returns them without reading them.
+// user_id is the caller on every request (R45).
+
+message CreateDrawingRequest {
+  string plan_id = 1;
+  string user_id = 2;
+  // title becomes the item's description.
+  string title = 3;
+  bytes document = 4;
+  bytes thumbnail = 5;
+  // thumbnail_type is "image/webp" or "image/png".
+  string thumbnail_type = 6;
+}
+
+message CreateDrawingResponse {
+  ChecklistItem item = 1;
+  // version is the stored document's version, 1 on create.
+  int64 version = 2;
+}
+
+message GetDrawingRequest {
+  string plan_id = 1;
+  string user_id = 2;
+  string item_id = 3;
+}
+
+message GetDrawingResponse {
+  string item_id = 1;
+  bytes document = 2;
+  int64 version = 3;
+  // updated_at is the item's updated_at, the drawing's edited time (G18).
+  google.protobuf.Timestamp updated_at = 4;
+}
+
+message SaveDrawingRequest {
+  string plan_id = 1;
+  string user_id = 2;
+  string item_id = 3;
+  bytes document = 4;
+  bytes thumbnail = 5;
+  string thumbnail_type = 6;
+  // expected_version is the version the save started from.
+  int64 expected_version = 7;
+}
+
+message SaveDrawingResponse {
+  int64 version = 1;
+  google.protobuf.Timestamp updated_at = 2;
+}
+
+message GetDrawingThumbnailRequest {
+  string plan_id = 1;
+  string user_id = 2;
+  string item_id = 3;
+}
+
+message GetDrawingThumbnailResponse {
+  bytes image = 1;
+  string content_type = 2;
+  int64 version = 3;
 }
