@@ -409,6 +409,8 @@ export const getSuggestedVideos = async (
  *
  * THROWS an `ApiError`. `LLM_BUDGET_EXHAUSTED` (429) means AI is paused until
  * the next UTC day and the stored videos are unchanged.
+ * `VIDEO_REFRESH_LIMIT_REACHED` (429) means the caller's 5 refreshes for the
+ * UTC day are spent, across all their plans; the stored videos are unchanged.
  */
 export const refreshSuggestedVideos = async (
   planId: string,

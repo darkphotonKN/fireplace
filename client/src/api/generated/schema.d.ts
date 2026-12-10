@@ -415,7 +415,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh a plan's recommended videos
-         * @description Generates search terms from the plan's focus and checklist, finds one video per term, stores them as the plan's videos in place of the last set, and returns them. Call it only on the user's press. 429 · LLM_BUDGET_EXHAUSTED: the platform's daily token budget is spent and the stored videos are unchanged; retry after the next UTC midnight.
+         * @description Generates search terms from the plan's focus and checklist, finds one video per term, stores them as the plan's videos in place of the last set, and returns them. Call it only on the user's press. Each person gets 5 refreshes per UTC day across all their plans; a refresh that fails does not count. 429 · VIDEO_REFRESH_LIMIT_REACHED: the caller's 5 are spent and the stored videos are unchanged; retry after the next UTC midnight. 429 · LLM_BUDGET_EXHAUSTED: the platform's daily token budget is spent and the stored videos are unchanged; retry after the next UTC midnight.
          */
         post: operations["refreshSuggestedVideos"];
         delete?: never;

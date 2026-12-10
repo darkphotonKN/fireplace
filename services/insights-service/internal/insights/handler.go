@@ -474,12 +474,17 @@ func orderStatus(err error) error {
 	return customDayPlanStatus(err)
 }
 
-// generationStatus gives the legacy generators' budget refusal its wire form:
-// ResourceExhausted with LLM_BUDGET_EXHAUSTED as ErrorInfo, which the gateway
-// maps to 429 (FS-02JBZ R33). Anything else goes to the shared mapper as is.
+// generationStatus gives the legacy generators' refusals their wire form, each
+// ResourceExhausted with its code as ErrorInfo, which the gateway maps to 429:
+// the budget refusal is LLM_BUDGET_EXHAUSTED (FS-02JBZ R33), a person's spent
+// video refreshes VIDEO_REFRESH_LIMIT_REACHED. Anything else goes to the
+// shared mapper as is.
 func generationStatus(err error) error {
 	if errors.Is(err, ai.ErrBudgetExhausted) {
 		return commongrpc.WithCode(codes.ResourceExhausted, errcode.LLMBudgetExhausted, err.Error())
+	}
+	if errors.Is(err, ErrVideoRefreshLimitReached) {
+		return commongrpc.WithCode(codes.ResourceExhausted, errcode.VideoRefreshLimitReached, err.Error())
 	}
 	return err
 }

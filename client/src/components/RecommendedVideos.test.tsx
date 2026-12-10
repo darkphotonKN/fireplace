@@ -85,6 +85,22 @@ describe('RecommendedVideos on Refresh videos', () => {
     expect(screen.getByText('Kept one')).toBeInTheDocument();
   });
 
+  it('should say today\'s refreshes are used up over the daily cap, and keep the videos it had', async () => {
+    getSuggestedVideos.mockResolvedValue([video('Kept one')]);
+    refreshSuggestedVideos.mockRejectedValue(
+      new ApiError({ code: 'VIDEO_REFRESH_LIMIT_REACHED', status: 429, detail: 'whatever' } as never, 429)
+    );
+    render(<RecommendedVideos planId="plan-1" />);
+    await screen.findByText('Kept one');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh videos' }));
+
+    expect(
+      await screen.findByText('You’ve used today’s 5 video refreshes. Try again tomorrow.')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Kept one')).toBeInTheDocument();
+  });
+
   it('should say the refresh failed on any other error, and keep the videos it had', async () => {
     getSuggestedVideos.mockResolvedValue([video('Kept one')]);
     refreshSuggestedVideos.mockRejectedValue(
