@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	commonhelpers "github.com/darkphotonKN/fireplace/common/utils"
 	"github.com/google/uuid"
@@ -72,6 +73,43 @@ func (s *videoStore) SaveVideos(ctx context.Context, planID uuid.UUID, videos []
 	`, planID, raw)
 	if err != nil {
 		return commonhelpers.WrapDBErr("plan videos", "save", err)
+	}
+	return nil
+}
+
+// SpendRefresh is one conditional upsert on (user, date) in
+// video_refresh_counters. Concurrent spends serialize on the row and each
+// re-checks spent < cap against the committed count, so at most
+// VideoRefreshCap ever succeed. No row returned means the cap is spent.
+func (s *videoStore) SpendRefresh(ctx context.Context, userID uuid.UUID, day time.Time) error {
+	var spent int
+	err := s.db.GetContext(ctx, &spent, `
+	INSERT INTO video_refresh_counters (user_id, refresh_date, spent)
+	VALUES ($1, $2::date, 1)
+	ON CONFLICT (user_id, refresh_date)
+	DO UPDATE SET spent = video_refresh_counters.spent + 1
+	WHERE video_refresh_counters.spent < $3
+	RETURNING spent
+	`, userID, day.UTC().Format(time.DateOnly), VideoRefreshCap)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: %d of %d spent on %s",
+			ErrVideoRefreshLimitReached, VideoRefreshCap, VideoRefreshCap, day.UTC().Format(time.DateOnly))
+	}
+	if err != nil {
+		return commonhelpers.WrapDBErr("video refresh counters", "spend", err)
+	}
+	return nil
+}
+
+// ReturnRefresh gives back one spent refresh for (user, date), never below
+// none.
+func (s *videoStore) ReturnRefresh(ctx context.Context, userID uuid.UUID, day time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+	UPDATE video_refresh_counters SET spent = spent - 1
+	WHERE user_id = $1 AND refresh_date = $2::date AND spent > 0
+	`, userID, day.UTC().Format(time.DateOnly))
+	if err != nil {
+		return commonhelpers.WrapDBErr("video refresh counters", "return", err)
 	}
 	return nil
 }

@@ -56,3 +56,17 @@ func TestHandler_BudgetExhaustedIsResourceExhaustedWithItsCode(t *testing.T) {
 		})
 	}
 }
+
+// Over a person's daily video refreshes, RefreshSuggestedVideos answers
+// ResourceExhausted with VIDEO_REFRESH_LIMIT_REACHED, which the gateway maps
+// to 429.
+func TestHandler_VideoRefreshLimitIsResourceExhaustedWithItsCode(t *testing.T) {
+	h := NewHandler(failingInsights{err: fmt.Errorf("insights: refresh suggested videos: %w", ErrVideoRefreshLimitReached)}, nil, nil)
+	_, err := h.RefreshSuggestedVideos(context.Background(), &pb.RefreshSuggestedVideosRequest{PlanId: uuid.NewString(), UserId: uuid.NewString()})
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("code = %v, want ResourceExhausted (%v)", status.Code(err), err)
+	}
+	if code, ok := commongrpc.DomainCode(err); !ok || code != errcode.VideoRefreshLimitReached {
+		t.Fatalf("domain code = %q (ok %v), want VIDEO_REFRESH_LIMIT_REACHED", code, ok)
+	}
+}

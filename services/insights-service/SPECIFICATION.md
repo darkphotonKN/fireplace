@@ -67,7 +67,7 @@ insights-service is the **owner** of the AI Insights + video-suggestion domain i
 | `GenerateSuggestion`       | `plan_id`, `user_id` | `suggestion` (string)                                          | One verb-first actionable checklist item, 4–20 words.                                            |
 | `GenerateDailySuggestions` | `plan_id`, `user_id` | `suggestions` (repeated string)                                | 3 items derived from longterm tasks; each draw nudged away from the prior so they don't collide. |
 | `GetSuggestedVideos`       | `plan_id`, `user_id` | `videos` (repeated `Video{title,url,source,type,description}`) | Read: the plan's stored videos, or none. Never calls the model or the finder (ADR-0019).          |
-| `RefreshSuggestedVideos`   | `plan_id`, `user_id` | `videos` (repeated `Video{title,url,source,type,description}`) | The user's Refresh videos press: generates 3 search terms, crawls one YouTube search per term and takes the first hit, then stores the set for the plan in place of the last one. |
+| `RefreshSuggestedVideos`   | `plan_id`, `user_id` | `videos` (repeated `Video{title,url,source,type,description}`) | The user's Refresh videos press: generates 3 search terms, crawls one YouTube search per term and takes the first hit, then stores the set for the plan in place of the last one. Capped at 5 per user per UTC day: over it, `ResourceExhausted` + `VIDEO_REFRESH_LIMIT_REACHED`. |
 
 All requests carry `user_id` for ownership assertion. Every method first calls plan-service `GetPlan` (which enforces ownership by taking `user_id`) to fetch plan context. Errors map through the shared gRPC error mapper; a malformed `plan_id`/`user_id` → `InvalidArgument`, stub generator → `Internal`.
 
@@ -121,6 +121,16 @@ Index: `(plan_id, insight_type, created_at DESC)` for "latest insights for a pla
 
 One row per plan, replaced by each `RefreshSuggestedVideos`; read by `GetSuggestedVideos`. Per plan, not per user: every member of a shared plan sees the same set.
 
+### `video_refresh_counters` (migration 000020)
+
+| Column         | Type             | Notes                                       |
+| -------------- | ---------------- | ------------------------------------------- |
+| `user_id`      | UUID             | PK with `refresh_date`; auth owns users     |
+| `refresh_date` | DATE             | server UTC date                             |
+| `spent`        | INTEGER NOT NULL | refreshes spent that day; CHECK `>= 0`      |
+
+`RefreshSuggestedVideos` spends one row count per press with a conditional upsert, so at most `VideoRefreshCap` (5) succeed per user and day, across all their plans. A refresh that stores nothing gives its spend back.
+
 ### `processed_events` (migration 000002)
 
 | Column       | Type          | Notes                            |
@@ -135,7 +145,7 @@ PK `(event_id, consumer)` enforces dedup. Append-only ledger — never updated (
 
 - **Prompt: single suggestion** — one concrete task, verb-first, specific enough for one sitting, relevant to plan focus, **4–20 words**, no trailing punctuation or commentary.
 - **Daily suggestions** — 3 items, biased toward breaking down **longterm** checklist items; each subsequent draw is instructed not to closely repeat the previous, so the set is de-duped.
-- **Video suggestions** — prompt asks for exactly 3 relevant search terms from focus + checklist; terms feed the video-finder. Generated only on the user's Refresh videos press and stored per plan; the plan page's load reads the stored set and never generates (ADR-0019 clauses 1–2).
+- **Video suggestions** — prompt asks for exactly 3 relevant search terms from focus + checklist; terms feed the video-finder. Generated only on the user's Refresh videos press and stored per plan; the plan page's load reads the stored set and never generates (ADR-0019 clauses 1–2). Each person gets 5 refreshes per UTC day across all their plans, so one account can't spend the platform's token budget on videos; a refresh that fails or is refused does not count.
 - **Ownership** — every request carries `user_id`; plan context is fetched via plan-service `GetPlan`, which enforces ownership, so generation is gated on the caller owning the plan. `AssertPlanOwnership` is also available for a standalone check.
 - **Idempotency / exactly-once** — DB `(event_id, consumer)` is authority; Redis is best-effort; ledger + business write are atomic.
 
@@ -148,6 +158,8 @@ PK `(event_id, consumer)` enforces dedup. Append-only ledger — never updated (
 - **All crawls fail** — `RefreshSuggestedVideos` returns `Internal` and stores nothing; a partial failure yields a `No relevant video found` placeholder for that term only.
 - **Refresh refused or failed** — over the token budget (`ResourceExhausted`, `LLM_BUDGET_EXHAUSTED`) or on any generation error, nothing is stored and the last set stays.
 - **Never refreshed** — `GetSuggestedVideos` returns an empty list; the page offers Refresh videos.
+- **Daily refreshes spent** — the 6th `RefreshSuggestedVideos` of a user's UTC day is `ResourceExhausted` + `VIDEO_REFRESH_LIMIT_REACHED` after the plan is read and before the model or finder is asked; nothing is generated or stored. The next UTC day resets.
+- **Refresh fails after spending** — budget refusal, model or finder failure, or a failed save gives the spend back, so failures never use up the cap.
 - **plan-service unreachable** — plan-client dial/discovery failures surface as server faults (`Internal`); mapped status codes (`NotFound`, `PermissionDenied`, `InvalidArgument`, `Unauthenticated`) translate to the corresponding domain sentinels.
 
 ## Owned elsewhere

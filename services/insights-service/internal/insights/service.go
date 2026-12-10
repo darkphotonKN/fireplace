@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -32,11 +33,28 @@ type VideoFinder interface {
 	FindVideos(ctx context.Context, searchTerms []string) ([]Video, error)
 }
 
-// VideoStore keeps the videos the last refresh found, one set per plan. A plan
-// with nothing stored has no videos (nil). The concrete is NewVideoStore.
+// VideoRefreshCap is how many Refresh videos presses one person gets per
+// server UTC day, across all their plans. It bounds what one account can spend
+// of the platform's token budget on videos.
+const VideoRefreshCap = 5
+
+// ErrVideoRefreshLimitReached: the person's VideoRefreshCap refreshes for the
+// day are spent. Nothing is generated and the stored videos are untouched.
+var ErrVideoRefreshLimitReached = errors.New("insights: video refresh limit reached")
+
+// VideoStore keeps the videos the last refresh found, one set per plan, and
+// counts each person's refreshes per day. A plan with nothing stored has no
+// videos (nil). The concrete is NewVideoStore.
 type VideoStore interface {
 	GetVideos(ctx context.Context, planID uuid.UUID) ([]Video, error)
 	SaveVideos(ctx context.Context, planID uuid.UUID, videos []Video) error
+	// SpendRefresh takes one of userID's refreshes for day's date. The check
+	// and the increment are one atomic step: with VideoRefreshCap spent it
+	// fails with ErrVideoRefreshLimitReached and counts nothing.
+	SpendRefresh(ctx context.Context, userID uuid.UUID, day time.Time) error
+	// ReturnRefresh gives back one spent refresh, for a refresh that stored
+	// nothing. With nothing spent it does nothing.
+	ReturnRefresh(ctx context.Context, userID uuid.UUID, day time.Time) error
 }
 
 // PlanGateway is the slice of plan-service this package depends on. Tests can
@@ -222,16 +240,43 @@ func (s *Service) GetSuggestedVideos(ctx context.Context, planID, userID uuid.UU
 // turns them into videos, and stores them as the plan's set in place of the
 // last one. A refused or failed generation stores nothing, so the last set
 // stays.
+//
+// Each person gets VideoRefreshCap refreshes per server UTC day across all
+// their plans. One is spent once the plan is read, before the model is asked;
+// over the cap it is ErrVideoRefreshLimitReached and nothing else happens. A
+// refresh that stores nothing gives its spend back.
 func (s *Service) RefreshSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]Video, error) {
 	pc, err := s.plans.GetPlanContext(ctx, planID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("insights: refresh suggested videos: %w", err)
 	}
 
+	day := time.Now().UTC()
+	if err := s.videoStore.SpendRefresh(ctx, userID, day); err != nil {
+		return nil, fmt.Errorf("insights: refresh suggested videos: %w", err)
+	}
+	videos, err := s.findVideos(ctx, planID, userID, pc)
+	if err == nil {
+		err = s.videoStore.SaveVideos(ctx, planID, videos)
+	}
+	if err != nil {
+		if rerr := s.videoStore.ReturnRefresh(ctx, userID, day); rerr != nil {
+			slog.WarnContext(ctx, "insights: could not give back a failed video refresh",
+				"err", rerr, "user_id", userID)
+		}
+		return nil, fmt.Errorf("insights: refresh suggested videos: %w", err)
+	}
+	return videos, nil
+}
+
+// findVideos asks the model for search terms from pc and turns them into
+// videos. It stores nothing.
+func (s *Service) findVideos(ctx context.Context, planID, userID uuid.UUID, pc *PlanContext) ([]Video, error) {
+
 	call := ai.Call{Kind: ai.KindVideoTerms, PlanID: planID, UserID: userID}
 	raw, err := s.searchTermGen.Generate(ctx, call, buildVideoSearchPrompt(pc))
 	if err != nil {
-		return nil, fmt.Errorf("insights: refresh suggested videos: generate search terms: %w", err)
+		return nil, fmt.Errorf("generate search terms: %w", err)
 	}
 
 	// The prompt asks for one search term per line. Blank lines are dropped: a
@@ -244,19 +289,15 @@ func (s *Service) RefreshSuggestedVideos(ctx context.Context, planID, userID uui
 		}
 	}
 
-	videos := []Video{}
-	if len(searchTerms) > 0 {
-		videos, err = s.videos.FindVideos(ctx, searchTerms)
-		if err != nil {
-			return nil, fmt.Errorf("insights: refresh suggested videos: find videos: %w", err)
-		}
-		if videos == nil {
-			videos = []Video{}
-		}
+	if len(searchTerms) == 0 {
+		return []Video{}, nil
 	}
-
-	if err := s.videoStore.SaveVideos(ctx, planID, videos); err != nil {
-		return nil, fmt.Errorf("insights: refresh suggested videos: %w", err)
+	videos, err := s.videos.FindVideos(ctx, searchTerms)
+	if err != nil {
+		return nil, fmt.Errorf("find videos: %w", err)
+	}
+	if videos == nil {
+		videos = []Video{}
 	}
 	return videos, nil
 }
