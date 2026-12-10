@@ -126,6 +126,9 @@ func TestTickEntry_NewStep_BindsToAValidChildOrIsNotTickable(t *testing.T) {
 		{"note", func(f *fixture) *uuid.UUID {
 			return ptr(withChild(f, tf, tf.dp, func(it *guided.PlanItem) { it.Type = "note" }))
 		}, false},
+		{"drawing", func(f *fixture) *uuid.UUID {
+			return ptr(withChild(f, tf, tf.dp, func(it *guided.PlanItem) { it.Type = "drawing" }))
+		}, false},
 		{"archived child", func(f *fixture) *uuid.UUID {
 			return ptr(withChild(f, tf, tf.dp, func(it *guided.PlanItem) { it.Archived = true }))
 		}, false},

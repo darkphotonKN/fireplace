@@ -63,6 +63,31 @@ func TestFormatChecklist_AMultiLineNoteIsOneLine(t *testing.T) {
 	}
 }
 
+// FS-KP5R3 R62, D11: the prompt lines carry only tasks and notes. A drawing,
+// or any type added later, is left out rather than written as a task, so its
+// title never reaches the suggestion or video prompts.
+func TestFormatChecklist_OnlyTasksAndNotesReachThePrompt(t *testing.T) {
+	pc := &PlanContext{Focus: "Learn Go", ChecklistItems: []ChecklistItem{
+		{Description: "Write the handler", Scope: "longterm", Type: "task"},
+		{Description: "Whiteboard of the request flow", Scope: "longterm", Type: "drawing"},
+		{Description: "remember the visited set", Scope: "longterm", Type: "note"},
+		{Description: "Some future kind of item", Scope: "longterm", Type: "gizmo"},
+	}}
+
+	want := "A longterm task: Write the handler\nA longterm note: remember the visited set\n"
+	if got := formatChecklist(pc); got != want {
+		t.Fatalf("checklist = %q, want %q", got, want)
+	}
+	for name, prompt := range map[string]string{
+		"suggestion": buildChecklistPrompt(pc, ""),
+		"videos":     buildVideoSearchPrompt(pc),
+	} {
+		if strings.Contains(prompt, "Whiteboard") || strings.Contains(prompt, "future kind") {
+			t.Errorf("%s prompt carries a non-task, non-note item:\n%s", name, prompt)
+		}
+	}
+}
+
 // R45: however long the note, it adds at most 280 characters of its text to
 // the suggestion and video prompts.
 func TestPrompts_ALongNoteAddsAtMost280Characters(t *testing.T) {

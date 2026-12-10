@@ -6,12 +6,14 @@ import (
 	"time"
 
 	"github.com/darkphotonKN/fireplace/services/insights-service/internal/guided"
+	"github.com/google/uuid"
 )
 
-// FS-PGG2N R45: the day plan reads notes through the plan tree, which leaves
-// them out, so a long note changes neither the day plan's prompt nor its
-// plan-state hash, and so never triggers a regeneration.
-func TestDayPlan_ANotesBodyChangesNeitherPromptNorHash(t *testing.T) {
+// FS-PGG2N R45, FS-KP5R3 R61: the day plan reads items through the plan
+// tree, which leaves notes and drawings out, so a long note or an added
+// drawing changes neither the day plan's prompt nor its plan-state hash, and
+// so never triggers a regeneration.
+func TestDayPlan_ANoteOrDrawingChangesNeitherPromptNorHash(t *testing.T) {
 	tf := newTreeFixture()
 	date := time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC)
 	profile := PlanProfile{Type: "learning", Focus: "Graphs"}
@@ -23,14 +25,24 @@ func TestDayPlan_ANotesBodyChangesNeitherPromptNorHash(t *testing.T) {
 			withLongNote[i].Description = longBody
 		}
 	}
-	before, after := guided.NewPlanTree(tf.items()), guided.NewPlanTree(withLongNote)
-
-	if (planState{Tree: before, Profile: profile, Date: date}).hash() != (planState{Tree: after, Profile: profile, Date: date}).hash() {
-		t.Fatal("a note's body changed the day plan's state hash")
-	}
+	withDrawing := append(tf.items(), guided.PlanItem{ID: uuid.New(), Description: "Whiteboard of the BFS frontier", Type: "drawing", Scope: "longterm"})
+	before := guided.NewPlanTree(tf.items())
 	a := buildPrompt(promptInput{Tree: before, Profile: profile, Date: date})
-	b := buildPrompt(promptInput{Tree: after, Profile: profile, Date: date})
-	if a != b || strings.Contains(b.User, "very long note body") || strings.Contains(a.User, "remember the visited set") {
-		t.Fatal("a note's text reached the day plan's prompt")
+
+	for name, tt := range map[string]struct {
+		items []guided.PlanItem
+		text  string
+	}{
+		"a long note":     {withLongNote, "very long note body"},
+		"a drawing added": {withDrawing, "Whiteboard"},
+	} {
+		after := guided.NewPlanTree(tt.items)
+		if (planState{Tree: before, Profile: profile, Date: date}).hash() != (planState{Tree: after, Profile: profile, Date: date}).hash() {
+			t.Fatalf("%s changed the day plan's state hash", name)
+		}
+		b := buildPrompt(promptInput{Tree: after, Profile: profile, Date: date})
+		if a != b || strings.Contains(b.User, tt.text) || strings.Contains(a.User, "remember the visited set") {
+			t.Fatalf("%s: its text reached the day plan's prompt", name)
+		}
 	}
 }

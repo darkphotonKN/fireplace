@@ -286,22 +286,33 @@ Please use this information to now provide exactly 3 relevant search terms.`, pc
 // what a suggestion spends.
 const NotePromptCap = 280
 
-// formatChecklist flattens checklist items into prompt lines.
+// The item types a prompt carries, as plan-service reports them.
+const (
+	itemTypeTask = "task"
+	itemTypeNote = "note"
+)
+
+// formatChecklist flattens checklist items into prompt lines: tasks and notes
+// only. Any other type, a drawing or one added later, is left out rather than
+// written as a task (FS-KP5R3 R62, D11).
 func formatChecklist(pc *PlanContext) string {
 	var b strings.Builder
 	for _, item := range pc.ChecklistItems {
+		if item.Type != itemTypeTask && item.Type != itemTypeNote {
+			continue
+		}
 		b.WriteString(promptLine(item))
 		b.WriteByte('\n')
 	}
 	return b.String()
 }
 
-// promptLine is one item's line in a prompt. A task is its full description.
-// A note is its summary, else the first NotePromptCap characters of its body
-// (R45). A note's text has its whitespace collapsed to single spaces first,
-// so a multi-line body or summary stays on the item's one line.
+// promptLine is one task's or note's line in a prompt. A task is its full
+// description. A note is its summary, else the first NotePromptCap characters
+// of its body (R45). A note's text has its whitespace collapsed to single
+// spaces first, so a multi-line body or summary stays on the item's one line.
 func promptLine(item ChecklistItem) string {
-	if item.Type != "note" {
+	if item.Type == itemTypeTask {
 		return fmt.Sprintf("A %s task: %s", item.Scope, item.Description)
 	}
 	text := item.Description

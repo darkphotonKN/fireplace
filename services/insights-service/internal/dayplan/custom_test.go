@@ -118,12 +118,16 @@ func TestAddCustomDayPlanEntry_AnItemAlreadyInThePlanReturnsItUnchangedEvenWhenF
 func TestAddCustomDayPlanEntry_RefusesAnItemThatIsNotPickable(t *testing.T) {
 	tf := newTreeFixture()
 	f := newFixture(tf.items())
-	daily := uuid.New()
-	f.plans.setItems(append(tf.items(), guided.PlanItem{ID: daily, Description: "Stand-up", Type: "task", Scope: "daily"}))
+	daily, drawing := uuid.New(), uuid.New()
+	f.plans.setItems(append(tf.items(),
+		guided.PlanItem{ID: daily, Description: "Stand-up", Type: "task", Scope: "daily"},
+		guided.PlanItem{ID: drawing, Description: "Whiteboard", Type: "drawing", Scope: "longterm"},
+	))
 
 	for name, item := range map[string]uuid.UUID{
 		"archived":                  tf.archived,
 		"note":                      tf.note,
+		"drawing":                   drawing,
 		"daily scope":               daily,
 		"unknown or another plan's": uuid.New(),
 	} {
