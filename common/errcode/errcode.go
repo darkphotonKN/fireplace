@@ -74,6 +74,12 @@ const (
 	// the next date resets. Decided by insights-service and sent as an
 	// ErrorInfo detail on ResourceExhausted.
 	DayPlanOrderLimit Code = "DAY_PLAN_ORDER_LIMIT"
+	// VideoRefreshLimitReached (429): the caller has spent their 5 Refresh
+	// videos presses for the server's UTC day, across all their plans
+	// (ADR-0019). The stored videos are untouched; the next UTC day resets.
+	// Decided by insights-service and sent as an ErrorInfo detail on
+	// ResourceExhausted.
+	VideoRefreshLimitReached Code = "VIDEO_REFRESH_LIMIT_REACHED"
 
 	// DailyScopeRetired (400): an item was created as, or updated to, scope
 	// `daily` (FS-02JBZ R51). The enum value stays in the proto and the HTTP

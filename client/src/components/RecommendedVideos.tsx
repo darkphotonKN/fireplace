@@ -21,12 +21,27 @@ const getYouTubeThumbnail = (url: string) => {
 const QUIET_ACTION =
   "shrink-0 rounded-control px-3 py-1.5 text-sm text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 
-type RefreshFailure = "paused" | "failed";
+type RefreshFailure = "paused" | "capped" | "failed";
+
+/** What each refusal says. On the code, never the detail (ADR-0004). */
+const FAILURE_MESSAGES: Record<RefreshFailure, string> = {
+  paused: "AI is paused until tomorrow, so videos can’t be refreshed.",
+  capped: "You’ve used today’s 5 video refreshes. Try again tomorrow.",
+  failed: "Couldn’t refresh videos. Try again.",
+};
+
+function failureFor(code: string | undefined): RefreshFailure {
+  if (code === "LLM_BUDGET_EXHAUSTED") return "paused";
+  if (code === "VIDEO_REFRESH_LIMIT_REACHED") return "capped";
+  return "failed";
+}
 
 /**
  * A plan's Recommended videos (ADR-0019). On load it reads the stored set,
  * which never calls the model. Only the Refresh videos press generates: it
- * replaces the set, and a failed refresh keeps the one already shown.
+ * replaces the set, and a failed refresh keeps the one already shown. Each
+ * person gets 5 refreshes a day; past that the server refuses with
+ * VIDEO_REFRESH_LIMIT_REACHED.
  */
 export default function RecommendedVideos({ planId }: { planId: string }) {
   const [videos, setVideos] = useState<VideoSuggestion[]>([]);
@@ -61,12 +76,11 @@ export default function RecommendedVideos({ planId }: { planId: string }) {
     try {
       setVideos(await refreshSuggestedVideos(planId));
     } catch (error) {
-      // On the code, never the detail (ADR-0004).
-      const code = error instanceof ApiError ? error.code : undefined;
-      if (code !== "LLM_BUDGET_EXHAUSTED") {
+      const kind = failureFor(error instanceof ApiError ? error.code : undefined);
+      if (kind === "failed") {
         console.error("Error refreshing video suggestions:", error);
       }
-      setFailure(code === "LLM_BUDGET_EXHAUSTED" ? "paused" : "failed");
+      setFailure(kind);
     } finally {
       setRefreshing(false);
     }
@@ -88,9 +102,7 @@ export default function RecommendedVideos({ planId }: { planId: string }) {
       <div className="space-y-4 p-6 pt-0">
         {failure && (
           <p className="text-sm text-muted-foreground" role="status">
-            {failure === "paused"
-              ? "AI is paused until tomorrow, so videos can’t be refreshed."
-              : "Couldn’t refresh videos. Try again."}
+            {FAILURE_MESSAGES[failure]}
           </p>
         )}
         {loading ? (

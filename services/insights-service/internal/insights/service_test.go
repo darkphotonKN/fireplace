@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/darkphotonKN/fireplace/services/insights-service/internal/ai"
 	"github.com/google/uuid"
@@ -25,13 +26,42 @@ func (c *countingPlans) GetPlanContext(ctx context.Context, planID, userID uuid.
 	return &PlanContext{Focus: "Learn Go"}, nil
 }
 
-// memVideoStore is a VideoStore over a map.
+// memVideoStore is a VideoStore over maps. Refresh spends are counted per
+// user and day, capped at VideoRefreshCap like the Postgres store.
 type memVideoStore struct {
 	byPlan map[uuid.UUID][]Video
 	saves  int
+	spent  map[string]int
 }
 
-func newMemVideoStore() *memVideoStore { return &memVideoStore{byPlan: map[uuid.UUID][]Video{}} }
+func newMemVideoStore() *memVideoStore {
+	return &memVideoStore{byPlan: map[uuid.UUID][]Video{}, spent: map[string]int{}}
+}
+
+func refreshKey(userID uuid.UUID, day time.Time) string {
+	return userID.String() + "/" + day.Format(time.DateOnly)
+}
+
+func (m *memVideoStore) SpendRefresh(ctx context.Context, userID uuid.UUID, day time.Time) error {
+	k := refreshKey(userID, day)
+	if m.spent[k] >= VideoRefreshCap {
+		return ErrVideoRefreshLimitReached
+	}
+	m.spent[k]++
+	return nil
+}
+
+func (m *memVideoStore) ReturnRefresh(ctx context.Context, userID uuid.UUID, day time.Time) error {
+	if k := refreshKey(userID, day); m.spent[k] > 0 {
+		m.spent[k]--
+	}
+	return nil
+}
+
+// spentToday is how many refreshes userID has spent on the server's UTC day.
+func (m *memVideoStore) spentToday(userID uuid.UUID) int {
+	return m.spent[refreshKey(userID, time.Now().UTC())]
+}
 
 func (m *memVideoStore) GetVideos(ctx context.Context, planID uuid.UUID) ([]Video, error) {
 	return m.byPlan[planID], nil
@@ -55,10 +85,16 @@ func (r *callRecorder) Generate(ctx context.Context, call ai.Call, prompt string
 	return r.out, r.err
 }
 
-type stubVideos struct{ asked int }
+type stubVideos struct {
+	asked int
+	err   error
+}
 
 func (s *stubVideos) FindVideos(ctx context.Context, terms []string) ([]Video, error) {
 	s.asked++
+	if s.err != nil {
+		return nil, s.err
+	}
 	return []Video{{Title: "v"}}, nil
 }
 
@@ -194,4 +230,78 @@ func TestService_RefreshSuggestedVideosStoresWhatTheNextReadServes(t *testing.T)
 	if len(terms.calls) != 1 || finder.asked != 1 || store.saves != 1 {
 		t.Fatalf("model %d, finder %d, saves %d; want 1 each", len(terms.calls), finder.asked, store.saves)
 	}
+}
+
+// A person gets VideoRefreshCap refreshes a UTC day across all their plans, so
+// one account cannot spend the platform's token budget on videos. The next is
+// refused before the model is asked, and the stored set is untouched.
+func TestService_RefreshSuggestedVideosIsCappedPerUserPerDay(t *testing.T) {
+	terms, finder, store := &callRecorder{out: "go"}, &stubVideos{}, newMemVideoStore()
+	svc := NewService(stubPlans{}, &callRecorder{}, terms, finder, store, nil, nil, nil)
+	ctx := context.Background()
+	user, planA, planB := uuid.New(), uuid.New(), uuid.New()
+
+	for i := range VideoRefreshCap {
+		plan := planA
+		if i%2 == 1 {
+			plan = planB // a second plan does not reset the count
+		}
+		if _, err := svc.RefreshSuggestedVideos(ctx, plan, user); err != nil {
+			t.Fatalf("refresh %d: %v", i+1, err)
+		}
+	}
+	kept := store.byPlan[planA]
+	calls, saves := len(terms.calls), store.saves
+
+	_, err := svc.RefreshSuggestedVideos(ctx, planA, user)
+	if !errors.Is(err, ErrVideoRefreshLimitReached) {
+		t.Fatalf("refresh %d = %v, want ErrVideoRefreshLimitReached", VideoRefreshCap+1, err)
+	}
+	if len(terms.calls) != calls || finder.asked != VideoRefreshCap || store.saves != saves {
+		t.Fatalf("over the cap: %d new model calls, finder %d, %d new saves; want none",
+			len(terms.calls)-calls, finder.asked, store.saves-saves)
+	}
+	if !reflect.DeepEqual(store.byPlan[planA], kept) {
+		t.Fatalf("stored videos = %v, want %v kept", store.byPlan[planA], kept)
+	}
+
+	if _, err := svc.RefreshSuggestedVideos(ctx, planA, uuid.New()); err != nil {
+		t.Fatalf("another member's refresh = %v, want it allowed: the cap is per person", err)
+	}
+}
+
+// A refresh that stores nothing (the token budget refused, the model or the
+// finder failed) gives its spend back, so failures never use up the cap. A
+// plan the caller can't read spends nothing.
+func TestService_AFailedRefreshDoesNotCount(t *testing.T) {
+	ctx := context.Background()
+	user, plan := uuid.New(), uuid.New()
+	cases := map[string]*Service{}
+
+	refusedStore := newMemVideoStore()
+	cases["budget refused"] = NewService(stubPlans{}, &callRecorder{}, &callRecorder{err: ai.ErrBudgetExhausted}, &stubVideos{}, refusedStore, nil, nil, nil)
+	finderStore := newMemVideoStore()
+	cases["finder failed"] = NewService(stubPlans{}, &callRecorder{}, &callRecorder{out: "go"}, &stubVideos{err: errors.New("youtube down")}, finderStore, nil, nil, nil)
+	missingStore := newMemVideoStore()
+	cases["plan not found"] = NewService(missingPlans{}, &callRecorder{}, &callRecorder{out: "go"}, &stubVideos{}, missingStore, nil, nil, nil)
+	stores := map[string]*memVideoStore{"budget refused": refusedStore, "finder failed": finderStore, "plan not found": missingStore}
+
+	for name, svc := range cases {
+		t.Run(name, func(t *testing.T) {
+			for range VideoRefreshCap + 1 {
+				if _, err := svc.RefreshSuggestedVideos(ctx, plan, user); err == nil || errors.Is(err, ErrVideoRefreshLimitReached) {
+					t.Fatalf("refresh = %v, want the failure itself", err)
+				}
+			}
+			if got := stores[name].spentToday(user); got != 0 {
+				t.Fatalf("spent = %d after failed refreshes, want 0", got)
+			}
+		})
+	}
+}
+
+type missingPlans struct{}
+
+func (missingPlans) GetPlanContext(ctx context.Context, planID, userID uuid.UUID) (*PlanContext, error) {
+	return nil, errors.New("plan not found")
 }

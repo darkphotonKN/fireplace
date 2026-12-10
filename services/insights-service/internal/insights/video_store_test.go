@@ -2,10 +2,12 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -84,5 +86,43 @@ func TestVideoStore_SaveReplacesAndGetReturnsTheLastSet(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, second) {
 		t.Fatalf("videos = %#v, want the last set %#v", got, second)
+	}
+}
+
+// The refresh counter allows VideoRefreshCap spends per user and day, refuses
+// the next without counting it, gives one back on ReturnRefresh, and starts
+// again on the next day.
+func TestVideoStore_RefreshSpendsAreCappedPerUserPerDay(t *testing.T) {
+	db := openVideoStoreTestDB(t)
+	var exists bool
+	if err := db.Get(&exists, `SELECT to_regclass('public.video_refresh_counters') IS NOT NULL`); err != nil || !exists {
+		t.Skip("video_refresh_counters not migrated in the test database")
+	}
+	store := NewVideoStore(db)
+	ctx := context.Background()
+	user := uuid.New()
+	t.Cleanup(func() {
+		if _, err := db.Exec(`DELETE FROM video_refresh_counters WHERE user_id = $1`, user); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+	today := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+
+	for i := range VideoRefreshCap {
+		if err := store.SpendRefresh(ctx, user, today); err != nil {
+			t.Fatalf("spend %d: %v", i+1, err)
+		}
+	}
+	if err := store.SpendRefresh(ctx, user, today); !errors.Is(err, ErrVideoRefreshLimitReached) {
+		t.Fatalf("spend %d = %v, want ErrVideoRefreshLimitReached", VideoRefreshCap+1, err)
+	}
+	if err := store.ReturnRefresh(ctx, user, today); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SpendRefresh(ctx, user, today); err != nil {
+		t.Fatalf("spend after a return = %v, want it allowed", err)
+	}
+	if err := store.SpendRefresh(ctx, user, today.AddDate(0, 0, 1)); err != nil {
+		t.Fatalf("spend on the next day = %v, want it allowed", err)
 	}
 }

@@ -255,3 +255,27 @@ func TestInsights_BudgetExhaustedIs429WithItsCode(t *testing.T) {
 		t.Fatal("GET /api/insights/suggest-videos declares 429, but a read never generates")
 	}
 }
+
+// Over a person's daily video refreshes insights-service answers
+// ResourceExhausted with VIDEO_REFRESH_LIMIT_REACHED; the refresh publishes it
+// as 429 with that code, and its contract says so.
+func TestInsights_VideoRefreshLimitIs429WithItsCode(t *testing.T) {
+	f := failingGenerators{err: commongrpc.WithCode(codes.ResourceExhausted, errcode.VideoRefreshLimitReached, "5 of 5 spent")}
+	api := newInsightsAPI(t, f, f)
+
+	resp := api.Do(http.MethodPost, "/api/insights/suggest-videos?plan_id="+uuid.NewString())
+
+	if resp.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429: %s", resp.Code, resp.Body.String())
+	}
+	var p struct {
+		Code errcode.Code `json:"code"`
+	}
+	json.Unmarshal(resp.Body.Bytes(), &p)
+	if p.Code != errcode.VideoRefreshLimitReached {
+		t.Fatalf("code = %q, want VIDEO_REFRESH_LIMIT_REACHED", p.Code)
+	}
+	if d := api.OpenAPI().Paths["/api/insights/suggest-videos"].Post.Description; !strings.Contains(d, "VIDEO_REFRESH_LIMIT_REACHED") {
+		t.Fatalf("POST description does not name VIDEO_REFRESH_LIMIT_REACHED: %q", d)
+	}
+}
