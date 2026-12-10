@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import { pomodoro } from '@/lib/pomodoro';
 import Pomodoro from './Pomodoro';
+import Scratchpad from './Scratchpad';
 import TodayTally from './TodayTally';
 
 /**
@@ -36,6 +37,7 @@ export interface WidgetDefinition {
 /** A widget appears here when its slice lands; until then it has no entry. */
 const registry: Partial<Record<WidgetId, WidgetDefinition>> = {
   pomodoro: { title: 'Pomodoro', component: Pomodoro, onHidden: pomodoro.pause },
+  scratchpad: { title: 'Scratchpad', component: Scratchpad },
   today_tally: { title: 'Today', component: TodayTally },
 };
 
