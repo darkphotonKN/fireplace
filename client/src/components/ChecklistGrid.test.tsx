@@ -271,6 +271,29 @@ describe('ChecklistGrid traced milestone (FS-FSFEC R33)', () => {
   });
 });
 
+describe('ChecklistGrid match wash (FS-MKX8V R11)', () => {
+  // The nearest washed box around a piece of text, if any.
+  const washOf = (text: string) => screen.getByText(text).closest('[class~="bg-primary/20"]');
+
+  it('should wash the matched step rows and a matched note card, never a card shown only for its step', () => {
+    renderGrid({ matchedIds: new Set(['c2', 'p3']) });
+
+    expect(washOf('channels')).not.toBeNull();
+    expect(washOf('goroutines')).toBeNull();
+    // Learn Go is shown for its step; its title row carries no wash, nor the card.
+    expect(washOf('Learn Go')).toBeNull();
+    expect(card('p1').className).not.toContain('bg-primary/20');
+    expect(washOf('Reading list')).not.toBeNull();
+    expect(washOf('DDIA')).toBeNull();
+  });
+
+  it("should wash a matched milestone's title row", () => {
+    renderGrid({ matchedIds: new Set(['p1']) });
+    expect(washOf('Learn Go')).not.toBeNull();
+    expect(washOf('channels')).toBeNull();
+  });
+});
+
 describe('ChecklistGrid the way into a milestone (FS-043WP R5–R7)', () => {
   const href = (id: string) => `/plan/plan-1/m/${id}`;
 
@@ -621,6 +644,16 @@ describe('ChecklistGrid fit-first milestone card (FS-FSFEC §Change: fit-first m
     expect(stepTexts()).toEqual([]);
     expect(chip()).toBeNull();
     expect(moreLink()).toBeNull();
+  });
+
+  // FS-MKX8V R12, R13: a match is never found and then hidden.
+  // Drawing a collapsed card open is the caller's, through collapsedIds.
+  it('should draw a bounded card whole while searching, with no chip, overflow or chevron', () => {
+    renderGrid({ groups: BIG, milestoneHref: href, searching: true });
+    expect(stepTexts()).toHaveLength(22);
+    expect(chip()).toBeNull();
+    expect(moreLink()).toBeNull();
+    expect(within(card('m')).queryByRole('button', { name: /^(Collapse|Expand) Learn Go$/ })).toBeNull();
   });
 
   it('should draw every step of a milestone card given no page link', () => {

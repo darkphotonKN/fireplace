@@ -15,6 +15,7 @@ import ItemDateChip from '@/components/ItemDateChip';
 import CompletionNudge, { useCompletionNudges } from '@/components/CompletionNudge';
 import ProgressMeter from '@/components/ProgressMeter';
 import { cn } from '@/lib/utils';
+import { MATCH_WASH } from '@/lib/itemSearch';
 import { isComplete, readMilestones, type Milestone } from '@/lib/milestones';
 import {
   cardText,
@@ -45,6 +46,7 @@ import type { ChecklistItem } from '@/services/api';
 export interface ChecklistGridProps {
   /** This page's groups, already filtered — same input the list rows get. */
   groups: ChecklistGroup[];
+  /** The cards drawn collapsed. While searching the caller passes none. */
   collapsedIds: ReadonlySet<string>;
   onToggleCollapsed: (id: string) => void;
   onToggleDone: (id: string) => void;
@@ -54,8 +56,11 @@ export interface ChecklistGridProps {
   onToggleType: (id: string) => unknown;
   onArchive: (id: string) => unknown;
   onSetDates: (id: string, startDate: string | null, dueDate: string | null) => unknown;
-  /** A step can be pulled out of its block; a block has nothing to leave. */
-  onOutdent: (id: string) => unknown;
+  /**
+   * A step can be pulled out of its block; a block has nothing to leave.
+   * Absent while searching, so no step offers "Move out" (FS-MKX8V R19).
+   */
+  onOutdent?: (id: string) => unknown;
   /**
    * The move actions one item's panel should carry — blocks among blocks,
    * steps within their own block. Handed over ready-made rather than worked
@@ -122,7 +127,27 @@ export interface ChecklistGridProps {
    * tests pin either state.
    */
   boundedCards?: boolean;
+  /**
+   * Items the plan's search matched (FS-MKX8V R11). Each gets the match wash
+   * on its own row: a step's row, a card's head. A card shown only for a
+   * matching step carries none of its own.
+   */
+  matchedIds?: ReadonlySet<string>;
+  /**
+   * A search query is active (FS-MKX8V R12, R13): a bounded card draws whole,
+   * with no chip or "N more", and no card offers a chevron. Drawing cards open
+   * is the caller's, through `collapsedIds`. Each card's Show state is left as
+   * it was.
+   */
+  searching?: boolean;
 }
+
+/**
+ * The match wash on a card's row (FS-MKX8V R11). It bleeds a little past the
+ * row on each side, margin and padding cancelling, so the fill doesn't sit
+ * hard against the text and nothing moves.
+ */
+const ROW_WASH = cn(MATCH_WASH, '-mx-1.5 px-1.5');
 
 const isNote = (item: ChecklistItem) => (item.type ?? 'task') === 'note';
 
@@ -175,6 +200,8 @@ export default function ChecklistGrid({
   noteHref,
   onEditNote,
   boundedCards = BOUNDED_MILESTONE_CARDS,
+  matchedIds,
+  searching = false,
 }: ChecklistGridProps) {
   // Rename and add live here rather than in the list's shared edit state: the
   // two views are never on screen together, and a card's input has nothing to
@@ -207,17 +234,18 @@ export default function ChecklistGrid({
     [reading]
   );
   // Each bounded card's fit (R48, R64–R72): a milestone with a page to point
-  // at and its steps open. Anything else draws every step, as before.
+  // at and its steps open. Anything else draws every step, as before, and so
+  // does every card while searching (FS-MKX8V R12).
   const fits = useMemo(() => {
     const out = new Map<string, CardFit<ChecklistItem>>();
-    if (!boundedCards || !milestoneHref) return out;
+    if (!boundedCards || !milestoneHref || searching) return out;
     for (const { item, children } of groups) {
       if (milestones.has(item.id) && !collapsedIds.has(item.id)) {
         out.set(item.id, fitCard(children, shown.has(item.id)));
       }
     }
     return out;
-  }, [boundedCards, milestoneHref, groups, milestones, collapsedIds, shown]);
+  }, [boundedCards, milestoneHref, searching, groups, milestones, collapsedIds, shown]);
   // What is folding in or out right now, card by card (R74–R76).
   const motion = useFoldMotion(
     useMemo(
@@ -420,7 +448,7 @@ export default function ChecklistGrid({
                 onArchive={() => onArchive(child.id)}
                 onDelete={() => onDelete(child.id)}
                 onSetDates={(start, due) => onSetDates(child.id, start, due)}
-                onOutdent={() => onOutdent(child.id)}
+                onOutdent={onOutdent && (() => onOutdent(child.id))}
                 {...moveProps(child.id)}
               />
             </span>
@@ -476,7 +504,12 @@ export default function ChecklistGrid({
               />
             )}
             {/* Head: what the block is, and how far along it is. */}
-            <div className="flex items-start gap-2.5">
+            <div
+              className={cn(
+                'flex items-start gap-2.5 rounded-md',
+                matchedIds?.has(item.id) && ROW_WASH
+              )}
+            >
               {/* A note has no checkbox and, on paper, no icon either. */}
               {!isNote(item) && (
                 <span className="mt-[3px] shrink-0">
@@ -548,7 +581,8 @@ export default function ChecklistGrid({
                   {...moveProps(item.id)}
                 />
               </span>
-              {children.length > 0 && (
+              {/* No chevron while searching: the card draws open (FS-MKX8V R13). */}
+              {!searching && children.length > 0 && (
                 <button
                   type="button"
                   aria-expanded={!collapsed}
@@ -640,7 +674,12 @@ export default function ChecklistGrid({
                       data-folding={child.id}
                       className="grid animate-foldOut motion-reduce:hidden"
                     >
-                      <div className="flex min-h-0 items-start gap-2.5 overflow-hidden rounded-md py-1 animate-rowLiftOut motion-reduce:animate-none">
+                      <div
+                        className={cn(
+                          'flex min-h-0 items-start gap-2.5 overflow-hidden rounded-md py-1 animate-rowLiftOut motion-reduce:animate-none',
+                          matchedIds?.has(child.id) && ROW_WASH
+                        )}
+                      >
                         {stepBody(child, null)}
                       </div>
                     </li>
@@ -664,6 +703,7 @@ export default function ChecklistGrid({
                             <div
                               className={cn(
                                 'flex min-h-0 items-start gap-2.5 rounded-md py-1 transition-opacity',
+                                matchedIds?.has(child.id) && ROW_WASH,
                                 entering &&
                                   'overflow-hidden animate-rowLiftIn motion-reduce:animate-none',
                                 // The last row above the overflow fades, so the
