@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { WIDGET_IDS as REGISTRY_WIDGET_IDS } from '@/components/widgets/registry';
 import {
   DEFAULT_LAYOUT,
   WIDGETS,
@@ -9,6 +8,8 @@ import {
   isHideable,
   show,
   showable,
+  slotsFor,
+  dropAt,
   isValid,
   moveSection,
   moveWidget,
@@ -26,12 +27,6 @@ const NONE_BUILT = new Set<string>();
 
 const row = (section: string | undefined, widgets: string[] = [], side: 'left' | 'right' = 'right') =>
   section ? { section, widgets, side } : { widgets, side };
-
-describe('ids', () => {
-  it('should name the same widgets as the widget registry (R1, R22)', () => {
-    expect([...WIDGETS]).toEqual([...REGISTRY_WIDGET_IDS]);
-  });
-});
 
 describe('normalize', () => {
   it('should leave the default layout unchanged (R5)', () => {
@@ -294,6 +289,34 @@ describe('placeLayout', () => {
       { kind: 'widgets', key: 'widget:today_tally', ids: ['today_tally'], row: 2, column: '1 / 3' },
     ]);
   });
+
+  it('should give each slot between rows a grid row of its own, and beside slots the side they fill (R33)', () => {
+    const layout: PlanLayout = {
+      rows: [row('items', ['pomodoro'], 'left'), row('day_plan'), row(undefined, ['scratchpad'])],
+      hidden: [],
+    };
+    const slots = [
+      { kind: 'between', index: 0 },
+      { kind: 'between', index: 3 },
+      { kind: 'beside', row: 0, side: 'left' },
+      { kind: 'beside', row: 1, side: 'right' },
+      { kind: 'beside', row: 2, side: 'right' },
+    ] as const;
+
+    expect(placeLayout(layout, slots)).toEqual([
+      { kind: 'slot', key: 'slot:between:0', target: slots[0], row: 1, column: '1 / -1' },
+      { kind: 'section', id: 'items', row: 2, column: '2 / 5' },
+      // At the bottom of the column it would join.
+      { kind: 'widgets', key: 'beside:items', ids: ['pomodoro'], row: 2, column: '1 / 2', slot: slots[2] },
+      // No slot above it, so no empty grid row either.
+      { kind: 'section', id: 'day_plan', row: 3, column: '1 / -1' },
+      // Over the outer track of a section alone, so nothing moves.
+      { kind: 'slot', key: 'slot:beside:1:right', target: slots[3], row: 3, column: '4 / 5' },
+      { kind: 'widgets', key: 'widget:scratchpad', ids: ['scratchpad'], row: 4, column: '1 / 3' },
+      { kind: 'slot', key: 'slot:beside:2:right', target: slots[4], row: 4, column: '3 / 5' },
+      { kind: 'slot', key: 'slot:between:3', target: slots[1], row: 5, column: '1 / -1' },
+    ]);
+  });
 });
 
 /** A layout of `rows`, everything not in them hidden (so it is valid). */
@@ -509,6 +532,112 @@ describe('hide and show', () => {
     for (let depth = 0; depth < 3; depth++) {
       frontier = frontier.flatMap((layout) => ids.flatMap((id) => [hide(layout, id), show(layout, id)]));
       for (const layout of frontier) expect(isValid(layout)).toBe(true);
+    }
+  });
+});
+
+describe('slotsFor (R33)', () => {
+  // Rows: 0 Day plan with Pomodoro on the left, 1 Items alone, 2 a Scratchpad
+  // widget row, 3 Schedule with a full right column. Videos is hidden.
+  const layout = layoutOf(
+    row('day_plan', ['pomodoro'], 'left'),
+    row('items'),
+    row(undefined, ['scratchpad']),
+    row('schedule', ['today_tally', 'break_reminder']),
+  );
+  const between = (...indexes: number[]) => indexes.map((index) => ({ kind: 'between', index }));
+
+  it('should offer a section only the slots between rows that would move it', () => {
+    expect(slotsFor(layout, 'items')).toEqual(between(0, 3, 4));
+    expect(slotsFor(layout, 'videos')).toEqual(between(0, 1, 2, 3, 4));
+  });
+
+  it('should offer a widget the slots between rows and a beside slot on each row with room', () => {
+    expect(slotsFor(layout, 'break_reminder')).toEqual([
+      ...between(0, 1, 2, 3, 4),
+      { kind: 'beside', row: 0, side: 'left' },
+      { kind: 'beside', row: 1, side: 'left' },
+      { kind: 'beside', row: 1, side: 'right' },
+      { kind: 'beside', row: 2, side: 'right' },
+    ]);
+  });
+
+  it('should offer nothing for an id the layout does not hold', () => {
+    expect(slotsFor(layout, 'banner')).toEqual([]);
+  });
+});
+
+describe('dropAt (R33)', () => {
+  const start = layoutOf(row('day_plan', ['pomodoro', 'scratchpad'], 'left'), row('items'), row('schedule'));
+
+  it('should give a section dropped between rows a row of its own, its widgets staying behind as a widget row', () => {
+    expect(dropAt(start, 'day_plan', { kind: 'between', index: 3 })).toEqual(
+      layoutOf(row(undefined, ['pomodoro', 'scratchpad']), row('items'), row('schedule'), row('day_plan')),
+    );
+  });
+
+  it('should give a widget dropped between rows a widget row of its own', () => {
+    expect(dropAt(start, 'scratchpad', { kind: 'between', index: 1 })).toEqual(
+      layoutOf(row('day_plan', ['pomodoro'], 'left'), row(undefined, ['scratchpad']), row('items'), row('schedule')),
+    );
+  });
+
+  it('should join a widget dropped beside a row on that side, at the bottom of a column and the right of a widget row', () => {
+    const toItems = dropAt(start, 'scratchpad', { kind: 'beside', row: 1, side: 'left' });
+    expect(toItems).toEqual(
+      layoutOf(row('day_plan', ['pomodoro'], 'left'), row('items', ['scratchpad'], 'left'), row('schedule')),
+    );
+    expect(dropAt(toItems, 'pomodoro', { kind: 'beside', row: 1, side: 'left' })).toEqual(
+      layoutOf(row('day_plan'), row('items', ['scratchpad', 'pomodoro'], 'left'), row('schedule')),
+    );
+    const widgetRow = layoutOf(...ALWAYS, row(undefined, ['pomodoro']), row('schedule'));
+    expect(dropAt(widgetRow, 'today_tally', { kind: 'beside', row: 2, side: 'right' })).toEqual(
+      layoutOf(...ALWAYS, row(undefined, ['pomodoro', 'today_tally']), row('schedule')),
+    );
+  });
+
+  it('should show a hidden block where it is dropped', () => {
+    expect(dropAt(start, 'videos', { kind: 'between', index: 0 })).toEqual(
+      layoutOf(row('videos'), ...start.rows),
+    );
+    expect(dropAt(start, 'today_tally', { kind: 'beside', row: 2, side: 'right' })).toEqual(
+      layoutOf(row('day_plan', ['pomodoro', 'scratchpad'], 'left'), row('items'), row('schedule', ['today_tally'])),
+    );
+  });
+
+  it('should return the layout itself for a drop in place or into a slot not offered', () => {
+    for (const target of [
+      { kind: 'between', index: 1 }, // in place: Items stays second
+      { kind: 'beside', row: 2, side: 'right' }, // a section beside a row
+      { kind: 'between', index: 9 }, // no such row
+    ] as const) {
+      expect(dropAt(start, 'items', target)).toBe(start);
+    }
+    expect(dropAt(start, 'today_tally', { kind: 'beside', row: 0, side: 'left' })).toBe(start); // a full column
+    expect(dropAt(start, 'banner', { kind: 'between', index: 0 })).toBe(start);
+  });
+
+  it('should always give a valid layout, every block into every slot it is offered', () => {
+    const layouts = [
+      DEFAULT_LAYOUT,
+      start,
+      layoutOf(
+        row(undefined, ['pomodoro']),
+        row('day_plan', ['scratchpad', 'today_tally'], 'left'),
+        row('items'),
+        row('schedule', ['break_reminder']),
+        row('videos'),
+      ),
+      layoutOf(row('items', ['break_reminder']), row(undefined, ['today_tally', 'scratchpad']), row('day_plan'), row('schedule')),
+    ];
+    for (const layout of layouts) {
+      for (const id of [...SECTIONS, ...WIDGETS]) {
+        for (const target of slotsFor(layout, id)) {
+          const next = dropAt(layout, id, target);
+          expect(next).not.toBe(layout);
+          expect(isValid(next)).toBe(true);
+        }
+      }
     }
   });
 });

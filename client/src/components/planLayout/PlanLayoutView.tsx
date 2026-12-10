@@ -10,6 +10,7 @@ import {
   moveSection,
   moveWidget,
   placeLayout,
+  slotsFor,
   type LayoutItem,
   type LayoutWidgetId,
   type MoveDirection,
@@ -17,6 +18,8 @@ import {
   type SectionId,
 } from '@/lib/planLayout';
 import BlockHandle from './BlockHandle';
+import LayoutSlot from './LayoutSlot';
+import { useDragging } from './LayoutDragArea';
 
 /**
  * The plan page below its title card, drawn from the layout (FS-QMRB1 R16,
@@ -33,6 +36,11 @@ import BlockHandle from './BlockHandle';
  * handle with the arrows (R25–R27) and, on a hideable one, Hide (R28); a move
  * or a hide goes to `onChange`. The handle is an extra child beside the block,
  * never a wrapper around it, so turning edit mode on or off remounts nothing.
+ *
+ * Inside a `LayoutDragArea`, a block dragged by its grip shows the dotted
+ * slots `slotsFor` offers it (R33), as keyed children of the same grid, so
+ * they come and go, and a drop moves a section, without remounting it (R20).
+ * The drop itself is the drag area's, through the same `onChange`.
  */
 export default function PlanLayoutView({
   layout,
@@ -51,6 +59,7 @@ export default function PlanLayoutView({
 }) {
   const grid = useRef<HTMLDivElement>(null);
   const pressed = useRef<Pressed | null>(null);
+  const dragging = useDragging();
 
   // Focus stays on the arrow pressed (R25). A move can re-create its handle
   // (a widget changing rows) or disable the arrow (at an end); then the
@@ -58,6 +67,9 @@ export default function PlanLayoutView({
   // Hide unmounts its own handle, so focus goes to that block's Show in the
   // edit bar's hidden list (`data-show`), or, with no list drawn, to the
   // handle of the block that followed it.
+  // A DOM focus contract with `EditBar`, both ways: this view finds a Show
+  // button there by `[data-show]`, and the bar finds a handle here by
+  // `[data-handle]` (BlockHandle) after Show.
   useLayoutEffect(() => {
     const target = pressed.current;
     pressed.current = null;
@@ -101,29 +113,46 @@ export default function PlanLayoutView({
         }
       />
     );
-  const outline = editing ? ` ${OUTLINE}` : '';
+  const outline = (id: string) =>
+    editing ? ` ${OUTLINE}${id === dragging ? ' opacity-40' : ''}` : '';
+  const slots = editing && dragging ? slotsFor(layout, dragging) : [];
 
   // At md: four tracks, 300px 1fr 1fr 300px (placeLayout's columns). Below
   // md: one column, items in DOM order.
   return (
     <div ref={grid} className="grid grid-cols-1 gap-6 md:grid-cols-[300px_1fr_1fr_300px]">
-      {placeLayout(layout).map((item) =>
-        item.kind === 'section' ? (
-          <div key={item.id} className={`${CELL}${outline}`} style={place(item)}>
-            {handle(item.id, SECTION_NAMES[item.id], moveSection, canMoveSection)}
-            {sections[item.id]}
-          </div>
-        ) : (
+      {placeLayout(layout, slots).map((item) => {
+        if (item.kind === 'slot') {
+          // A beside slot over a section's outer track lies on top of it.
+          return (
+            <LayoutSlot
+              key={item.key}
+              target={item.target}
+              className={`${CELL} relative z-20 ${item.target.kind === 'between' ? 'min-h-12' : 'min-h-24'}`}
+              style={place(item)}
+            />
+          );
+        }
+        if (item.kind === 'section') {
+          return (
+            <div key={item.id} className={`${CELL}${outline(item.id)}`} style={place(item)}>
+              {handle(item.id, SECTION_NAMES[item.id], moveSection, canMoveSection)}
+              {sections[item.id]}
+            </div>
+          );
+        }
+        return (
           <div key={item.key} className={`${CELL} flex flex-col gap-6`} style={place(item)}>
             {item.ids.map((id) => (
-              <div key={id} className={`min-w-0${outline}`}>
+              <div key={id} className={`min-w-0${outline(id)}`}>
                 {handle(id, widgetName(id), moveWidget, canMoveWidget)}
                 <WidgetFrame id={id} planId={planId} />
               </div>
             ))}
+            {item.slot && <LayoutSlot key="slot" target={item.slot} className="min-h-24" />}
           </div>
-        ),
-      )}
+        );
+      })}
     </div>
   );
 }

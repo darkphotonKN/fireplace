@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { LayoutWidgetId as WidgetId } from '@/lib/planLayout';
 import { breakReminder } from '@/lib/breakReminder';
 import { pomodoro } from '@/lib/pomodoro';
 import BreakReminder from './BreakReminder';
@@ -12,16 +13,14 @@ import TodayTally from './TodayTally';
  * `WidgetFrame`, which looks it up here, and calls its `onHidden` when it hides
  * one or reads a layout with one hidden.
  *
- * The ids are what stored layouts hold. They are fixed and never renamed: a
- * renamed id would read as an unknown widget.
+ * The ids are the layout model's (`WIDGETS` in `lib/planLayout`), the one
+ * list: stored layouts hold them, so they are fixed and never renamed.
  */
-export const WIDGET_IDS = ['pomodoro', 'scratchpad', 'today_tally', 'break_reminder'] as const;
-
-export type WidgetId = (typeof WIDGET_IDS)[number];
-
-export function isWidgetId(value: string): value is WidgetId {
-  return (WIDGET_IDS as readonly string[]).includes(value);
-}
+export {
+  WIDGETS as WIDGET_IDS,
+  isLayoutWidgetId as isWidgetId,
+  type LayoutWidgetId as WidgetId,
+} from '@/lib/planLayout';
 
 /** All a widget is given: it reads or fetches everything else itself (R2). */
 export interface WidgetProps {

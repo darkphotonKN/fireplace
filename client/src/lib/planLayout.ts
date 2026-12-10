@@ -21,7 +21,7 @@ export const SECTION_NAMES: Record<SectionId, string> = {
   videos: 'Recommended videos',
 };
 
-/** Widget ids (R1). The same list as the widget registry's `WIDGET_IDS`. */
+/** Widget ids (R1), the one list: the widget registry re-exports it as `WIDGET_IDS`. */
 export const WIDGETS = ['pomodoro', 'scratchpad', 'today_tally', 'break_reminder'] as const;
 export type LayoutWidgetId = (typeof WIDGETS)[number];
 
@@ -138,10 +138,15 @@ function makeRow(section: string | undefined, widgets: string[], side: PlanLayou
  * widget row takes two. `column` is that track span and `row` the layout row
  * (from 1). Below md the grid is one column and items fall in the order
  * `placeLayout` returns them, a section before its widgets (R19).
+ *
+ * While a block is dragged, its dotted slots (R33) are items too: a `slot`
+ * of its own, or, for a beside slot that joins a widget column, the column's
+ * `slot`, drawn at its bottom.
  */
 export type LayoutItem =
   | { kind: 'section'; id: SectionId; row: number; column: string }
-  | { kind: 'widgets'; key: string; ids: LayoutWidgetId[]; row: number; column: string };
+  | { kind: 'widgets'; key: string; ids: LayoutWidgetId[]; row: number; column: string; slot?: DropTarget }
+  | { kind: 'slot'; key: string; target: DropTarget; row: number; column: string };
 
 const COLUMN = {
   full: '1 / -1',
@@ -157,29 +162,71 @@ const COLUMN = {
  * The layout as one flat list (R20): each section once, keyed by its id, so a
  * layout change moves a section but never changes its parent. Expects a
  * normalised layout.
+ *
+ * Given the `slots` of a drag (`slotsFor`), a slot between rows takes a full
+ * width grid row of its own there, so `row` counts grid rows, not layout
+ * rows, and leaves none empty. A beside slot joins the bottom of the widget column on
+ * its side, or, where there is none, lies over that side's outer track of a
+ * section alone, or over the right half of a widget row: placing it moves
+ * nothing already on the page.
  */
-export function placeLayout(layout: PlanLayout): LayoutItem[] {
-  return layout.rows.flatMap(({ section, widgets, side }, index): LayoutItem[] => {
-    const row = index + 1;
+export function placeLayout(layout: PlanLayout, slots: readonly DropTarget[] = []): LayoutItem[] {
+  let gridRow = 0;
+  const slotItem = (target: DropTarget, row: number, column: string): LayoutItem => ({
+    kind: 'slot',
+    key: slotKey(target),
+    target,
+    row,
+    column,
+  });
+  const between = (index: number) => {
+    const target = slots.find((t) => t.kind === 'between' && t.index === index);
+    return target ? [slotItem(target, ++gridRow, COLUMN.full)] : [];
+  };
+
+  const items = layout.rows.flatMap(({ section, widgets, side }, index): LayoutItem[] => {
+    const above = between(index);
+    const row = ++gridRow;
     const ids = widgets.filter(isLayoutWidgetId);
+    const beside = slots.filter((t) => t.kind === 'beside' && t.row === index);
+    const placed: LayoutItem[] = [];
 
     if (section === undefined || !isSectionId(section)) {
-      return ids.map((id, i) => ({
-        kind: 'widgets',
-        key: `widget:${id}`,
-        ids: [id],
-        row,
-        column: i === 0 ? COLUMN.leftHalf : COLUMN.rightHalf,
-      }));
+      ids.forEach((id, i) =>
+        placed.push({ kind: 'widgets', key: `widget:${id}`, ids: [id], row, column: i === 0 ? COLUMN.leftHalf : COLUMN.rightHalf }),
+      );
+      for (const t of beside) placed.push(slotItem(t, row, COLUMN.rightHalf));
+    } else if (ids.length === 0) {
+      placed.push({ kind: 'section', id: section, row, column: COLUMN.full });
+      for (const t of beside) placed.push(slotItem(t, row, outerTrack(t)));
+    } else {
+      const left = side === 'left';
+      const joins = beside.find((t) => t.kind === 'beside' && t.side === side);
+      placed.push(
+        { kind: 'section', id: section, row, column: left ? COLUMN.besideLeft : COLUMN.besideRight },
+        {
+          kind: 'widgets',
+          key: `beside:${section}`,
+          ids,
+          row,
+          column: left ? COLUMN.leftSide : COLUMN.rightSide,
+          ...(joins && { slot: joins }),
+        },
+      );
+      for (const t of beside) if (t !== joins) placed.push(slotItem(t, row, outerTrack(t)));
     }
-    if (ids.length === 0) return [{ kind: 'section', id: section, row, column: COLUMN.full }];
-
-    const left = side === 'left';
-    return [
-      { kind: 'section', id: section, row, column: left ? COLUMN.besideLeft : COLUMN.besideRight },
-      { kind: 'widgets', key: `beside:${section}`, ids, row, column: left ? COLUMN.leftSide : COLUMN.rightSide },
-    ];
+    return [...above, ...placed];
   });
+  return [...items, ...between(layout.rows.length)];
+}
+
+function outerTrack(target: DropTarget): string {
+  return target.kind === 'beside' && target.side === 'left' ? COLUMN.leftSide : COLUMN.rightSide;
+}
+
+/** A slot's stable key, for React and for the drag library's drop target id. */
+export function slotKey(target: DropTarget): string {
+  return target.kind === 'between' ? `slot:between:${target.index}` : `slot:beside:${target.row}:${target.side}`;
 }
 
 /**
@@ -330,6 +377,103 @@ export function show(layout: PlanLayout, id: string): PlanLayout {
   if (!layout.hidden.includes(id)) return layout;
   const row = isSectionId(id) ? makeRow(id, [], 'right') : makeRow(undefined, [id], 'right');
   return { rows: [...layout.rows, row], hidden: layout.hidden.filter((h) => h !== id) };
+}
+
+/**
+ * A dotted slot a dragged block can drop into (R33): `between` puts it in a
+ * row of its own above row `index` (`rows.length` for the bottom); `beside`
+ * adds a widget to row `row`'s widget column on `side`, or to the right of a
+ * widget row. Indexes are the layout's rows before the drag.
+ */
+export type DropTarget =
+  | { kind: 'between'; index: number }
+  | { kind: 'beside'; row: number; side: PlanLayoutRow['side'] };
+
+/**
+ * The slots a drag of `id` offers (R33), from the top: every slot between
+ * rows, then for a widget the beside slots on each row with room once `id`
+ * has left it. A slot that would leave the layout as it is (the item's own
+ * place) is not offered. A section is never offered a beside slot. An id the
+ * layout neither shows nor hides gets none.
+ */
+export function slotsFor(layout: PlanLayout, id: string): DropTarget[] {
+  const rows = lifted(layout, id);
+  if (!rows) return [];
+  return targetsIn(rows, id).filter((target) => dropAt(layout, id, target) !== layout);
+}
+
+/**
+ * Drops `id` into `target` (R33): a section gets a row of its own, leaving
+ * any widgets it had in its place as a widget row; a widget gets a widget row
+ * of its own, or joins a row with room at the bottom of its column (the right
+ * of a widget row), setting the side on a section that had none. A hidden id
+ * is shown there. Returns `layout` itself for a target `slotsFor` doesn't
+ * offer, or a drop that changes nothing. Never changes `layout`.
+ */
+export function dropAt(layout: PlanLayout, id: string, target: DropTarget): PlanLayout {
+  const rows = lifted(layout, id);
+  if (!rows || !targetsIn(rows, id).some((t) => sameTarget(t, target))) return layout;
+
+  if (target.kind === 'between') {
+    rows.splice(target.index, 0, isSectionId(id) ? makeRow(id, [], 'right') : makeRow(undefined, [id], 'right'));
+  } else {
+    const { section, widgets, side } = rows[target.row];
+    rows[target.row] = makeRow(section, [...widgets, id], widgets.length === 0 ? target.side : side);
+  }
+  const next = {
+    rows: rows.filter((r) => r.section !== undefined || r.widgets.length > 0),
+    hidden: layout.hidden.filter((h) => h !== id),
+  };
+  return sameLayout(layout, next) ? layout : next;
+}
+
+/**
+ * The rows with `id` taken out, every row kept where it was (one it empties
+ * stays, empty) so a target's indexes still hold. A section leaves its widgets
+ * behind as a widget row. Undefined for an id neither in a row nor hidden.
+ */
+function lifted(layout: PlanLayout, id: string): PlanLayoutRow[] | undefined {
+  if (layout.hidden.includes(id)) return [...layout.rows];
+  const at = locate(layout, id);
+  if (!at) return undefined;
+  const rows = [...layout.rows];
+  const { section, widgets, side } = rows[at.row];
+  rows[at.row] =
+    at.at === -1 ? makeRow(undefined, widgets, side) : makeRow(section, widgets.filter((w) => w !== id), side);
+  return rows;
+}
+
+/** Every slot the row rule allows for `id` in `rows` (lifted), in-place ones included. */
+function targetsIn(rows: readonly PlanLayoutRow[], id: string): DropTarget[] {
+  const between = rows.map((_, index): DropTarget => ({ kind: 'between', index }));
+  between.push({ kind: 'between', index: rows.length });
+  if (!isLayoutWidgetId(id)) return between;
+  return [
+    ...between,
+    ...rows.flatMap((r, row) => besideSides(r).map((side): DropTarget => ({ kind: 'beside', row, side }))),
+  ];
+}
+
+/** The sides a widget can join a row on: none on a full or empty row. */
+function besideSides({ section, widgets, side }: PlanLayoutRow): PlanLayoutRow['side'][] {
+  if (section === undefined) return widgets.length === 1 ? ['right'] : [];
+  if (widgets.length === 0) return ['left', 'right'];
+  return widgets.length < MAX_WIDGETS ? [side] : [];
+}
+
+function sameTarget(a: DropTarget, b: DropTarget): boolean {
+  return a.kind === 'between'
+    ? b.kind === 'between' && a.index === b.index
+    : b.kind === 'beside' && a.row === b.row && a.side === b.side;
+}
+
+function sameLayout(a: PlanLayout, b: PlanLayout): boolean {
+  const same = (x: readonly string[], y: readonly string[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+  return (
+    same(a.hidden, b.hidden) &&
+    a.rows.length === b.rows.length &&
+    a.rows.every((r, i) => r.section === b.rows[i].section && r.side === b.rows[i].side && same(r.widgets, b.rows[i].widgets))
+  );
 }
 
 /**

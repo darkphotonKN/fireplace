@@ -1,8 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useEffect, useState } from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { DndContextProps } from '@dnd-kit/core';
 import type { PlanLayout } from '@/api/planLayout';
+
+/** The drag context's handlers, so a test drops by firing them, not by pointer motion (jsdom has no layout). */
+const dnd = vi.hoisted(() => ({ props: null as DndContextProps | null }));
+
+vi.mock('@dnd-kit/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@dnd-kit/core')>();
+  return {
+    ...actual,
+    DndContext: (props: DndContextProps) => {
+      dnd.props = props;
+      return <actual.DndContext {...props} />;
+    },
+  };
+});
 
 /**
  * Drawing a layout (FS-QMRB1 R16, R18–R22) over sections that count their
@@ -25,7 +40,9 @@ vi.mock('@/components/widgets/registry', () => {
 });
 
 import PlanLayoutView from './PlanLayoutView';
-import { DEFAULT_LAYOUT, type SectionId } from '@/lib/planLayout';
+import LayoutDragArea from './LayoutDragArea';
+import EditBar from './EditBar';
+import { DEFAULT_LAYOUT, slotKey, type DropTarget, type SectionId } from '@/lib/planLayout';
 
 const mounts: Record<string, number> = {};
 
@@ -184,5 +201,118 @@ describe('PlanLayoutView in edit mode', () => {
 
     expect(screen.queryByRole('region', { name: 'Pomodoro' })).toBeNull();
     expect(screen.getByRole('group', { name: 'Arrange Items' })).toHaveFocus();
+  });
+});
+
+/**
+ * The plan page's composition in edit mode: the edit bar (its hidden list a
+ * drag source) and the view, in one drag area over one layout state.
+ */
+function Arranged({ initial, onChange }: { initial: PlanLayout; onChange: (layout: PlanLayout) => void }) {
+  const [layout, setLayout] = useState(initial);
+  const change = (next: PlanLayout) => {
+    onChange(next);
+    setLayout(next);
+  };
+  const hidden = layout.hidden.filter((id) => id === 'pomodoro').map((id) => ({ id, name: 'Pomodoro' }));
+  return (
+    <LayoutDragArea layout={layout} onChange={change}>
+      <EditBar state="idle" onReset={() => {}} onDone={() => {}} onRetry={() => {}} hidden={hidden} onShow={() => {}} />
+      <PlanLayoutView layout={layout} planId="plan-1" sections={sections} editing onChange={change} />
+    </LayoutDragArea>
+  );
+}
+
+const slots = () => Array.from(document.querySelectorAll<HTMLElement>('[data-slot]'), (el) => el.dataset.slot);
+
+function drag(id: string) {
+  act(() => dnd.props!.onDragStart!({ active: { id, data: { current: {} } } } as never));
+}
+
+function drop(id: string, target: DropTarget | null) {
+  const over = target && { id: slotKey(target), data: { current: { target } } };
+  act(() => dnd.props!.onDragEnd!({ active: { id, data: { current: {} } }, over } as never));
+}
+
+/**
+ * A real pointer drag through dnd-kit's sensor, for what only a live drag
+ * draws. jsdom has no PointerEvent, so these are mouse events under pointer
+ * names, the press marked primary as the sensor requires.
+ */
+const pointer = (type: string, clientY: number) =>
+  Object.assign(new MouseEvent(type, { bubbles: true, button: 0, clientX: 0, clientY }), { isPrimary: true });
+
+function pointerDrag(id: string) {
+  fireEvent(document.querySelector(`[data-grip="${id}"]`)!, pointer('pointerdown', 0));
+  fireEvent(document, pointer('pointermove', 20));
+}
+
+const pointerUp = () => fireEvent(document, pointer('pointerup', 20));
+
+describe('PlanLayoutView drag and drop (R33)', () => {
+  it('should offer a dragged section only slots between rows, and drop it into a row of its own, its widgets staying, without a remount (R20)', () => {
+    const onChange = vi.fn();
+    render(<Arranged initial={withPomodoro} onChange={onChange} />);
+    expect(slots()).toEqual([]);
+
+    drag('day_plan');
+    expect(slots()).toEqual(['slot:between:0', 'slot:between:1', 'slot:between:2', 'slot:between:3']);
+
+    drop('day_plan', { kind: 'between', index: 3 });
+
+    expect(drawn()).toEqual(['Pomodoro', 'items', 'schedule', 'day_plan']);
+    expect(slots()).toEqual([]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(mounts).toEqual({ day_plan: 1, items: 1, schedule: 1 });
+  });
+
+  it('should show a hidden-list entry where it is dropped', () => {
+    const onChange = vi.fn();
+    render(<Arranged initial={DEFAULT_LAYOUT} onChange={onChange} />);
+    const list = screen.getByRole('list', { name: 'Hidden' });
+    expect(list.querySelector('[data-grip="pomodoro"]')).not.toBeNull();
+
+    drag('pomodoro');
+    expect(slots()).toContain('slot:beside:1:left');
+    drop('pomodoro', { kind: 'beside', row: 1, side: 'left' });
+
+    expect(drawn()).toEqual(['day_plan', 'items', 'Pomodoro', 'schedule', 'videos']);
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ hidden: ['scratchpad', 'today_tally', 'break_reminder'] }));
+  });
+
+  it('should change nothing on a drop outside a slot or where the block already is', () => {
+    const onChange = vi.fn();
+    render(<Arranged initial={withPomodoro} onChange={onChange} />);
+
+    drag('schedule');
+    drop('schedule', null);
+    drag('schedule');
+    drop('schedule', { kind: 'between', index: 2 });
+
+    expect(slots()).toEqual([]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("should draw the dragged block's chip outside the page, so the page's spacing can't push it off the pointer", () => {
+    const { container } = render(<Arranged initial={DEFAULT_LAYOUT} onChange={vi.fn()} />);
+
+    pointerDrag('pomodoro');
+
+    const outside = screen.getAllByText('Pomodoro').filter((el) => !container.contains(el));
+    expect(outside).toHaveLength(1);
+    pointerUp();
+  });
+
+  it('should tell assistive tech nothing about a drag: the grips are hidden from it and the arrows are its path (R25)', () => {
+    render(<Arranged initial={DEFAULT_LAYOUT} onChange={vi.fn()} />);
+    // dnd-kit's own instructions and announcements, which name raw ids.
+    const dndSpeech = /draggable|droppable|pick up|picked up|moved over|dropped/i;
+    const said = () => document.body.textContent ?? '';
+    expect(said()).not.toMatch(dndSpeech);
+
+    pointerDrag('pomodoro');
+    expect(said()).not.toMatch(dndSpeech);
+    pointerUp();
+    expect(said()).not.toMatch(dndSpeech);
   });
 });

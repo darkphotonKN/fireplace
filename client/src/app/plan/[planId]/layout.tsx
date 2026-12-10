@@ -8,6 +8,7 @@ import PlanLayoutView from "@/components/planLayout/PlanLayoutView";
 import { callOnHidden, hiddenBlocks, usePlanLayout } from "@/components/planLayout/usePlanLayout";
 import { useLayoutSave } from "@/components/planLayout/useLayoutSave";
 import EditBar, { SAVE_MESSAGES } from "@/components/planLayout/EditBar";
+import LayoutDragArea from "@/components/planLayout/LayoutDragArea";
 import { toast } from "@/components/ui/use-toast";
 import { DEFAULT_LAYOUT, newlyHidden, show } from "@/lib/planLayout";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -115,10 +116,16 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
   // gateway alongside the per-Todo fetches, causing the request storm seen
   // in the network panel. Stripped: each <Todo> owns its own data, the page
   // just owns the plan metadata.
+  // An answer for a plan the user has already left is dropped: on a fast
+  // A→B, A's late answer must neither show A nor record it as last-opened.
   useEffect(() => {
+    let cancelled = false;
     async function loadPlanData() {
       if (!planId) return;
 
+      // The last plan's metadata goes with it, so a failed load of this one
+      // shows the fallback heading rather than the plan the user just left.
+      setPlan(null);
       setIsLoading(true);
       setNotHere(false);
 
@@ -126,11 +133,14 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
         // Bare resource, not planResponse.result — serialized (FS-0004).
         // A failure now throws rather than returning a body with a message,
         // so the catch below is the only error path.
-        setPlan(await getPlan(planId));
+        const loaded = await getPlan(planId);
+        if (cancelled) return;
+        setPlan(loaded);
         // The plan the plans page's Customize layout opens (FS-QMRB1 R35);
         // only one that loaded, never a 404.
         recordLastOpenedPlan(planId);
       } catch (error) {
+        if (cancelled) return;
         // 404 is how the gateway answers a stranger, a removed member and a
         // deleted plan alike (FS-12ZMF R32), so all three land here.
         if (error instanceof ApiError && error.status === 404) {
@@ -139,11 +149,14 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
           console.error("Error loading plan:", error);
         }
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }
 
     loadPlanData();
+    return () => {
+      cancelled = true;
+    };
   }, [planId]);
 
   if (notHere) return <PlanNotHere />;
@@ -219,59 +232,66 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        {editing && (
-          <EditBar
-            state={save.state}
-            onReset={resetLayout}
-            onRetry={save.retry}
-            hidden={hiddenBlocks(layout)}
-            onShow={(id) => changeLayout(show(layout, id))}
-            onDone={() => {
-              save.flush();
-              setEditing(false);
+        {/* One drag area over the edit bar's hidden list and the view's
+            grips (R33). It is always here, so turning edit mode on or off
+            remounts nothing, and it adds no element to this column: its
+            drag chip and dnd-kit's (silenced) screen-reader nodes render in
+            document.body. A drop changes the layout as an arrow does. */}
+        <LayoutDragArea layout={layout} onChange={changeLayout}>
+          {editing && (
+            <EditBar
+              state={save.state}
+              onReset={resetLayout}
+              onRetry={save.retry}
+              hidden={hiddenBlocks(layout)}
+              onShow={(id) => changeLayout(show(layout, id))}
+              onDone={() => {
+                save.flush();
+                setEditing(false);
+              }}
+            />
+          )}
+
+          {/* The sections, in the account's layout (FS-QMRB1 R16–R22). Nothing
+              mounts until the layout read settles; a hidden Recommended videos
+              never mounts, so it never fetches. */}
+          <PlanLayoutView
+            layout={layoutStatus === "loading" ? null : layout}
+            planId={planId}
+            editing={editing}
+            onChange={changeLayout}
+            sections={{
+              // Day plan (FS-02JBZ R62), where the Daily card was. The same
+              // neutral card as the Items card, so the page reads as one set of
+              // sections; the section itself carries the ember accents.
+              // Stacking: backdrop-blur makes this card a stacking context, as it
+              // does the middle card. `relative z-[5]` lifts it above the other
+              // sections so the section's "i" tooltip, which opens downward, can
+              // spill past a short card; 5 stays under the title card's z-10 so
+              // the focus tooltip still paints over this card. The card doesn't
+              // clip, which would cut the tooltip off. The layout's grid cells
+              // create no stacking context, so this holds wherever the layout
+              // puts the Day plan.
+              day_plan: (
+                <Card className="relative z-[5] backdrop-blur-sm border-0">
+                  <div className="p-6">
+                    <DayPlanSection planId={planId} />
+                  </div>
+                </Card>
+              ),
+              // PRIMARY — the middle card: the plan's long-term Items, one
+              // milestone's page, or one note's. Only what is inside it changes
+              // with the route; the card itself stays put.
+              items: (
+                <Card className="backdrop-blur-sm border-0">
+                  <div className="p-6">{children}</div>
+                </Card>
+              ),
+              schedule: <CalendarCard planId={planId} />,
+              videos: <RecommendedVideos planId={planId} />,
             }}
           />
-        )}
-
-        {/* The sections, in the account's layout (FS-QMRB1 R16–R22). Nothing
-            mounts until the layout read settles; a hidden Recommended videos
-            never mounts, so it never fetches. */}
-        <PlanLayoutView
-          layout={layoutStatus === "loading" ? null : layout}
-          planId={planId}
-          editing={editing}
-          onChange={changeLayout}
-          sections={{
-            // Day plan (FS-02JBZ R62), where the Daily card was. The same
-            // neutral card as the Items card, so the page reads as one set of
-            // sections; the section itself carries the ember accents.
-            // Stacking: backdrop-blur makes this card a stacking context, as it
-            // does the middle card. `relative z-[5]` lifts it above the other
-            // sections so the section's "i" tooltip, which opens downward, can
-            // spill past a short card; 5 stays under the title card's z-10 so
-            // the focus tooltip still paints over this card. The card doesn't
-            // clip, which would cut the tooltip off. The layout's grid cells
-            // create no stacking context, so this holds wherever the layout
-            // puts the Day plan.
-            day_plan: (
-              <Card className="relative z-[5] backdrop-blur-sm border-0">
-                <div className="p-6">
-                  <DayPlanSection planId={planId} />
-                </div>
-              </Card>
-            ),
-            // PRIMARY — the middle card: the plan's long-term Items, one
-            // milestone's page, or one note's. Only what is inside it changes
-            // with the route; the card itself stays put.
-            items: (
-              <Card className="backdrop-blur-sm border-0">
-                <div className="p-6">{children}</div>
-              </Card>
-            ),
-            schedule: <CalendarCard planId={planId} />,
-            videos: <RecommendedVideos planId={planId} />,
-          }}
-        />
+        </LayoutDragArea>
       </div>
     </main>
   );

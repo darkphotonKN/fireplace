@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { LayoutSaveState } from './useLayoutSave';
+import { DragGrip } from './LayoutDragArea';
 
 /** What the bar says about saving (R30, R31); nothing before the first change. */
 export const SAVE_MESSAGES: Record<LayoutSaveState, string> = {
@@ -15,7 +16,9 @@ export const SAVE_MESSAGES: Record<LayoutSaveState, string> = {
  * default, Done, how saving stands and the hidden list. A failed save offers
  * Retry; a refused one offers only Reset to default, which always gives a
  * valid layout. Each hidden block that can be shown has Show, which is also
- * how a widget first gets onto the page (every widget starts hidden).
+ * how a widget first gets onto the page (every widget starts hidden), and a
+ * grip to drag it into a slot instead (R33), inside the page's
+ * `LayoutDragArea`.
  */
 export default function EditBar({
   state,
@@ -38,6 +41,9 @@ export default function EditBar({
 
   // Show removes its own entry, so focus goes to the block just shown: its
   // handle (`data-handle`), at the bottom of the page (R25, R28).
+  // A DOM focus contract with `PlanLayoutView`, both ways: this bar finds a
+  // handle by `[data-handle]` (BlockHandle), and the view finds a Show button
+  // here by `[data-show]` when Hide takes away the handle that had focus.
   useLayoutEffect(() => {
     const id = shown.current;
     shown.current = null;
@@ -58,7 +64,8 @@ export default function EditBar({
       {hidden.length > 0 && (
         <ul aria-label="Hidden" className="flex flex-wrap items-center gap-2">
           {hidden.map(({ id, name }) => (
-            <li key={id} className="flex items-center gap-1 rounded-md bg-foreground/5 py-0.5 pl-3 text-sm">
+            <li key={id} className="flex items-center gap-1 rounded-md bg-foreground/5 py-0.5 pl-1 text-sm">
+              <DragGrip id={id} name={name} />
               {name}
               <button
                 type="button"

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useEffect } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { DndContextProps } from '@dnd-kit/core';
 
 /**
  * The plan's surrounding blocks (FS-043WP R2, R3, as amended by FS-QMRB1):
@@ -11,6 +12,20 @@ import userEvent from '@testing-library/user-event';
  * remounts. The Day plan section runs for real (FS-02JBZ R62, R63) over
  * mocked reads, so "no daily <Todo>" and the tooltip are checked on the page.
  */
+
+/** The drag context's handlers, so a test drops by firing them, not by pointer motion (jsdom has no layout). */
+const dnd = vi.hoisted(() => ({ props: null as DndContextProps | null }));
+
+vi.mock('@dnd-kit/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@dnd-kit/core')>();
+  return {
+    ...actual,
+    DndContext: (props: DndContextProps) => {
+      dnd.props = props;
+      return <actual.DndContext {...props} />;
+    },
+  };
+});
 
 const getPlan = vi.fn();
 const getSuggestedVideos = vi.fn();
@@ -86,7 +101,7 @@ vi.mock('@/components/calendar/CalendarCard', () => ({
 import PlanLayout from './layout';
 import { ApiError } from '@/api/client';
 import { forgetPlanLayout } from '@/components/planLayout/usePlanLayout';
-import { DEFAULT_LAYOUT, moveSection } from '@/lib/planLayout';
+import { DEFAULT_LAYOUT, moveSection, slotKey, type DropTarget } from '@/lib/planLayout';
 
 const section = (id: string) => ({ section: id, widgets: [], side: 'right' as const });
 
@@ -127,6 +142,7 @@ beforeEach(() => {
   window.localStorage.clear();
   mounts.todo = 0;
   mounts.calendar = 0;
+  dnd.props = null;
 });
 
 describe('PlanLayout', () => {
@@ -308,6 +324,32 @@ describe('PlanLayout', () => {
     expect(window.localStorage.getItem('lastOpenedPlanId')).toBe('plan-1');
   });
 
+  it('should drop a plan answer that lands after the user moved to another plan (FS-QMRB1 R35)', async () => {
+    let answerA!: (plan: unknown) => void;
+    getPlan.mockReset().mockImplementation((id: string) =>
+      id === 'plan-1'
+        ? new Promise((resolve) => (answerA = resolve))
+        : Promise.resolve({ id: 'plan-2', name: 'Plan two', description: '', focus: '' }),
+    );
+    const { rerender } = render(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+
+    params.planId = 'plan-2';
+    rerender(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+    await screen.findByRole('heading', { name: 'Plan two' });
+    await act(async () => answerA({ id: 'plan-1', name: 'Ship the thing', description: '', focus: '' }));
+
+    expect(screen.getByRole('heading', { name: 'Plan two' })).toBeInTheDocument();
+    expect(window.localStorage.getItem('lastOpenedPlanId')).toBe('plan-2');
+  });
+
   it('should keep the plan view on any other failure', async () => {
     getPlan.mockReset().mockRejectedValue(new ApiError(undefined, 500));
 
@@ -320,6 +362,26 @@ describe('PlanLayout', () => {
     expect(await screen.findByRole('heading', { name: 'Plan Details' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: "This plan isn't here" })).toBeNull();
     expect(screen.getByTestId('slot')).toBeInTheDocument();
+  });
+
+  it("should not show the last plan's name when the next plan fails to load", async () => {
+    const { rerender } = render(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+    await screen.findByRole('heading', { name: 'Ship the thing' });
+
+    getPlan.mockReset().mockRejectedValue(new ApiError(undefined, 500));
+    params.planId = 'plan-2';
+    rerender(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Plan Details' })).toBeInTheDocument();
+    expect(screen.queryByText('get it out')).toBeNull();
   });
 });
 
@@ -607,5 +669,39 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
     await user.click(screen.getByRole('button', { name: 'Show Pomodoro' }));
     expect(screen.getByRole('region', { name: 'Pomodoro' })).toBeInTheDocument();
     expect(pausePomodoro).toHaveBeenCalledTimes(1);
+  });
+  // A drag (R33) goes through the same change and save path as an arrow (R30).
+  it('should move a dragged section into the slot it is dropped on and save it like an arrow move (R30, R33)', async () => {
+    const { user } = await openEditor();
+    const target: DropTarget = { kind: 'between', index: 1 };
+
+    act(() => dnd.props!.onDragStart!({ active: { id: 'schedule', data: { current: {} } } } as never));
+    expect(document.querySelector(`[data-slot="${slotKey(target)}"]`)).not.toBeNull();
+    act(() =>
+      dnd.props!.onDragEnd!({
+        active: { id: 'schedule', data: { current: {} } },
+        over: { id: slotKey(target), data: { current: { target } } },
+      } as never),
+    );
+
+    expect(scheduleFirst()).toBe(true);
+    expect(document.querySelector('[data-slot]')).toBeNull();
+    expect(setPlanLayout).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(setPlanLayout).toHaveBeenCalledTimes(1);
+    expect(setPlanLayout).toHaveBeenCalledWith(scheduleUp);
+    expect(mounts).toEqual({ todo: 0, calendar: 1 });
+  });
+
+  it('should offer nothing to drag outside edit mode (R33)', async () => {
+    getPlanLayout.mockResolvedValue({
+      rows: [{ section: 'day_plan', widgets: ['pomodoro'], side: 'right' }, ...DEFAULT_LAYOUT.rows.slice(1)],
+      hidden: ['videos', 'scratchpad', 'today_tally', 'break_reminder'],
+    });
+    render(page());
+    await screen.findByRole('region', { name: 'Pomodoro' });
+
+    expect(document.querySelector('[data-grip]')).toBeNull();
+    expect(document.querySelector('[data-slot]')).toBeNull();
   });
 });

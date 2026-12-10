@@ -1,4 +1,5 @@
 import type { MoveDirection } from '@/lib/planLayout';
+import { DragGrip } from './LayoutDragArea';
 
 const ARROWS: { direction: MoveDirection; glyph: string }[] = [
   { direction: 'up', glyph: '↑' },
@@ -12,7 +13,11 @@ const ARROWS: { direction: MoveDirection; glyph: string }[] = [
  * each named for its effect and target ("Move Schedule up") and disabled where
  * it would change nothing. The arrows are the keyboard and touch path (D5).
  * The group takes focus when the arrow just pressed turns disabled. A
- * hideable block (R2) also gets **Hide** ("Hide Recommended videos", R28).
+ * hideable block (R2) also gets **Hide** ("Hide Recommended videos", R28),
+ * and every block a grip for the mouse (R33).
+ *
+ * `data-handle` is half of a DOM focus contract: `PlanLayoutView` and
+ * `EditBar` find a block's handle by it to put focus back after a change.
  */
 export default function BlockHandle({
   id,
@@ -56,7 +61,7 @@ export default function BlockHandle({
           Hide
         </button>
       )}
-      {/* Slice 5 puts the drag grip here. */}
+      <DragGrip id={id} name={name} />
     </div>
   );
 }
