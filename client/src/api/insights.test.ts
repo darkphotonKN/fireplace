@@ -13,9 +13,12 @@ import {
   addCustomDayPlanEntry,
   getCustomDayPlan,
   listDayPlanCandidates,
+  orderCustomDayPlan,
   removeCustomDayPlanEntry,
   setDayPlanReset,
   setDayPlanSettings,
+  setFocusStyle,
+  skipDayPlanEntry,
 } from './insights';
 
 /** FS-02JBZ §Change: Hours a day, §API surface: setDayPlanSettings. */
@@ -76,7 +79,7 @@ describe('setDayPlanReset', () => {
 });
 
 /** FS-QVWTD §API surface: the custom day plan and its pickable items. */
-const customPlan = { planId: 'plan-1', date: '2026-10-25', status: 'planned', entries: [] };
+const customPlan = { planId: 'plan-1', date: '2026-10-25', status: 'planned', entries: [], ordersRemaining: 5 };
 const ok = (data: unknown) => ({ data, error: undefined, response: { status: 200 } });
 
 describe('getCustomDayPlan', () => {
@@ -126,5 +129,51 @@ describe('listDayPlanCandidates', () => {
     expect(api.GET).toHaveBeenCalledWith('/api/insights/day-plan/candidates', {
       params: { query: { planId: 'plan-1', q: 'bfs' } },
     });
+  });
+});
+
+/** FS-BQ6GA R33–R37, §API surface: Order my day, Skip for now, the focus style. */
+describe('orderCustomDayPlan', () => {
+  it('should post the plan and date and resolve to the outcome and the plan', async () => {
+    const answer = { outcome: 'ordered', plan: { ...customPlan, ordersRemaining: 4 } };
+    api.POST.mockResolvedValue(ok(answer));
+    await expect(orderCustomDayPlan('plan-1', '2026-10-25')).resolves.toEqual(answer);
+    expect(api.POST).toHaveBeenCalledWith('/api/insights/day-plan/custom/order', {
+      body: { planId: 'plan-1', date: '2026-10-25' },
+    });
+  });
+
+  it('should throw the 6th order with its code', async () => {
+    api.POST.mockResolvedValue({ data: undefined, error: { code: 'DAY_PLAN_ORDER_LIMIT' }, response: { status: 429 } });
+    await expect(orderCustomDayPlan('plan-1', '2026-10-25')).rejects.toMatchObject({ code: 'DAY_PLAN_ORDER_LIMIT', status: 429 });
+  });
+});
+
+describe('skipDayPlanEntry', () => {
+  it('should put the skip by entry id with no body and resolve to the entry', async () => {
+    const entry = { id: 'entry-1', kind: 'existing_item', text: 'Cook', reason: '', ticked: false, skippedAt: '2026-10-25T09:30:00Z' };
+    api.PUT.mockResolvedValue(ok(entry));
+    await expect(skipDayPlanEntry('entry-1')).resolves.toEqual(entry);
+    expect(api.PUT).toHaveBeenCalledWith('/api/insights/day-plan/entries/{id}/skip', {
+      params: { path: { id: 'entry-1' } },
+    });
+  });
+
+  it('should throw the problem with its code', async () => {
+    api.PUT.mockResolvedValue({ data: undefined, error: { code: 'NOT_FOUND' }, response: { status: 404 } });
+    await expect(skipDayPlanEntry('entry-1')).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
+  });
+});
+
+describe('setFocusStyle', () => {
+  it('should put the style, naming no plan, and resolve to the style as stored', async () => {
+    api.PUT.mockResolvedValue(ok({ focusStyle: 'deck' }));
+    await expect(setFocusStyle('deck')).resolves.toBe('deck');
+    expect(api.PUT).toHaveBeenCalledWith('/api/insights/day-plan/focus-style', { body: { focusStyle: 'deck' } });
+  });
+
+  it('should throw the problem with its code', async () => {
+    api.PUT.mockResolvedValue({ data: undefined, error: { code: 'SERVICE_UNAVAILABLE' }, response: { status: 503 } });
+    await expect(setFocusStyle('path')).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE', status: 503 });
   });
 });

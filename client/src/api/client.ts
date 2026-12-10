@@ -59,7 +59,8 @@ export type ErrorCode =
   | "NO_ACCOUNT_FOR_EMAIL"
   | "MEMBER_IS_OWNER"
   | "ITEM_NOT_A_NOTE"
-  | "NOTE_HAS_COMMENTS";
+  | "NOTE_HAS_COMMENTS"
+  | "DAY_PLAN_ORDER_LIMIT";
 
 /**
  * Why a note with comments stays a note when asked to become a task
@@ -95,6 +96,8 @@ const MESSAGES: Record<ErrorCode, string> = {
   // A note-only operation (comments, summarize) on an item that is a task now.
   ITEM_NOT_A_NOTE: "That's a task now, not a note.",
   NOTE_HAS_COMMENTS: NOTE_HAS_COMMENTS_MESSAGE,
+  // Order my day's cap (FS-BQ6GA R13, R37): 5 orders per plan and date.
+  DAY_PLAN_ORDER_LIMIT: "No more orders today.",
 };
 
 export function messageFor(problem: Problem | undefined): string {

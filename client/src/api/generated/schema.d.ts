@@ -97,7 +97,7 @@ export interface paths {
         };
         /**
          * Get the custom day plan for a plan
-         * @description Returns the day plan the caller built by hand for the plan and date: up to twenty entries in the order they were added, or status not_planned with no entries when nothing was added for the date. A read never generates anything. A date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404.
+         * @description Returns the day plan the caller built by hand for the plan and date: up to twenty entries in position order, the order they were added or FireIntelligence's once ordered, or status not_planned with no entries when nothing was added for the date. A read never generates anything. A date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404.
          */
         get: operations["getCustomDayPlan"];
         put?: never;
@@ -148,6 +148,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/insights/day-plan/custom/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Order my day
+         * @description Asks FireIntelligence to put the caller's unticked custom day plan entries for the plan and date in the order a person would do them, prerequisites first, and returns the outcome with the plan. ordered: one model call ran and its order was stored; the ticked entries stay first, the ordered ones follow, each with a one-line why in reason and its skip cleared, and any entry added meanwhile goes last. kept: the order was left as it was. With fewer than 2 unticked entries no call is made and no order is spent. A failed generation (the platform's daily token budget spent, the model unreachable or its output invalid) is not an error: nothing is written, the order is given back and outcome is kept. Each plan and date allows 5 orders (ordersRemaining); the 6th is refused with 429 DAY_PLAN_ORDER_LIMIT and the plan is unchanged. Ordering never touches the generated day plan. A date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404. 503 SERVICE_UNAVAILABLE means the insights service could not be reached; retrying is correct.
+         */
+        post: operations["orderCustomDayPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/insights/day-plan/entries/{id}/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Skip a day plan entry for now
+         * @description Stamps an entry of the caller's current day plan, generated or custom, skipped now and returns it with skippedAt set. Focus mode serves unticked entries not skipped first, by position, then skipped ones by skippedAt, oldest first, so a skip sends the entry to the end of the queue. Skipping a skipped entry stamps it again, sending it to the end again; skipping a ticked entry only stamps it. It writes nothing else: no tick, no counter, no model call. An order of the custom day plan clears the skips of the entries it orders. An entry that is not in a current day plan of the caller, or whose plan the caller cannot access, is 404. A day plan date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE.
+         */
+        put: operations["skipDayPlanEntry"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/insights/day-plan/entries/{id}/tick": {
         parameters: {
             query?: never;
@@ -167,6 +207,26 @@ export interface paths {
          * @description Removes the entry's day tick for the day plan's date. Unticking an unticked entry succeeds and changes nothing. A day plan date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE. An entry that is not the caller's is 404.
          */
         delete: operations["untickDayPlanEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/insights/day-plan/focus-style": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save the caller's focus style
+         * @description Saves how Focus mode presents the caller's day plans, one of spotlight, up_next, path and deck, and returns it as stored. One style per user, the same on every plan, returned as focusStyle on every DayPlanSettings; path until the caller saves one. A later save replaces an earlier one. Saving writes nothing else: no plan, no draw, no model call. A value outside the four is a validation failure.
+         */
+        put: operations["setFocusStyle"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1016,8 +1076,13 @@ export interface components {
              * @description The custom day plan's date as sent, YYYY-MM-DD
              */
             date: string;
-            /** @description Zero to twenty existing_item entries in the order they were added; never null, empty when not_planned. reason is always empty and minutes absent on these entries */
+            /** @description Zero to twenty existing_item entries in position order: the order they were added, or FireIntelligence's order once ordered; never null, empty when not_planned. reason is empty on an entry no order has reached and its why on one it has; minutes is absent on these entries */
             entries: components["schemas"]["DayPlanEntryResponse"][];
+            /**
+             * Format: int64
+             * @description Order my day presses left for this plan and date, 0 to 5; 5 until the first order, the not_planned state included
+             */
+            ordersRemaining: number;
             /**
              * Format: uuid
              * @description Plan id
@@ -1075,7 +1140,7 @@ export interface components {
              * @description For new_step, the parent item the step goes under; for existing_item, the item's parent if it has one
              */
             parentItemId?: string;
-            /** @description One line: why today. Always empty on a custom day plan's entries, which carry no reason */
+            /** @description One line: why today, or why it sits here. Empty on a custom entry no order has reached */
             reason: string;
             /**
              * Format: int64
@@ -1084,6 +1149,11 @@ export interface components {
             revision?: number;
             /** @description Present only on existing_item entries of learning plans */
             revisionsEnabled?: boolean;
+            /**
+             * Format: date-time
+             * @description When the caller last skipped the entry for now; present iff they did, on generated and custom entries. Focus mode serves skipped entries after the others, oldest skip first
+             */
+            skippedAt?: string;
             /** @description The item's description when drawn, or the proposed step text */
             text: string;
             /** @description Day tick for this entry's date */
@@ -1139,6 +1209,11 @@ export interface components {
              * @description The caller's daily time on this plan, in whole minutes; absent when unset, and the day plan is sized for a typical day
              */
             dailyMinutes?: number;
+            /**
+             * @description How Focus mode presents the caller's day plans: spotlight, up_next, path or deck. Account-level, the same on every plan of the caller; path when the caller never saved one
+             * @enum {string}
+             */
+            focusStyle: "spotlight" | "up_next" | "path" | "deck";
             /** @description The caller's daily reset for this plan, shared by the generated and the custom day plan: true, the day plans start fresh each day at resetHour; false, a day with nothing stored carries the latest stored day forward. true when the caller never saved one */
             resetEnabled: boolean;
             /**
@@ -1156,6 +1231,13 @@ export interface components {
             message?: string;
             /** @description The value at the given location */
             value?: unknown;
+        };
+        FocusStyleResponse: {
+            /**
+             * @description The caller's focus style as stored, the same on every plan
+             * @enum {string}
+             */
+            focusStyle: "spotlight" | "up_next" | "path" | "deck";
         };
         GenerateAINotesRequest: {
             /** @description suggestion | warning | insight; empty or omitted means all */
@@ -1214,6 +1296,27 @@ export interface components {
         NoteSummaryResponse: {
             /** @description One plain paragraph summarizing the note's body, in the note's language. Not saved: set it as the note's summary with updateChecklist */
             summary: string;
+        };
+        OrderCustomDayPlanRequest: {
+            /**
+             * Format: date
+             * @description The caller's local calendar date, YYYY-MM-DD. Must be within one day of the server's UTC date
+             */
+            date: string;
+            /**
+             * Format: uuid
+             * @description Plan id
+             */
+            planId: string;
+        };
+        OrderCustomDayPlanResponse: {
+            /**
+             * @description ordered: FireIntelligence's order was stored, each ordered entry's why in its reason and its skip cleared. kept: the plan's order was left as it was, with nothing to order (fewer than 2 unticked entries) or the generation failed, and no order was spent
+             * @enum {string}
+             */
+            outcome: "ordered" | "kept";
+            /** @description The custom day plan as the key now serves it */
+            plan: components["schemas"]["CustomDayPlanResponse"];
         };
         PlanMemberResp: {
             /** @description The account's email */
@@ -1374,6 +1477,13 @@ export interface components {
              * @description Plan id
              */
             planId: string;
+        };
+        SetFocusStyleRequest: {
+            /**
+             * @description How Focus mode presents the day plan: spotlight, up_next, path or deck
+             * @enum {string}
+             */
+            focusStyle: "spotlight" | "up_next" | "path" | "deck";
         };
         SetItemRevisionsRequest: {
             /** @description false switches the item's revisions off, cancelling its open revision; true switches them back on, and the item's next day tick schedules the next revision */
@@ -2225,6 +2335,188 @@ export interface operations {
             };
         };
     };
+    orderCustomDayPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderCustomDayPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderCustomDayPlanResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    skipDayPlanEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Entry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayPlanEntryResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     tickDayPlanEntry: {
         parameters: {
             query?: never;
@@ -2363,6 +2655,75 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setFocusStyle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetFocusStyleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusStyleResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

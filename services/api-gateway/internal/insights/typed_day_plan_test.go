@@ -44,6 +44,10 @@ type fakeDayPlans struct {
 	gotHour  int
 	gotKeep  bool
 	setReset bool
+
+	skipped  bool
+	style    string
+	gotStyle string
 }
 
 func (f *fakeDayPlans) SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error {
@@ -79,11 +83,15 @@ func (f *fakeDayPlans) PlanMyDay(ctx context.Context, planID, userID uuid.UUID, 
 }
 
 func newDayPlanAPI(t *testing.T, d DayPlanService, userID uuid.UUID) humatest.TestAPI {
+	return newDayPlanAPIWith(t, d, allowAccess{}, userID)
+}
+
+func newDayPlanAPIWith(t *testing.T, d DayPlanService, access PlanAccess, userID uuid.UUID) humatest.TestAPI {
 	t.Helper()
 	cfg := huma.DefaultConfig("test", "1")
 	cfg.CreateHooks = nil // as in production: no injected $schema member
 	_, api := humatest.New(t, cfg)
-	RegisterDayPlanOperations(api, d, allowAccess{}, func(ctx huma.Context, next func(huma.Context)) {
+	RegisterDayPlanOperations(api, d, access, func(ctx huma.Context, next func(huma.Context)) {
 		next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), userID)))
 	}, nil)
 	return api.(humatest.TestAPI)
@@ -331,7 +339,7 @@ func TestUntickDayPlanEntry_ForwardsIdentityAndAnswers204(t *testing.T) {
 	}
 }
 
-func TestDayTicks_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
+func TestDayPlanEntryOperations_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
 	entry := uuid.NewString()
 	for name, call := range map[string]func(api humatest.TestAPI) *httptest.ResponseRecorder{
 		"tick malformed entry id": func(api humatest.TestAPI) *httptest.ResponseRecorder {
@@ -347,6 +355,7 @@ func TestDayTicks_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
 			return api.Put(tickPath(entry), map[string]any{"userId": uuid.NewString()})
 		},
 		"untick malformed entry id": func(api humatest.TestAPI) *httptest.ResponseRecorder { return api.Delete(tickPath("nope")) },
+		"skip malformed entry id":   func(api humatest.TestAPI) *httptest.ResponseRecorder { return api.Put(skipPath("nope")) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := &fakeDayPlans{}
@@ -362,7 +371,7 @@ func TestDayTicks_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
 	}
 }
 
-func TestDayTicks_DomainFailuresCarryTheirCode(t *testing.T) {
+func TestDayPlanEntryOperations_DomainFailuresCarryTheirCode(t *testing.T) {
 	tests := []struct {
 		name       string
 		err        error
@@ -381,6 +390,10 @@ func TestDayTicks_DomainFailuresCarryTheirCode(t *testing.T) {
 		},
 		"untickDayPlanEntry": func(api humatest.TestAPI) *httptest.ResponseRecorder {
 			return api.Delete(tickPath(uuid.NewString()))
+		},
+		// FS-BQ6GA R18, R34: skip answers as tick and untick do.
+		"skipDayPlanEntry": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Put(skipPath(uuid.NewString()))
 		},
 	}
 	for _, tt := range tests {
@@ -478,17 +491,18 @@ const settingsPath = dayPlanPath + "/settings"
 
 // FS-02JBZ R101: settings are always on the day plan, dailyMinutes only when
 // set. FS-KK5FT R28, R59: the reset fields always, a reset that is off and
-// keep off included.
+// keep off included. FS-BQ6GA R25, R36: the focus style always.
 func TestDayPlan_SettingsAreAlwaysPresentAndMinutesOnlyWhenSet(t *testing.T) {
 	for name, tc := range map[string]struct {
 		settings DayPlanSettingsResponse
 		want     string
 	}{
-		"never asked": {DayPlanSettingsResponse{ResetEnabled: true}, `"settings":{"asked":false,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
-		"no budget":   {DayPlanSettingsResponse{Asked: true, ResetEnabled: true}, `"settings":{"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
-		"2 hours":     {DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true}, `"settings":{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
-		"reset off":   {DayPlanSettingsResponse{ResetEnabled: false, ResetHour: 4}, `"settings":{"asked":false,"resetEnabled":false,"resetHour":4,"resetKeepTodos":false}`},
-		"keep on":     {DayPlanSettingsResponse{ResetEnabled: true, ResetHour: 4, ResetKeepTodos: true}, `"settings":{"asked":false,"resetEnabled":true,"resetHour":4,"resetKeepTodos":true}`},
+		"never asked": {DayPlanSettingsResponse{ResetEnabled: true, FocusStyle: "path"}, `"settings":{"asked":false,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false,"focusStyle":"path"}`},
+		"no budget":   {DayPlanSettingsResponse{Asked: true, ResetEnabled: true, FocusStyle: "path"}, `"settings":{"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false,"focusStyle":"path"}`},
+		"2 hours":     {DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true, FocusStyle: "path"}, `"settings":{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false,"focusStyle":"path"}`},
+		"reset off":   {DayPlanSettingsResponse{ResetEnabled: false, ResetHour: 4, FocusStyle: "path"}, `"settings":{"asked":false,"resetEnabled":false,"resetHour":4,"resetKeepTodos":false,"focusStyle":"path"}`},
+		"keep on":     {DayPlanSettingsResponse{ResetEnabled: true, ResetHour: 4, ResetKeepTodos: true, FocusStyle: "path"}, `"settings":{"asked":false,"resetEnabled":true,"resetHour":4,"resetKeepTodos":true,"focusStyle":"path"}`},
+		"deck":        {DayPlanSettingsResponse{ResetEnabled: true, FocusStyle: "deck"}, `"settings":{"asked":false,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false,"focusStyle":"deck"}`},
 	} {
 		plan := DayPlanResponse{PlanID: uuid.New(), Date: "2026-10-25", Status: "not_planned", RefreshesRemaining: 3, Settings: tc.settings}
 		api := newDayPlanAPI(t, &fakeDayPlans{plan: plan}, uuid.New())
@@ -511,8 +525,8 @@ func TestSetDayPlanSettings_ForwardsIdentityPlanAndMinutesAndPublishesTheSetting
 		settings DayPlanSettingsResponse
 		wantBody string
 	}{
-		"120":  {120, ptrInt(120), DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true}, `{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
-		"null": {nil, nil, DayPlanSettingsResponse{Asked: true, ResetEnabled: true}, `{"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false}`},
+		"120":  {120, ptrInt(120), DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: true, FocusStyle: "path"}, `{"dailyMinutes":120,"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false,"focusStyle":"path"}`},
+		"null": {nil, nil, DayPlanSettingsResponse{Asked: true, ResetEnabled: true, FocusStyle: "path"}, `{"asked":true,"resetEnabled":true,"resetHour":0,"resetKeepTodos":false,"focusStyle":"path"}`},
 	} {
 		caller, planID := uuid.New(), uuid.New()
 		d := &fakeDayPlans{settings: tc.settings}
@@ -623,18 +637,18 @@ func TestSetDayPlanReset_ForwardsIdentityPlanAndResetAndPublishesTheSetting(t *t
 	}{
 		"reset off, no keepTodos": {
 			map[string]any{"enabled": false, "hour": 4},
-			DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: false, ResetHour: 4},
-			false, `{"dailyMinutes":120,"asked":true,"resetEnabled":false,"resetHour":4,"resetKeepTodos":false}`,
+			DayPlanSettingsResponse{Asked: true, DailyMinutes: ptrInt(120), ResetEnabled: false, ResetHour: 4, FocusStyle: "path"},
+			false, `{"dailyMinutes":120,"asked":true,"resetEnabled":false,"resetHour":4,"resetKeepTodos":false,"focusStyle":"path"}`,
 		},
 		"keep on": {
 			map[string]any{"enabled": true, "hour": 4, "keepTodos": true},
-			DayPlanSettingsResponse{ResetEnabled: true, ResetHour: 4, ResetKeepTodos: true},
-			true, `{"asked":false,"resetEnabled":true,"resetHour":4,"resetKeepTodos":true}`,
+			DayPlanSettingsResponse{ResetEnabled: true, ResetHour: 4, ResetKeepTodos: true, FocusStyle: "path"},
+			true, `{"asked":false,"resetEnabled":true,"resetHour":4,"resetKeepTodos":true,"focusStyle":"path"}`,
 		},
 		"keep sent off": {
 			map[string]any{"enabled": true, "hour": 4, "keepTodos": false},
-			DayPlanSettingsResponse{ResetEnabled: true, ResetHour: 4},
-			false, `{"asked":false,"resetEnabled":true,"resetHour":4,"resetKeepTodos":false}`,
+			DayPlanSettingsResponse{ResetEnabled: true, ResetHour: 4, FocusStyle: "path"},
+			false, `{"asked":false,"resetEnabled":true,"resetHour":4,"resetKeepTodos":false,"focusStyle":"path"}`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -732,3 +746,115 @@ func TestSetDayPlanReset_RefusalsCarryTheirCode(t *testing.T) {
 }
 
 func ptrInt(v int) *int { return &v }
+
+func (f *fakeDayPlans) SkipDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) (DayPlanEntryResponse, error) {
+	f.calls++
+	f.skipped = true
+	f.gotEntry, f.gotUser = entryID, userID
+	return f.entry, f.err
+}
+
+func (f *fakeDayPlans) SetFocusStyle(ctx context.Context, userID uuid.UUID, style string) (string, error) {
+	f.calls++
+	f.gotUser, f.gotStyle = userID, style
+	return f.style, f.err
+}
+
+const focusStylePath = dayPlanPath + "/focus-style"
+
+// FS-BQ6GA R35, ADR-0005: the style is an enum decided here; anything else is
+// 422 at the boundary and never forwarded.
+func TestSetFocusStyle_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
+	for name, body := range map[string]map[string]any{
+		"outside the enum":  {"focusStyle": "grid"},
+		"wrong case":        {"focusStyle": "Path"},
+		"missing":           {},
+		"not a string":      {"focusStyle": 1},
+		"unknown member":    {"focusStyle": "path", "planId": uuid.NewString()},
+		"identity in body":  {"focusStyle": "path", "userId": uuid.NewString()},
+		"snake_case member": {"focus_style": "path"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := &fakeDayPlans{}
+			resp := newDayPlanAPI(t, d, uuid.New()).Put(focusStylePath, body)
+
+			if resp.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
+			}
+			if d.calls != 0 {
+				t.Fatal("a malformed request reached insights-service")
+			}
+		})
+	}
+}
+
+// R24, R35: the style is the caller's, for every plan, so the gateway asks no
+// plan access (a nil checker would answer 403) and forwards the verified
+// identity with the style.
+func TestSetFocusStyle_ForwardsIdentityAndStyleWithNoPlanCheckAndPublishesTheStyle(t *testing.T) {
+	for _, style := range []string{"spotlight", "up_next", "path", "deck"} {
+		caller := uuid.New()
+		d := &fakeDayPlans{style: style}
+
+		resp := newDayPlanAPIWith(t, d, nil, caller).Put(focusStylePath, map[string]any{"focusStyle": style})
+
+		if want := `{"focusStyle":"` + style + `"}`; resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != want {
+			t.Fatalf("%s: status %d body %s, want 200 %s", style, resp.Code, resp.Body.String(), want)
+		}
+		if d.gotUser != caller || d.gotStyle != style {
+			t.Fatalf("%s: service got user %s style %q", style, d.gotUser, d.gotStyle)
+		}
+	}
+}
+
+func TestSetFocusStyle_InsightsDownIs503(t *testing.T) {
+	d := &fakeDayPlans{err: status.Error(codes.Unavailable, "down")}
+
+	resp := newDayPlanAPIWith(t, d, nil, uuid.New()).Put(focusStylePath, map[string]any{"focusStyle": "deck"})
+
+	var p struct {
+		Code errcode.Code `json:"code"`
+	}
+	json.Unmarshal(resp.Body.Bytes(), &p)
+	if resp.Code != http.StatusServiceUnavailable || p.Code != errcode.ServiceUnavailable {
+		t.Fatalf("status %d code %q, want 503 %s: %s", resp.Code, p.Code, errcode.ServiceUnavailable, resp.Body.String())
+	}
+}
+
+func skipPath(entryID string) string { return dayPlanPath + "/entries/" + entryID + "/skip" }
+
+// R16, R17, R34: entry-scoped like the tick (no plan check here), no body,
+// and the entry comes back with skippedAt.
+func TestSkipDayPlanEntry_ForwardsIdentityAndPublishesTheSkippedEntry(t *testing.T) {
+	caller, entryID, item := uuid.New(), uuid.New(), uuid.New()
+	at := time.Date(2026, 10, 25, 9, 30, 0, 0, time.UTC)
+	d := &fakeDayPlans{entry: DayPlanEntryResponse{ID: entryID, Kind: "existing_item", ItemID: &item, Text: "Cook", SkippedAt: &at}}
+
+	resp := newDayPlanAPIWith(t, d, nil, caller).Put(skipPath(entryID.String()))
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", resp.Code, resp.Body.String())
+	}
+	if !d.skipped || d.gotEntry != entryID || d.gotUser != caller {
+		t.Fatalf("service skipped %v entry %s user %s", d.skipped, d.gotEntry, d.gotUser)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["id"] != entryID.String() || body["skippedAt"] != "2026-10-25T09:30:00Z" || body["ticked"] != false {
+		t.Fatalf("body = %s, want the entry with skippedAt", resp.Body.String())
+	}
+}
+
+// R17: skippedAt is present iff the entry was skipped.
+func TestDayPlanEntry_SkippedAtIsAbsentWhenNotSkipped(t *testing.T) {
+	entryID := uuid.New()
+	d := &fakeDayPlans{entry: DayPlanEntryResponse{ID: entryID, Kind: "existing_item", Ticked: true}}
+
+	resp := newDayPlanAPI(t, d, uuid.New()).Put(tickPath(entryID.String()))
+
+	if resp.Code != http.StatusOK || strings.Contains(resp.Body.String(), "skippedAt") {
+		t.Fatalf("status %d body %s, want no skippedAt", resp.Code, resp.Body.String())
+	}
+}
