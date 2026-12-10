@@ -42,6 +42,7 @@
 - [x] New-milestone composer → FS-FSFEC
 - [x] Milestone page → FS-043WP
 - [x] Duplicate an item → FS-F6AEE
+- [ ] Search a plan's items and milestones → FS-MKX8V
 
 ## Notes
 
