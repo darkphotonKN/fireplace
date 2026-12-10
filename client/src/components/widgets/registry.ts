@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import { pomodoro } from '@/lib/pomodoro';
 import Pomodoro from './Pomodoro';
+import TodayTally from './TodayTally';
 
 /**
  * The widget registry (FS-7VZMC R1, R3, R4): the one place the plan page
@@ -35,6 +36,7 @@ export interface WidgetDefinition {
 /** A widget appears here when its slice lands; until then it has no entry. */
 const registry: Partial<Record<WidgetId, WidgetDefinition>> = {
   pomodoro: { title: 'Pomodoro', component: Pomodoro, onHidden: pomodoro.pause },
+  today_tally: { title: 'Today', component: TodayTally },
 };
 
 /** The widget's definition, or undefined for one not built yet. */
