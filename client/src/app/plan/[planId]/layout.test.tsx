@@ -3,8 +3,9 @@ import { useEffect } from 'react';
 import { render, screen } from '@testing-library/react';
 
 /**
- * The plan's surrounding blocks (FS-043WP R2, R3): title card and the Day
- * plan above the middle slot, Calendar and videos below. The slot swaps
+ * The plan's surrounding blocks (FS-043WP R2, R3, as amended by FS-QMRB1):
+ * the title card on top, then the sections in the account's layout, by
+ * default the Day plan, the middle slot, Calendar and videos. The slot swaps
  * between the Items card and a milestone page; nothing around it reloads or
  * remounts. The Day plan section runs for real (FS-02JBZ R62, R63) over
  * mocked reads, so "no daily <Todo>" and the tooltip are checked on the page.
@@ -16,6 +17,7 @@ const getDayPlan = vi.fn();
 const planMyDay = vi.fn();
 const getCustomDayPlan = vi.fn();
 const fetchChecklist = vi.fn();
+const getPlanLayout = vi.fn();
 const mounts = { todo: 0, calendar: 0 };
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ planId: 'plan-1' }) }));
@@ -26,6 +28,7 @@ vi.mock('@/api/insights', () => ({
   planMyDay: (...a: unknown[]) => planMyDay(...a),
   getCustomDayPlan: (...a: unknown[]) => getCustomDayPlan(...a),
 }));
+vi.mock('@/api/planLayout', () => ({ getPlanLayout: () => getPlanLayout() }));
 vi.mock('@/services/api', () => ({
   fetchChecklist: (...a: unknown[]) => fetchChecklist(...a),
   createChecklistItem: vi.fn(),
@@ -50,6 +53,10 @@ vi.mock('@/components/calendar/CalendarCard', () => ({
 
 import PlanLayout from './layout';
 import { ApiError } from '@/api/client';
+import { forgetPlanLayout } from '@/components/planLayout/usePlanLayout';
+import { DEFAULT_LAYOUT } from '@/lib/planLayout';
+
+const section = (id: string) => ({ section: id, widgets: [], side: 'right' as const });
 
 describe('PlanLayout', () => {
   beforeEach(() => {
@@ -78,6 +85,8 @@ describe('PlanLayout', () => {
       entries: [],
     });
     fetchChecklist.mockReset().mockResolvedValue([]);
+    forgetPlanLayout();
+    getPlanLayout.mockReset().mockResolvedValue(DEFAULT_LAYOUT);
     mounts.todo = 0;
     mounts.calendar = 0;
   });
@@ -102,6 +111,7 @@ describe('PlanLayout', () => {
       </PlanLayout>
     );
     await screen.findByRole('heading', { name: 'Ship the thing' });
+    await screen.findByTestId('calendar');
 
     rerender(
       <PlanLayout>
@@ -129,6 +139,94 @@ describe('PlanLayout', () => {
     expect(getDayPlan).toHaveBeenCalledTimes(1);
     expect(getCustomDayPlan).toHaveBeenCalledTimes(1);
     expect(mounts).toEqual({ todo: 0, calendar: 1 });
+    expect(getPlanLayout).toHaveBeenCalledTimes(1);
+  });
+
+  it('should draw the default layout in today\'s order (FS-QMRB1 R5)', async () => {
+    render(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+
+    const videos = await screen.findByRole('heading', { name: 'Recommended Videos' });
+    const order = [
+      screen.getByRole('region', { name: 'Day plan' }),
+      screen.getByTestId('slot'),
+      screen.getByTestId('calendar'),
+      videos,
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('should draw the sections in the stored order (FS-QMRB1 R18)', async () => {
+    getPlanLayout.mockResolvedValue({
+      rows: [section('schedule'), section('day_plan'), section('items'), section('videos')],
+      hidden: [],
+    });
+
+    render(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+
+    const calendar = await screen.findByTestId('calendar');
+    const dayPlan = screen.getByRole('region', { name: 'Day plan' });
+    expect(calendar.compareDocumentPosition(dayPlan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('should mount no section and fetch no videos until the layout read settles (FS-QMRB1 R16)', async () => {
+    getPlanLayout.mockReturnValue(new Promise(() => {}));
+
+    render(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+
+    await screen.findByRole('heading', { name: 'Ship the thing' });
+    expect(screen.getByRole('status', { name: 'Loading the plan page' })).toBeInTheDocument();
+    expect(screen.queryByTestId('slot')).toBeNull();
+    expect(mounts.calendar).toBe(0);
+    expect(getDayPlan).not.toHaveBeenCalled();
+    expect(getSuggestedVideos).not.toHaveBeenCalled();
+  });
+
+  it('should never fetch videos while they are hidden (FS-QMRB1 R21)', async () => {
+    getPlanLayout.mockResolvedValue({
+      rows: [section('day_plan'), section('items'), section('schedule')],
+      hidden: ['videos'],
+    });
+
+    render(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+
+    await screen.findByTestId('calendar');
+    expect(screen.queryByRole('heading', { name: 'Recommended Videos' })).toBeNull();
+    expect(getSuggestedVideos).not.toHaveBeenCalled();
+  });
+
+  it('should draw the default layout when the read fails (FS-QMRB1 R17)', async () => {
+    getPlanLayout.mockRejectedValue(new ApiError(undefined, 500));
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    render(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Recommended Videos' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Day plan' })).toBeInTheDocument();
+    expect(screen.getByTestId('calendar')).toBeInTheDocument();
+    expect(screen.getByTestId('slot')).toBeInTheDocument();
+    quiet.mockRestore();
   });
 
   // FS-12ZMF R32: a stranger, a removed member and a deleted plan all load as

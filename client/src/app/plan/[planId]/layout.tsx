@@ -3,7 +3,9 @@
 import { Card } from "@/components/ui/card";
 import DayPlanSection from "@/components/DayPlanSection";
 import { CalendarCard } from "@/components/calendar/CalendarCard";
-import { getSuggestedVideos, type VideoSuggestion } from "@/api/insights";
+import RecommendedVideos from "@/components/RecommendedVideos";
+import PlanLayoutView from "@/components/planLayout/PlanLayoutView";
+import { usePlanLayout } from "@/components/planLayout/usePlanLayout";
 import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { PlanDetailData } from "@/services/api";
@@ -11,18 +13,12 @@ import { getPlan } from "@/api/plans";
 import { ApiError } from "@/api/client";
 import Link from "next/link";
 
-// Extract video ID from YouTube URL
-const getYouTubeThumbnail = (url: string) => {
-  const videoId = url.match(
-    /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/,
-  )?.[1];
-  return videoId ? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg` : null;
-};
-
 /**
- * Everything on a plan's page but its middle card (FS-043WP R2, G1): the title
- * card and the Day plan above, the Calendar and Recommended videos below. The middle
- * card holds the route: the long-term Items at `/plan/<id>`, a milestone's
+ * Everything on a plan's page but its middle card (FS-043WP R2, G1, as
+ * amended by FS-QMRB1): the title card on top, then the sections in the
+ * account's layout. By default that is the Day plan, the middle card, the
+ * Schedule (Calendar) and Recommended videos. The middle card (the `items`
+ * section) holds the route: the long-term Items at `/plan/<id>`, a milestone's
  * page at `/plan/<id>/m/<milestoneId>`, a note's page at
  * `/plan/<id>/n/<noteId>` (FS-PGG2N R16). A layout persists across its routes,
  * so moving between them swaps only the middle; nothing here refetches or
@@ -33,10 +29,7 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
   const [plan, setPlan] = useState<PlanDetailData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [notHere, setNotHere] = useState(false);
-  const [loadingVideos, setLoadingVideos] = useState(false);
-  const [videoSuggestions, setVideoSuggestions] = useState<VideoSuggestion[]>(
-    [],
-  );
+  const { status: layoutStatus, layout } = usePlanLayout();
   // The plan page used to also fetch daily + longterm checklists here in
   // parallel and stash the merged result in a `checklistItems` state — but
   // that state was never read, and the two extra fetches piled onto the
@@ -69,25 +62,6 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
     }
 
     loadPlanData();
-  }, [planId]);
-
-  useEffect(() => {
-    async function loadVideoSuggestions() {
-      if (!planId) return;
-
-      setLoadingVideos(true);
-      setVideoSuggestions([]);
-
-      try {
-        setVideoSuggestions(await getSuggestedVideos(planId));
-      } catch (error) {
-        console.error("Error fetching video suggestions:", error);
-      } finally {
-        setLoadingVideos(false);
-      }
-    }
-
-    loadVideoSuggestions();
   }, [planId]);
 
   if (notHere) return <PlanNotHere />;
@@ -143,97 +117,43 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        {/* Main Grid - Flexible Layout */}
-        <div className="grid grid-cols-1 gap-6">
-          {/* Day plan (FS-02JBZ R62), where the Daily card was. The same
-              neutral card as the Items card below, so the page reads as one
-              set of sections; the section itself carries the ember accents.
-              Stacking: backdrop-blur makes this card a stacking context, as it
-              does the later-in-DOM middle card. `relative z-[5]` lifts it above
-              the middle card so the section's "i" tooltip, which opens
-              downward, can spill past a short card; 5 stays under the title
-              card's z-10 so the focus tooltip still paints over this card.
-              The card doesn't clip, which would cut the tooltip off. */}
-          <Card className="relative z-[5] backdrop-blur-sm border-0">
-            <div className="p-6">
-              <DayPlanSection planId={planId} />
-            </div>
-          </Card>
-
-          {/* PRIMARY — the middle card, full width: the plan's long-term Items,
-              one milestone's page, or one note's. Only what is inside it changes with the
-              route; the card itself stays put. */}
-          <Card className="backdrop-blur-sm border-0">
-            <div className="p-6">{children}</div>
-          </Card>
-
-          {/* Core blocks — Calendar (full width) */}
-          <CalendarCard planId={planId} />
-
-          {/* Recommended Videos */}
-          <Card className="backdrop-blur-sm border-0">
-            <h2 className="text-xl font-semibold p-6 pb-4">
-              Recommended Videos
-            </h2>
-            <div className="space-y-4 p-6 pt-0">
-              {loadingVideos ? (
-                <div className="py-4 text-center">
-                  <p className="text-muted-foreground text-sm">
-                    Loading video suggestions...
-                  </p>
+        {/* The sections, in the account's layout (FS-QMRB1 R16–R22). Nothing
+            mounts until the layout read settles; a hidden Recommended videos
+            never mounts, so it never fetches. */}
+        <PlanLayoutView
+          layout={layoutStatus === "loading" ? null : layout}
+          planId={planId}
+          sections={{
+            // Day plan (FS-02JBZ R62), where the Daily card was. The same
+            // neutral card as the Items card, so the page reads as one set of
+            // sections; the section itself carries the ember accents.
+            // Stacking: backdrop-blur makes this card a stacking context, as it
+            // does the middle card. `relative z-[5]` lifts it above the other
+            // sections so the section's "i" tooltip, which opens downward, can
+            // spill past a short card; 5 stays under the title card's z-10 so
+            // the focus tooltip still paints over this card. The card doesn't
+            // clip, which would cut the tooltip off. The layout's grid cells
+            // create no stacking context, so this holds wherever the layout
+            // puts the Day plan.
+            day_plan: (
+              <Card className="relative z-[5] backdrop-blur-sm border-0">
+                <div className="p-6">
+                  <DayPlanSection planId={planId} />
                 </div>
-              ) : videoSuggestions.length > 0 ? (
-                <div className="grid grid-cols-cards gap-4">
-                  {videoSuggestions.map((video, index) => (
-                    <a
-                      key={index}
-                      href={video.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="group bg-background backdrop-blur-sm border border-border rounded-lg overflow-hidden hover:bg-muted transition-all duration-200 dark:bg-white/5 dark:border-white/10 dark:hover:bg-white/10"
-                    >
-                      <div className="relative aspect-video">
-                        <img
-                          src={getYouTubeThumbnail(video.url) || ""}
-                          alt={video.title}
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-black/20 group-hover:bg-black/30 transition-colors flex items-center justify-center">
-                          <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            viewBox="0 0 24 24"
-                            fill="currentColor"
-                            className="w-8 h-8 text-white opacity-80 group-hover:opacity-100 transition-opacity"
-                          >
-                            <path
-                              fillRule="evenodd"
-                              d="M4.5 5.653c0-1.426 1.529-2.33 2.779-1.643l11.54 6.348c1.295.712 1.295 2.573 0 3.285L7.28 19.991c-1.25.687-2.779-.217-2.779-1.643V5.653z"
-                              clipRule="evenodd"
-                            />
-                          </svg>
-                        </div>
-                      </div>
-                      <div className="p-3">
-                        <h4 className="text-sm font-medium mb-1 line-clamp-2">
-                          {video.title}
-                        </h4>
-                        <p className="text-xs text-muted-foreground line-clamp-2 dark:text-gray-400">
-                          {video.description}
-                        </p>
-                      </div>
-                    </a>
-                  ))}
-                </div>
-              ) : (
-                <div className="py-4 text-center">
-                  <p className="text-muted-foreground text-sm">
-                    No video suggestions available.
-                  </p>
-                </div>
-              )}
-            </div>
-          </Card>
-        </div>
+              </Card>
+            ),
+            // PRIMARY — the middle card: the plan's long-term Items, one
+            // milestone's page, or one note's. Only what is inside it changes
+            // with the route; the card itself stays put.
+            items: (
+              <Card className="backdrop-blur-sm border-0">
+                <div className="p-6">{children}</div>
+              </Card>
+            ),
+            schedule: <CalendarCard planId={planId} />,
+            videos: <RecommendedVideos planId={planId} />,
+          }}
+        />
       </div>
     </main>
   );
