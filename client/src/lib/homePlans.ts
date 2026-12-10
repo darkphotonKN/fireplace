@@ -1,4 +1,3 @@
-import type { Plan } from "@/api/plans";
 import type { ChecklistItem } from "@/api/checklists";
 import { readMilestones, type MilestoneReading } from "@/lib/milestones";
 
@@ -35,9 +34,11 @@ export const OTHER_PLANS_ROW_CAP = 6;
  * comparison — `NaN` comparisons are all false, which leaves a sort ordering
  * unspecified rather than merely wrong.
  */
-export function byRecentlyUpdated(plans: Plan[]): Plan[] {
-  const at = (plan: Plan) => {
-    const ms = Date.parse(plan.updatedAt);
+export function byRecentlyUpdated<T extends { updatedAt?: string }>(
+  plans: readonly T[],
+): T[] {
+  const at = (plan: T) => {
+    const ms = Date.parse(plan.updatedAt ?? "");
     return Number.isNaN(ms) ? -Infinity : ms;
   };
   return [...plans].sort((a, b) => at(b) - at(a));

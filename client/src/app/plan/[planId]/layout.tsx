@@ -11,10 +11,11 @@ import EditBar, { SAVE_MESSAGES } from "@/components/planLayout/EditBar";
 import { toast } from "@/components/ui/use-toast";
 import { DEFAULT_LAYOUT, newlyHidden, show } from "@/lib/planLayout";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { PlanDetailData } from "@/services/api";
 import { getPlan } from "@/api/plans";
 import { ApiError } from "@/api/client";
+import { recordLastOpenedPlan } from "@/lib/lastOpenedPlan";
 import Link from "next/link";
 
 /**
@@ -43,6 +44,25 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
     setEditingPlanId(planId);
     setEditing(false);
   }
+
+  // `?edit=1` (FS-QMRB1 R36, from /myplans' Customize layout, R34): once the
+  // layout read settles, a ready layout opens edit mode and a failed one
+  // doesn't; either way the param goes, replaced so no history entry keeps
+  // it. This runs after commit, so arriving from another plan the reset
+  // above (during render) comes first and this opens edit mode after it.
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const editRequested = searchParams.get("edit") === "1";
+  useEffect(() => {
+    if (!editRequested || layoutStatus === "loading") return;
+    if (layoutStatus === "ready") setEditing(true);
+    const rest = new URLSearchParams(searchParams.toString());
+    rest.delete("edit");
+    const query = rest.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }, [editRequested, layoutStatus, searchParams, pathname, router]);
+
   const save = useLayoutSave(setCached);
   const { state: saveState, retry: retrySave } = save;
 
@@ -107,6 +127,9 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
         // A failure now throws rather than returning a body with a message,
         // so the catch below is the only error path.
         setPlan(await getPlan(planId));
+        // The plan the plans page's Customize layout opens (FS-QMRB1 R35);
+        // only one that loaded, never a 404.
+        recordLastOpenedPlan(planId);
       } catch (error) {
         // 404 is how the gateway answers a stranger, a removed member and a
         // deleted plan alike (FS-12ZMF R32), so all three land here.

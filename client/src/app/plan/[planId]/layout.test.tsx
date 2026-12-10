@@ -25,7 +25,16 @@ const toast = vi.fn();
 const mounts = { todo: 0, calendar: 0 };
 const params = { planId: 'plan-1' };
 
-vi.mock('next/navigation', () => ({ useParams: () => params }));
+// The URL's query, stable between renders as Next's is; `replace` is spied.
+const url = { search: new URLSearchParams() };
+const router = { replace: vi.fn() };
+
+vi.mock('next/navigation', () => ({
+  useParams: () => params,
+  usePathname: () => `/plan/${params.planId}`,
+  useSearchParams: () => url.search,
+  useRouter: () => router,
+}));
 vi.mock('@/api/plans', () => ({ getPlan: (...a: unknown[]) => getPlan(...a) }));
 vi.mock('@/api/insights', () => ({
   getSuggestedVideos: (...a: unknown[]) => getSuggestedVideos(...a),
@@ -113,6 +122,9 @@ beforeEach(() => {
   pausePomodoro.mockReset();
   toast.mockReset();
   params.planId = 'plan-1';
+  url.search = new URLSearchParams();
+  router.replace.mockReset();
+  window.localStorage.clear();
   mounts.todo = 0;
   mounts.calendar = 0;
 });
@@ -276,6 +288,26 @@ describe('PlanLayout', () => {
     expect(screen.queryByRole('heading', { name: 'Recommended Videos' })).toBeNull();
   });
 
+  it('should record a plan that loads as the last-opened plan, and not one that 404s (FS-QMRB1 R35)', async () => {
+    const { rerender } = render(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+    await screen.findByRole('heading', { name: 'Ship the thing' });
+    expect(window.localStorage.getItem('lastOpenedPlanId')).toBe('plan-1');
+
+    getPlan.mockReset().mockRejectedValue(new ApiError(undefined, 404));
+    params.planId = 'gone';
+    rerender(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+    await screen.findByRole('heading', { name: "This plan isn't here" });
+    expect(window.localStorage.getItem('lastOpenedPlanId')).toBe('plan-1');
+  });
+
   it('should keep the plan view on any other failure', async () => {
     getPlan.mockReset().mockRejectedValue(new ApiError(undefined, 500));
 
@@ -434,6 +466,55 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
 
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Customize layout' })).toBeInTheDocument();
+  });
+
+  it('should open edit mode from ?edit=1 once the layout is ready, then drop the param without a history entry (R36)', async () => {
+    let answer: (layout: unknown) => void = () => {};
+    getPlanLayout.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    url.search = new URLSearchParams('edit=1&tab=items');
+    render(page());
+
+    await screen.findByRole('heading', { name: 'Ship the thing' });
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+    expect(router.replace).not.toHaveBeenCalled();
+
+    await act(async () => answer(DEFAULT_LAYOUT));
+
+    expect(await screen.findByRole('button', { name: 'Done' })).toBeInTheDocument();
+    expect(router.replace).toHaveBeenCalledWith('/plan/plan-1?tab=items', { scroll: false });
+  });
+
+  it('should open edit mode from ?edit=1 on arrival from another plan, past the reset on leaving (R32, R36)', async () => {
+    const { rerender } = render(page());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Customize layout' })).toBeEnabled());
+
+    params.planId = 'plan-2';
+    url.search = new URLSearchParams('edit=1');
+    rerender(page());
+
+    expect(await screen.findByRole('button', { name: 'Done' })).toBeInTheDocument();
+    expect(router.replace).toHaveBeenCalledWith('/plan/plan-2', { scroll: false });
+  });
+
+  it('should open nothing from ?edit=1 after a failed read, and still drop the param (R17, R36)', async () => {
+    getPlanLayout.mockRejectedValue(new ApiError(undefined, 500));
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    url.search = new URLSearchParams('edit=1');
+    render(page());
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/plan/plan-1', { scroll: false }));
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Customize layout' })).toBeDisabled();
+    quiet.mockRestore();
+  });
+
+  it('should show "This plan isn\'t here" for ?edit=1 on a plan that 404s', async () => {
+    getPlan.mockReset().mockRejectedValue(new ApiError(undefined, 404));
+    url.search = new URLSearchParams('edit=1');
+    render(page());
+
+    expect(await screen.findByRole('heading', { name: "This plan isn't here" })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   });
 
   it('should offer Reset to default in the toast when the save sent on Done is refused (R31)', async () => {

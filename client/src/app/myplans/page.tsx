@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { listPlans, searchPlans, deletePlan as apiDeletePlan } from "@/api/plans";
 import { useTheme } from "@/context/ThemeContext";
 import SharedMark from "@/components/SharedMark";
+import { readLastOpenedPlan } from "@/lib/lastOpenedPlan";
 
 const PAGE_SIZE = 10;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -31,6 +32,8 @@ interface PlanCard {
   description?: string;
   /** Absent on search hits, which are owned-only (FS-12ZMF D17). */
   relation?: "owner" | "member";
+  /** Absent on search hits; picks the Customize layout plan (FS-QMRB1 R35). */
+  updatedAt?: string;
 }
 
 export default function MyPlans() {
@@ -58,6 +61,12 @@ export default function MyPlans() {
   const plans = isSearching
     ? searchResults
     : allPlans.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
+  // Customize layout opens the last-opened plan in edit mode (FS-QMRB1 R34,
+  // R35), picked from the full list even while search results show. That
+  // list is empty while it loads, after it fails and with no plans: no plan,
+  // no link.
+  const customizePlanId = useMemo(() => readLastOpenedPlan(allPlans), [allPlans]);
 
   const hasMore = isSearching
     ? searchResults.length === PAGE_SIZE
@@ -139,12 +148,10 @@ export default function MyPlans() {
     try {
       await apiDeletePlan(planId);
 
-      // Remove the deleted plan from whichever list we're displaying
-      if (isSearching) {
-        setSearchResults((prev) => prev.filter((p) => p.id !== planId));
-      } else {
-        setAllPlans((prev) => prev.filter((p) => p.id !== planId));
-      }
+      // Remove the deleted plan from both lists: the full list also picks
+      // the Customize layout plan, which must never be a deleted one.
+      setSearchResults((prev) => prev.filter((p) => p.id !== planId));
+      setAllPlans((prev) => prev.filter((p) => p.id !== planId));
       setPlanToDelete(null);
     } catch (err) {
       console.error("Error deleting plan:", err);
@@ -174,8 +181,17 @@ export default function MyPlans() {
           />
         </div>
 
-        {/* Create New Plan — mirrors the sidebar's + New Plan button, right-aligned below the search bar */}
-        <div className="flex justify-end -mt-6">
+        {/* Create New Plan — mirrors the sidebar's + New Plan button, right-aligned below the search bar.
+            Customize layout sits beside it, as quiet as the plan page's own (FS-QMRB1 R34). */}
+        <div className="flex items-center justify-end gap-3 -mt-6">
+          {customizePlanId && (
+            <Link
+              href={`/plan/${customizePlanId}?edit=1`}
+              className="rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Customize layout
+            </Link>
+          )}
           <Link
             href="/create-plan"
             className="relative inline-block py-2 px-4 rounded-md text-base font-medium text-center transition-all duration-300 hover:shadow-lg hover:shadow-amber-900/20 group overflow-hidden whitespace-nowrap"
