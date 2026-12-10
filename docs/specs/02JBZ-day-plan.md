@@ -1118,3 +1118,11 @@ in, and `DayPlanSettings settings` out. `DayPlan` gains `DayPlanSettings setting
   plan a second full day). Spec default chosen; cheap to flip before the prompt slice.
 - **O5. Wording of the failed-save notice** (R110) and the stepper's start value of 2 hours
   (R117) were chosen here; the charter fixed the question, chips, tooltip and cog copy only.
+
+## Change: Draw in flow order → FS-BQ6GA
+Status: shipped
+Date: 2026-12-10
+
+The draw prompt asks for entries in flow order (prerequisites first) and a reason that says why each
+entry sits where it does, so Focus mode can use the drawn plan's order and reasons as they are.
+Carried by FS-BQ6GA (§Amendments to FS-02JBZ there).

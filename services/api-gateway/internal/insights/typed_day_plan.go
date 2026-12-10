@@ -25,6 +25,8 @@ type DayPlanService interface {
 	SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error
 	SetDayPlanSettings(ctx context.Context, planID, userID uuid.UUID, dailyMinutes *int) (DayPlanSettingsResponse, error)
 	SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (DayPlanSettingsResponse, error)
+	SkipDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) (DayPlanEntryResponse, error)
+	SetFocusStyle(ctx context.Context, userID uuid.UUID, style string) (string, error)
 }
 
 // DayPlanResponse is FS-02JBZ's DayPlan, field for field.
@@ -44,13 +46,16 @@ type DayPlanResponse struct {
 // DayPlanSettingsResponse is FS-02JBZ's DayPlanSettings (§Change: Hours a day):
 // one user's day plan setting for one plan. FS-KK5FT adds the daily reset
 // (R28, R59), with no omitempty on purpose: every reset field is always
-// present, filled with the default when the caller never saved one.
+// present, filled with the default when the caller never saved one. FS-BQ6GA
+// adds the caller's focus style (R25, R36), likewise always present: it is
+// account-level, the same on every plan, but travels with each plan's setting.
 type DayPlanSettingsResponse struct {
-	DailyMinutes   *int `json:"dailyMinutes,omitempty" minimum:"30" maximum:"720" multipleOf:"30" doc:"The caller's daily time on this plan, in whole minutes; absent when unset, and the day plan is sized for a typical day"`
-	Asked          bool `json:"asked" doc:"true once the caller has saved a setting for this plan, a null dailyMinutes included; false until then. Saving the daily reset never changes it"`
-	ResetEnabled   bool `json:"resetEnabled" doc:"The caller's daily reset for this plan, shared by the generated and the custom day plan: true, the day plans start fresh each day at resetHour; false, a day with nothing stored carries the latest stored day forward. true when the caller never saved one"`
-	ResetHour      int  `json:"resetHour" minimum:"0" maximum:"12" doc:"The local hour the new day starts at while resetEnabled is true, 0 (12am) to 12 (12pm); 0 when the caller never saved one, and kept, unused, while resetEnabled is false"`
-	ResetKeepTodos bool `json:"resetKeepTodos" doc:"Keep to-dos, part of the caller's daily reset for this plan and shared by both day plans: true, while resetEnabled is true a new day starts with the latest stored day's to-dos, every one unticked; false, it starts fresh. false when the caller never saved one, and kept, unused, while resetEnabled is false"`
+	DailyMinutes   *int   `json:"dailyMinutes,omitempty" minimum:"30" maximum:"720" multipleOf:"30" doc:"The caller's daily time on this plan, in whole minutes; absent when unset, and the day plan is sized for a typical day"`
+	Asked          bool   `json:"asked" doc:"true once the caller has saved a setting for this plan, a null dailyMinutes included; false until then. Saving the daily reset never changes it"`
+	ResetEnabled   bool   `json:"resetEnabled" doc:"The caller's daily reset for this plan, shared by the generated and the custom day plan: true, the day plans start fresh each day at resetHour; false, a day with nothing stored carries the latest stored day forward. true when the caller never saved one"`
+	ResetHour      int    `json:"resetHour" minimum:"0" maximum:"12" doc:"The local hour the new day starts at while resetEnabled is true, 0 (12am) to 12 (12pm); 0 when the caller never saved one, and kept, unused, while resetEnabled is false"`
+	ResetKeepTodos bool   `json:"resetKeepTodos" doc:"Keep to-dos, part of the caller's daily reset for this plan and shared by both day plans: true, while resetEnabled is true a new day starts with the latest stored day's to-dos, every one unticked; false, it starts fresh. false when the caller never saved one, and kept, unused, while resetEnabled is false"`
+	FocusStyle     string `json:"focusStyle" enum:"spotlight,up_next,path,deck" doc:"How Focus mode presents the caller's day plans: spotlight, up_next, path or deck. Account-level, the same on every plan of the caller; path when the caller never saved one"`
 }
 
 // DayPlanGroupResponse is FS-02JBZ's DayPlanGroup: a label over entries.
@@ -59,18 +64,20 @@ type DayPlanGroupResponse struct {
 	Entries []DayPlanEntryResponse `json:"entries" minItems:"1" maxItems:"6" nullable:"false" doc:"The group's entries, in order"`
 }
 
-// DayPlanEntryResponse is FS-02JBZ's DayPlanEntry.
+// DayPlanEntryResponse is FS-02JBZ's DayPlanEntry; FS-BQ6GA adds skippedAt
+// (R36) and the why an order writes into a custom entry's reason.
 type DayPlanEntryResponse struct {
 	ID               uuid.UUID  `json:"id" format:"uuid" doc:"Entry id"`
 	Kind             string     `json:"kind" enum:"existing_item,new_step" doc:"existing_item points at an item of the plan; new_step proposes a new child of a parent item"`
 	ItemID           *uuid.UUID `json:"itemId,omitempty" format:"uuid" doc:"The item; present iff kind is existing_item"`
 	ParentItemID     *uuid.UUID `json:"parentItemId,omitempty" format:"uuid" doc:"For new_step, the parent item the step goes under; for existing_item, the item's parent if it has one"`
 	Text             string     `json:"text" doc:"The item's description when drawn, or the proposed step text"`
-	Reason           string     `json:"reason" doc:"One line: why today. Always empty on a custom day plan's entries, which carry no reason"`
+	Reason           string     `json:"reason" doc:"One line: why today, or why it sits here. Empty on a custom entry no order has reached"`
 	Minutes          *int       `json:"minutes,omitempty" minimum:"5" maximum:"240" doc:"Rough minutes estimate; absent on rules entries and on a custom day plan's entries"`
 	Revision         *int       `json:"revision,omitempty" minimum:"1" maximum:"3" doc:"Revision number, set by the server only"`
 	Ticked           bool       `json:"ticked" doc:"Day tick for this entry's date"`
 	RevisionsEnabled *bool      `json:"revisionsEnabled,omitempty" doc:"Present only on existing_item entries of learning plans"`
+	SkippedAt        *time.Time `json:"skippedAt,omitempty" format:"date-time" doc:"When the caller last skipped the entry for now; present iff they did, on generated and custom entries. Focus mode serves skipped entries after the others, oldest skip first"`
 }
 
 type DayPlanOutput struct{ Body DayPlanResponse }
@@ -162,6 +169,31 @@ type SetDayPlanResetRequest struct {
 type SetDayPlanResetInput struct {
 	Body SetDayPlanResetRequest
 }
+
+// SkipDayPlanEntryInput: no body. A malformed id is a shape failure (422)
+// decided here, never forwarded.
+type SkipDayPlanEntryInput struct {
+	ID uuid.UUID `path:"id" format:"uuid" doc:"Entry id"`
+}
+
+// SetFocusStyleRequest is setFocusStyle's body (FS-BQ6GA R35): the style only,
+// required, an enum decided here (ADR-0005); identity comes from the JWT,
+// never the body (ADR-0005 §3, ADR-0020). It names no plan: the style is the
+// caller's, for every plan.
+type SetFocusStyleRequest struct {
+	FocusStyle string `json:"focusStyle" required:"true" enum:"spotlight,up_next,path,deck" doc:"How Focus mode presents the day plan: spotlight, up_next, path or deck"`
+}
+
+type SetFocusStyleInput struct {
+	Body SetFocusStyleRequest
+}
+
+// FocusStyleResponse is setFocusStyle's answer: the style as stored.
+type FocusStyleResponse struct {
+	FocusStyle string `json:"focusStyle" enum:"spotlight,up_next,path,deck" doc:"The caller's focus style as stored, the same on every plan"`
+}
+
+type FocusStyleOutput struct{ Body FocusStyleResponse }
 
 // RegisterDayPlanOperations registers the day plan operations.
 func RegisterDayPlanOperations(api huma.API, dayPlans DayPlanService, access PlanAccess,
@@ -368,6 +400,69 @@ func RegisterDayPlanOperations(api huma.API, dayPlans DayPlanService, access Pla
 			return nil, apierr.ProblemFor(op, err)
 		}
 		return &DayPlanSettingsOutput{Body: s}, nil
+	})
+
+	// Skip for now is entry-scoped, like the day tick: insights-service finds
+	// the entry through the caller's current draws, answers 404 for one that is
+	// not there, and checks the plan against plan-service as the caller, so no
+	// plan id is needed here (FS-BQ6GA R16, R18, R34).
+	huma.Register(api, huma.Operation{
+		OperationID: "skipDayPlanEntry", Method: http.MethodPut,
+		Path:        "/api/insights/day-plan/entries/{id}/skip",
+		Middlewares: huma.Middlewares{protect}, Security: secured,
+		Summary: "Skip a day plan entry for now",
+		Description: "Stamps an entry of the caller's current day plan, generated or custom, skipped now and " +
+			"returns it with skippedAt set. Focus mode serves unticked entries not skipped first, by position, " +
+			"then skipped ones by skippedAt, oldest first, so a skip sends the entry to the end of the queue. " +
+			"Skipping a skipped entry stamps it again, sending it to the end again; skipping a ticked entry only " +
+			"stamps it. It writes nothing else: no tick, no counter, no model call. An order of the custom day " +
+			"plan clears the skips of the entries it orders. An entry that is not in a current day plan of the " +
+			"caller, or whose plan the caller cannot access, is 404. A day plan date more than one day from the " +
+			"server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE.",
+		Errors: []int{
+			http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
+			http.StatusUnprocessableEntity, http.StatusServiceUnavailable,
+		},
+	}, func(ctx context.Context, in *SkipDayPlanEntryInput) (*DayPlanEntryOutput, error) {
+		const op = "insights: skip day plan entry"
+		userID, ok := auth.UserIDFromCtx(ctx)
+		if !ok {
+			return nil, apierr.ProblemFor(op, apierr.ErrNoIdentity())
+		}
+		e, err := dayPlans.SkipDayPlanEntry(ctx, in.ID, userID)
+		if err != nil {
+			return nil, apierr.ProblemFor(op, err)
+		}
+		return &DayPlanEntryOutput{Body: e}, nil
+	})
+
+	// The focus style is the caller's, for every plan (ADR-0020): no plan, so
+	// no authorize (FS-BQ6GA R24, R35).
+	huma.Register(api, huma.Operation{
+		OperationID: "setFocusStyle", Method: http.MethodPut,
+		Path:        "/api/insights/day-plan/focus-style",
+		Middlewares: huma.Middlewares{protect}, Security: secured,
+		Summary: "Save the caller's focus style",
+		Description: "Saves how Focus mode presents the caller's day plans, one of spotlight, up_next, path and " +
+			"deck, and returns it as stored. One style per user, the same on every plan, returned as focusStyle " +
+			"on every DayPlanSettings; path until the caller saves one. A later save replaces an earlier one. " +
+			"Saving writes nothing else: no plan, no draw, no model call. A value outside the four is a " +
+			"validation failure.",
+		Errors: []int{
+			http.StatusUnauthorized, http.StatusForbidden,
+			http.StatusUnprocessableEntity, http.StatusServiceUnavailable,
+		},
+	}, func(ctx context.Context, in *SetFocusStyleInput) (*FocusStyleOutput, error) {
+		const op = "insights: set focus style"
+		userID, ok := auth.UserIDFromCtx(ctx)
+		if !ok {
+			return nil, apierr.ProblemFor(op, apierr.ErrNoIdentity())
+		}
+		style, err := dayPlans.SetFocusStyle(ctx, userID, in.Body.FocusStyle)
+		if err != nil {
+			return nil, apierr.ProblemFor(op, err)
+		}
+		return &FocusStyleOutput{Body: FocusStyleResponse{FocusStyle: style}}, nil
 	})
 }
 

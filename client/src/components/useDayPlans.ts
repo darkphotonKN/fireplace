@@ -7,13 +7,15 @@ import {
   updateChecklistItem,
 } from '@/services/api';
 import type { ChecklistItem } from '@/api/checklists';
-import { ApiError } from '@/api/client';
+import { ApiError, errorCode } from '@/api/client';
 import {
   getCustomDayPlan,
   getDayPlan,
+  orderCustomDayPlan,
   planMyDay,
   removeCustomDayPlanEntry,
   setItemRevisions,
+  skipDayPlanEntry,
   tickDayPlanEntry,
   untickDayPlanEntry,
   type CustomDayPlan,
@@ -23,6 +25,7 @@ import {
 } from '@/api/insights';
 import { readMilestones } from '@/lib/milestones';
 import {
+  adoptOrdered,
   mergeAddedEntries,
   planDate,
   resetOf,
@@ -30,6 +33,7 @@ import {
   resolveMyDay,
   restoreEntry,
   sameReset,
+  skipStamp,
   toggled,
   type ResetDay,
   type ResolvedEntry,
@@ -41,6 +45,7 @@ import {
   type HoursAnswer,
 } from '@/components/DayPlanHours';
 import { useResetSaver } from '@/components/DayPlanReset';
+import { useFocusStyleSaver } from '@/components/FocusStyleSettings';
 import { useDailyReset } from '@/components/useDailyReset';
 import type { DoneAsk } from '@/components/DayPlanRows';
 
@@ -80,6 +85,14 @@ export type DayPlansStatus = 'loading' | 'ready' | 'failed' | 'gone';
  */
 export type PlanNotice = 'unchanged' | 'failed' | 'hours-unsaved' | null;
 
+/**
+ * What the last Order my day said, until the next one or the next day
+ * (FS-BQ6GA R55, R57). `ordered`: FireIntelligence ordered it. `kept`: it
+ * kept your order. `spent`: no orders were left (a 429). `failed`: the call
+ * failed and the plan is as it was.
+ */
+export type OrderNotice = 'ordered' | 'kept' | 'spent' | 'failed' | null;
+
 /** The redraw cap is spent (R15). The client's `ErrorCode` list predates it. */
 const REFRESH_LIMIT_REACHED = 'BRIEF_REFRESH_LIMIT_REACHED';
 
@@ -106,6 +119,20 @@ export type RowState = {
   ticking: boolean;
   /** The item's revisions switch is in flight, from either plan's row. */
   switching: boolean;
+  /** The entry's Skip for now is in flight (FS-BQ6GA R51). */
+  skipping: boolean;
+  /**
+   * My day's order is in flight and this row's tick waits on it (FS-BQ6GA
+   * R54): a My day entry, or the same item's row in the other plan, whose
+   * tick lands in My day too (FS-QVWTD R32).
+   */
+  ordering: boolean;
+  /**
+   * My day's order is in flight and holds this entry's Skip for now: a My
+   * day entry only. A skip is the entry's, so the other plan's row for the
+   * same item skips freely.
+   */
+  orderHoldsSkip: boolean;
 };
 
 export function useDayPlans(
@@ -134,9 +161,15 @@ export function useDayPlans(
   const [ticking, setTicking] = useState<ReadonlySet<string>>(new Set());
   // Items with a revisions switch in flight, likewise.
   const [switching, setSwitching] = useState<ReadonlySet<string>>(new Set());
+  // Entries with a Skip for now in flight (FS-BQ6GA R51). By entry: a skip is
+  // the entry's, not the item's.
+  const [skipping, setSkipping] = useState<ReadonlySet<string>>(new Set());
   const [ask, setAsk] = useState<DoneAsk | null>(null);
   const [planning, setPlanning] = useState(false);
   const [notice, setNotice] = useState<PlanNotice>(null);
+  // Order my day (FS-BQ6GA R54–R57): in flight, and what the last one said.
+  const [ordering, setOrdering] = useState(false);
+  const [orderNotice, setOrderNotice] = useState<OrderNotice>(null);
   const [error, setError] = useState<string | null>(null);
   // The first ask's last answer, so its retry sends it again (R110).
   const [lastAnswer, setLastAnswer] = useState<{ minutes: HoursAnswer } | null>(
@@ -156,6 +189,30 @@ export function useDayPlans(
   // Both plans as they stand, likewise.
   const plansRef = useRef([dayPlan, customPlan] as const);
   plansRef.current = [dayPlan, customPlan];
+  // Whether a draw is in flight now: an action that awaited first (Focus's
+  // add, then tick) asks this, not the render it started in (FS-BQ6GA R51).
+  const planningRef = useRef(planning);
+  planningRef.current = planning;
+  // Sets both at once, so the ref holds before the next render does.
+  const setPlanningNow = (on: boolean) => {
+    planningRef.current = on;
+    setPlanning(on);
+  };
+  // The order in flight now, by its token, read live as `planningRef` is: a
+  // tick after an awaited add must still wait on an order that started
+  // meanwhile. A token, not a flag: a new day or plan lets go of the order in
+  // flight, and that order settling late must not end a newer one's.
+  const orderRef = useRef<number | null>(null);
+  const orderTokensRef = useRef(0);
+  const setOrderingNow = (token: number | null) => {
+    orderRef.current = token;
+    setOrdering(token !== null);
+  };
+  // How many orders this tab has adopted. A read or an add sent before one
+  // landed was built from the order before it (FS-BQ6GA R55): when it lands,
+  // My day's order on screen stands and it only brings what the order didn't
+  // know of.
+  const orderEpochRef = useRef(0);
   const onNewDayRef = useRef(onNewDay);
   onNewDayRef.current = onNewDay;
   // The plan the card shows now: an add for one it showed before is dropped.
@@ -211,6 +268,32 @@ export function useDayPlans(
     []
   );
 
+  // My day as a read or an add served it. Unless an order landed after it was
+  // sent: then it was built from the order before, so the order on screen
+  // (its positions, its whys) stands, and only the entries it didn't know of
+  // join it, last (FS-BQ6GA R55). A removed entry stays out. Within a day the
+  // count of orders left only falls, so the lower one stands: a response
+  // built before an order or a refusal (R57) doesn't give one back. My day on
+  // screen for another day or plan has nothing to keep: it is served as is.
+  const sinceOrder = useCallback(
+    (
+      served: CustomDayPlan,
+      prev: CustomDayPlan | null,
+      epoch: number
+    ): CustomDayPlan => {
+      if (!sameDay(prev, served)) return served;
+      const ordersRemaining = Math.min(prev.ordersRemaining, served.ordersRemaining);
+      return epoch === orderEpochRef.current
+        ? { ...served, ordersRemaining }
+        : {
+            ...served,
+            ordersRemaining,
+            entries: adoptOrdered(served.entries, prev.entries, removedRef.current),
+          };
+    },
+    []
+  );
+
   // Both plans and the items for one date, together: an entry can't be
   // judged without the items, and the two plans share ticks, so one failure
   // fails the whole card (FS-QVWTD R24, S10).
@@ -232,6 +315,7 @@ export function useDayPlans(
     async (skeleton: boolean) => {
       const read = ++readRef.current;
       const savesBefore = savedRef.current.count;
+      const epoch = orderEpochRef.current;
       const held = daily.current();
       let day = planDate(held, new Date());
       dayRef.current = day;
@@ -251,7 +335,7 @@ export function useDayPlans(
         }
         const [nextPlan, nextCustom, nextItems] = next;
         adoptSettings(settings, nextPlan);
-        setCustomPlan(nextCustom);
+        setCustomPlan((prev) => sinceOrder(nextCustom, prev, epoch));
         setItems(nextItems);
         setStatus('ready');
       } catch (err) {
@@ -265,7 +349,7 @@ export function useDayPlans(
         setStatus('failed');
       }
     },
-    [daily, readPlans, latest, adoptSettings]
+    [daily, readPlans, latest, adoptSettings, sinceOrder]
   );
 
   // "Also mark done?" goes away on its own (S12).
@@ -286,6 +370,11 @@ export function useDayPlans(
       setRemoveFailed(false);
       setAsk(null);
       setNotice(null);
+      // An order in flight belonged to the old day or plan: its response is
+      // dropped, so the new one's card doesn't wait on it.
+      orderRef.current = null;
+      setOrdering(false);
+      setOrderNotice(null);
       setError(null);
       onNewDayRef.current();
       readDay(skeleton);
@@ -308,6 +397,7 @@ export function useDayPlans(
     const read = readRef.current;
     const day = dayRef.current;
     const savesBefore = savedRef.current.count;
+    const epoch = orderEpochRef.current;
     try {
       const [nextPlan, nextCustom, nextItems] = await readPlans(day);
       if (read !== readRef.current || day !== dayRef.current) return;
@@ -318,17 +408,26 @@ export function useDayPlans(
         return;
       }
       adoptSettings(settings, nextPlan);
-      // A Remove made while this read was in flight stays (R35).
-      setCustomPlan({
-        ...nextCustom,
-        entries: nextCustom.entries.filter((e) => !removedRef.current.has(e.id)),
-      });
+      // A Remove made while this read was in flight stays (R35), and so does
+      // an order that landed meanwhile.
+      setCustomPlan((prev) =>
+        sinceOrder(
+          {
+            ...nextCustom,
+            entries: nextCustom.entries.filter(
+              (e) => !removedRef.current.has(e.id)
+            ),
+          },
+          prev,
+          epoch
+        )
+      );
       setItems(nextItems);
     } catch (err) {
       // Keep what is on screen; the next return to the page reads again.
       console.error('Failed to re-read the day plan:', err);
     }
-  }, [readPlans, latest, adoptSettings, startDayQuietly]);
+  }, [readPlans, latest, adoptSettings, startDayQuietly, sinceOrder]);
 
   // Coming back to the page: a new plan date (the daily reset's, FS-KK5FT
   // R36) reads that day's plan (R64); the same day re-reads the items only,
@@ -393,9 +492,10 @@ export function useDayPlans(
 
   const dropAsk = () => setAsk(null);
 
-  // Add on a new step (R73, R84).
-  const addStep = async (entry: ResolvedEntry) => {
-    if (!entry.parentItemId || adding.has(entry.id)) return;
+  // Add on a new step (R73, R84). Resolves to the item it created, or null
+  // when there was nothing to add or the add failed (its error is shown).
+  const addStep = async (entry: ResolvedEntry): Promise<string | null> => {
+    if (!entry.parentItemId || adding.has(entry.id)) return null;
     setAsk(null);
     setAdding((prev) => toggled(prev, entry.id, true));
     setError(null);
@@ -408,9 +508,11 @@ export function useDayPlans(
       setItems((prev) => [...prev, created]);
       setAdded((prev) => new Map(prev).set(entry.id, created.id));
       announcePlanItemsChanged(planId);
+      return created.id;
     } catch (err) {
       console.error('Failed to add day plan step:', err);
       setError(ADD_FAILED);
+      return null;
     } finally {
       setAdding((prev) => toggled(prev, entry.id, false));
     }
@@ -429,6 +531,23 @@ export function useDayPlans(
   // stands in, since nothing else can tick it.
   const itemOf = (entry: ResolvedEntry): string =>
     entry.itemId ?? added.get(entry.id) ?? entry.addedItemId ?? entry.id;
+
+  // Whether an entry's change waits on My day's order (FS-BQ6GA R54). Read
+  // live: the order's response replaces My day, so a change made under it
+  // would be lost. A skip is the entry's, so only a My day entry's waits. A
+  // tick or untick is the item's, so the same item in the other plan waits
+  // too: its tick would land in My day as well (FS-QVWTD R32).
+  const waitsOnOrder = (
+    entry: ResolvedEntry,
+    { on = orderRef.current !== null, byItem = true } = {}
+  ) => {
+    if (!on) return false;
+    const mine = plansRef.current[1]?.entries ?? [];
+    const item = itemOf(entry);
+    return mine.some(
+      (e) => e.id === entry.id || (byItem && e.itemId === item)
+    );
+  };
 
   // An entry lives in one plan; patching both finds it wherever it is.
   const patchEntries = (
@@ -449,63 +568,91 @@ export function useDayPlans(
 
   // The day tick (R75), optimistic. A new step ticks with the item it was
   // added as (R76); the server binds the entry to it and returns it as an
-  // existing item. `done` is left alone (R28).
-  const tick = async (entry: ResolvedEntry) => {
+  // existing item. `done` is left alone (R28). `created` is an item an add
+  // just made from the entry, newer than this render's `added`. Null when no
+  // tick starts; otherwise the item it is for and whether it held.
+  const tick = (
+    entry: ResolvedEntry,
+    { created }: { created?: string } = {}
+  ): { itemId: string; held: Promise<boolean> } | null => {
     const bindTo =
       entry.kind === 'new_step'
-        ? added.get(entry.id) ?? entry.addedItemId
+        ? created ?? added.get(entry.id) ?? entry.addedItemId
         : undefined;
     const itemId = entry.itemId ?? bindTo;
-    // No tick while a redraw is in flight: the redraw could drop it.
-    if (!itemId || planning || ticking.has(itemId)) return;
+    // No tick while a redraw is in flight, read live: an add awaited before
+    // this tick may have outlasted the render it started in (FS-BQ6GA R51).
+    if (
+      !itemId ||
+      planningRef.current ||
+      waitsOnOrder(entry) ||
+      ticking.has(itemId)
+    ) {
+      return null;
+    }
 
     setTickingOf(itemId, true);
     patchEntry(entry.id, { ticked: true });
     patchItem(itemId, { ticked: true });
+    const held = (async () => {
+      try {
+        // Only the tick and a new step's binding come from the echo. Not an
+        // existing item's revisions switch: that is `setRevisions`'s, and one
+        // flipped while this tick was in flight is newer than the echo. A new
+        // step had no switch to flip, so the one its binding brings is the
+        // echo's (a learning plan's, R80).
+        const echo = await tickDayPlanEntry(entry.id, bindTo);
+        patchEntry(entry.id, {
+          kind: echo.kind,
+          itemId: echo.itemId,
+          ticked: echo.ticked,
+          ...(entry.kind === 'new_step'
+            ? { revisionsEnabled: echo.revisionsEnabled }
+            : {}),
+        });
+        return true;
+      } catch (err) {
+        patchEntry(entry.id, { ticked: false });
+        patchItem(itemId, { ticked: false });
+        // Switch on the domain code, never on `detail` (ADR-0004).
+        if (
+          err instanceof ApiError &&
+          (err.code === NOT_TICKABLE || err.code === NOT_FOUND)
+        ) {
+          // The plan moved on under the day plan (an item archived, deleted),
+          // or another tab drew a new plan and this entry went with the old
+          // one: quietly read what is true now (R79).
+          refresh();
+        } else {
+          console.error('Failed to tick the day plan entry:', err);
+        }
+        return false;
+      } finally {
+        setTickingOf(itemId, false);
+      }
+    })();
+    return { itemId, held };
+  };
+
+  // List's tick (R75, R77): the day tick, and "Also mark '<item>' done?"
+  // while it holds, unless the item is done already. It replaces any open
+  // ask: ticking is the "other action" that drops it.
+  const tickAndAsk = async (entry: ResolvedEntry) => {
+    const started = tick(entry);
+    if (!started) return;
+    const { itemId, held } = started;
     const item = items.find((i) => i.id === itemId);
-    // Replaces any open ask: ticking is the "other action" that drops it.
     setAsk(
       item && !item.done ? { entryId: entry.id, itemId, text: entry.text } : null
     );
-    try {
-      // Only the tick and a new step's binding come from the echo. Not an
-      // existing item's revisions switch: that is `setRevisions`'s, and one
-      // flipped while this tick was in flight is newer than the echo. A new
-      // step had no switch to flip, so the one its binding brings is the
-      // echo's (a learning plan's, R80).
-      const echo = await tickDayPlanEntry(entry.id, bindTo);
-      patchEntry(entry.id, {
-        kind: echo.kind,
-        itemId: echo.itemId,
-        ticked: echo.ticked,
-        ...(entry.kind === 'new_step'
-          ? { revisionsEnabled: echo.revisionsEnabled }
-          : {}),
-      });
-    } catch (err) {
-      patchEntry(entry.id, { ticked: false });
-      patchItem(itemId, { ticked: false });
+    if (!(await held)) {
       setAsk((prev) => (prev?.entryId === entry.id ? null : prev));
-      // Switch on the domain code, never on `detail` (ADR-0004).
-      if (
-        err instanceof ApiError &&
-        (err.code === NOT_TICKABLE || err.code === NOT_FOUND)
-      ) {
-        // The plan moved on under the day plan (an item archived, deleted),
-        // or another tab drew a new plan and this entry went with the old
-        // one: quietly read what is true now (R79).
-        refresh();
-      } else {
-        console.error('Failed to tick the day plan entry:', err);
-      }
-    } finally {
-      setTickingOf(itemId, false);
     }
   };
 
   const untick = async (entry: ResolvedEntry) => {
     const key = itemOf(entry);
-    if (planning || ticking.has(key)) return;
+    if (planning || waitsOnOrder(entry) || ticking.has(key)) return;
     setAsk(null);
     setTickingOf(key, true);
     // Unticking removes the item's tick, whichever plan it came from (R13).
@@ -525,7 +672,7 @@ export function useDayPlans(
   };
 
   const toggleTick = (entry: ResolvedEntry) =>
-    entry.ticked ? untick(entry) : tick(entry);
+    entry.ticked ? untick(entry) : tickAndAsk(entry);
 
   // The "Don't revise" switch (R80), optimistic: it is the item's switch, so
   // the label follows it at once (an off switch cancels the open revision,
@@ -551,14 +698,83 @@ export function useDayPlans(
     adding: adding.has(entry.id),
     ticking: ticking.has(itemOf(entry)),
     switching: !!entry.itemId && switching.has(entry.itemId),
+    skipping: skipping.has(entry.id),
+    ordering: waitsOnOrder(entry, { on: ordering }),
+    orderHoldsSkip: waitsOnOrder(entry, { on: ordering, byItem: false }),
   });
+
+  // Whether the entry's item is done: its own `done`, read live, for
+  // My day's entries too, which never show it in List (FS-BQ6GA R48, R61).
+  const itemDone = (entry: ResolvedEntry): boolean =>
+    items.find((i) => i.id === itemOf(entry))?.done ?? false;
+
+  // Focus mode's Done for today (FS-BQ6GA R47, R49): the day tick, without
+  // the ask. A new step not yet added is added first and ticked bound to the
+  // item it became; a failed add ticks nothing. Resolves to the item ticked.
+  const doneForToday = async (entry: ResolvedEntry): Promise<string | null> => {
+    setAsk(null);
+    const unbound =
+      entry.kind === 'new_step' && !added.has(entry.id) && !entry.addedItemId;
+    const created = unbound ? await addStep(entry) : undefined;
+    if (created === null) return null;
+    const started = tick(entry, { created });
+    return started && (await started.held) ? started.itemId : null;
+  };
+
+  // Focus mode's Done for good (FS-BQ6GA R48): the day tick, then the item's
+  // own done once the tick holds. Each rolls back only its own part. An item
+  // already done gets the tick only.
+  const doneForGood = async (entry: ResolvedEntry) => {
+    const itemId = await doneForToday(entry);
+    if (!itemId || itemsRef.current.find((i) => i.id === itemId)?.done) return;
+    await markDone({ itemId });
+  };
+
+  // Skip for now (FS-BQ6GA R50), optimistic: the entry goes to the end of the
+  // queue at once, stamped now or just after the latest skip if the server's
+  // clock is ahead, then takes the server's stamp. A failure puts
+  // it back. A 404 means the entry went with a redraw that landed meanwhile
+  // (R19: "lost with the old draw"), so the card quietly reads what is true.
+  const skip = async (entry: ResolvedEntry) => {
+    if (
+      planningRef.current ||
+      waitsOnOrder(entry, { byItem: false }) ||
+      skipping.has(entry.id)
+    ) {
+      return;
+    }
+    setAsk(null);
+    setSkipping((prev) => toggled(prev, entry.id, true));
+    const was = entry.skippedAt;
+    const [shownPlan, shownCustom] = plansRef.current;
+    patchEntry(entry.id, {
+      skippedAt: skipStamp(
+        [
+          ...(shownPlan?.groups.flatMap((g) => g.entries) ?? []),
+          ...(shownCustom?.entries ?? []),
+        ],
+        new Date()
+      ),
+    });
+    try {
+      const echo = await skipDayPlanEntry(entry.id);
+      patchEntry(entry.id, { skippedAt: echo.skippedAt });
+    } catch (err) {
+      patchEntry(entry.id, { skippedAt: was });
+      // Switch on the domain code, never on `detail` (ADR-0004).
+      if (err instanceof ApiError && err.code === NOT_FOUND) refresh();
+      else console.error('Failed to skip the day plan entry:', err);
+    } finally {
+      setSkipping((prev) => toggled(prev, entry.id, false));
+    }
+  };
 
   // Remove (FS-QVWTD R31), optimistic: the row goes at once and comes back
   // where it stood if the call fails. A 404 means it is already gone (S6).
   // The day tick on its item stays (D7).
   const remove = async (entry: ResolvedEntry) => {
     const index = customPlan?.entries.findIndex((e) => e.id === entry.id) ?? -1;
-    if (!customPlan || index < 0) return;
+    if (!customPlan || index < 0 || orderRef.current !== null) return;
     const removed = customPlan.entries[index];
     // What stood before it, by id: other removes or adds may land before
     // this one fails, so a position would be stale by then.
@@ -588,25 +804,91 @@ export function useDayPlans(
     }
   };
 
-  // The picker added a to-do: the plan it returned is My day now (R35), as
-  // of when the server took the add. A response for a day (past the
-  // day's turn, FS-KK5FT R36) or a plan the card has left is dropped. Otherwise what this
+  // Order my day (FS-BQ6GA R53–R57): only ever on the press (ADR-0019). The
+  // plan it returns is My day now, ordered or kept as it was; adds made
+  // meanwhile stay, last (R7). The ticks, skips and removes it would
+  // overwrite wait on it (R54). A response for a day or a plan the card has
+  // left is dropped. Past the day's turn (FS-KK5FT R36) the plan on screen is
+  // yesterday's: today's is read instead, and no order is spent on the old.
+  // Pressed while a quiet day change reads the new day, the plan on screen is
+  // still the old day's: the response is the new day's My day, as served.
+  const orderMyDay = async () => {
+    if (orderRef.current !== null || !plansRef.current[1]) return;
+    const day = dayRef.current;
+    if (daily.today() !== day) {
+      startDay();
+      return;
+    }
+    const plan = planRef.current;
+    const current = () => day === dayRef.current && plan === planRef.current;
+    const token = ++orderTokensRef.current;
+    setOrderingNow(token);
+    setOrderNotice(null);
+    setAsk(null);
+    try {
+      const { outcome, plan: served } = await orderCustomDayPlan(plan, day);
+      if (!current()) return;
+      orderEpochRef.current += 1;
+      setCustomPlan((prev) =>
+        sameDay(prev, served)
+          ? {
+              ...served,
+              entries: adoptOrdered(prev.entries, served.entries, removedRef.current),
+            }
+          : served
+      );
+      setOrderNotice(outcome === 'kept' ? 'kept' : 'ordered');
+    } catch (err) {
+      if (!current()) return;
+      // Switch on the domain code, never on `detail` (ADR-0004).
+      const code = errorCode(err);
+      if (code === 'DAY_PLAN_ORDER_LIMIT') {
+        // Another tab spent the last one; the plan is unchanged (R57).
+        setCustomPlan((prev) => prev && { ...prev, ordersRemaining: 0 });
+        setOrderNotice('spent');
+      } else if (code === NOT_FOUND) {
+        setStatus('gone'); // FS-02JBZ R70
+      } else {
+        console.error('Failed to order the day:', err);
+        setOrderNotice('failed');
+      }
+    } finally {
+      // Unless a new day or plan let go of it, and maybe started another.
+      if (orderRef.current === token) setOrderingNow(null);
+    }
+  };
+
+  // The picker is sending an add: called as it goes, it returns what to do
+  // with the plan the add returns. That plan is My day now (R35), as of when
+  // the server took the add. A response for a day (past the day's turn,
+  // FS-KK5FT R36) or a plan the card has left is dropped. Otherwise what this
   // tab did to My day since wins: a remove or a tick made while the add was
-  // in flight stays. A to-do made in the middle card since the last read
-  // isn't among the items yet, and an entry with no item would read as
+  // in flight stays, and an order that landed meanwhile keeps its order, the
+  // add last (FS-BQ6GA R55). A to-do made in the middle card since the last
+  // read isn't among the items yet, and an entry with no item would read as
   // deleted, so read them again, under the same guards as any read.
-  const customAdded = (next: CustomDayPlan) => {
+  const beginAdd = () => {
+    const epoch = orderEpochRef.current;
+    return (next: CustomDayPlan) => customAdded(next, epoch);
+  };
+  const customAdded = (next: CustomDayPlan, epoch: number) => {
     const day = dayRef.current;
     if (next.date !== day || next.planId !== planRef.current) return;
     setRemoveFailed(false);
-    setCustomPlan((prev) => ({
-      ...next,
-      entries: mergeAddedEntries(
-        prev?.entries ?? [],
-        next.entries,
-        removedRef.current
-      ),
-    }));
+    setCustomPlan((prev) =>
+      sinceOrder(
+        {
+          ...next,
+          entries: mergeAddedEntries(
+            prev?.entries ?? [],
+            next.entries,
+            removedRef.current
+          ),
+        },
+        prev,
+        epoch
+      )
+    );
     const known = new Set(itemsRef.current.map((i) => i.id));
     if (next.entries.some((e) => e.itemId && !known.has(e.itemId))) {
       const read = readRef.current;
@@ -622,7 +904,7 @@ export function useDayPlans(
 
   // "Also mark done?" → Yes: the item's own `done`, through the existing item
   // update (R77), optimistic. The day tick stays as it is (R28).
-  const markDone = async ({ itemId }: DoneAsk) => {
+  const markDone = async ({ itemId }: Pick<DoneAsk, 'itemId'>) => {
     setAsk(null);
     setError(null);
     const setDone = (done: boolean) =>
@@ -657,7 +939,7 @@ export function useDayPlans(
       startDay();
       return null;
     }
-    setPlanning(true);
+    setPlanningNow(true);
     setNotice(null);
     setAsk(null);
     return ++readRef.current;
@@ -717,7 +999,7 @@ export function useDayPlans(
     } finally {
       // Unconditional: a read that superseded this draw must not leave the
       // action stuck. Only one draw is ever in flight.
-      setPlanning(false);
+      setPlanningNow(false);
     }
   };
 
@@ -740,7 +1022,7 @@ export function useDayPlans(
       const drawn = await draw(read);
       if (drawn && saved.outcome === 'failed') setNotice('hours-unsaved');
     } finally {
-      setPlanning(false);
+      setPlanningNow(false);
     }
   };
 
@@ -781,6 +1063,13 @@ export function useDayPlans(
     onGone: () => setStatus('gone'), // R41, R70
   });
 
+  // The Focus style's saves (FS-BQ6GA R69): the account's style, carried by
+  // the settings on screen, and Focus renders in it at once.
+  const focusStyle = useFocusStyleSaver({
+    held: () => plansRef.current[0]?.settings,
+    onSaved: settingsSaved,
+  });
+
   return {
     status,
     dayPlan,
@@ -794,12 +1083,17 @@ export function useDayPlans(
     myDayItemIds,
     planning,
     notice,
+    /** My day's order is in flight (FS-BQ6GA R54). */
+    ordering,
+    orderNotice,
     error,
     ask,
     removeFailed,
     hours,
     /** The Daily reset block's saves, from either cog (FS-KK5FT R41). */
     dailyReset,
+    /** The Focus style block's saves, from either cog (FS-BQ6GA R69). */
+    focusStyle,
     rowState,
     /** Reads the day again, with the skeleton: the failed read's Try again. */
     reload: startDay,
@@ -811,9 +1105,14 @@ export function useDayPlans(
     dismiss,
     toggleTick,
     markDone,
+    itemDone,
+    doneForToday,
+    doneForGood,
+    skip,
     setRevisions,
     remove,
-    customAdded,
+    beginAdd,
+    orderMyDay,
   };
 }
 
@@ -864,4 +1163,16 @@ function withEntries(
       entries: patched(g.entries, match, patch),
     })),
   };
+}
+
+/** My day on screen is the served one's day and plan (FS-BQ6GA R55). */
+function sameDay(
+  onScreen: CustomDayPlan | null,
+  served: CustomDayPlan
+): onScreen is CustomDayPlan {
+  return (
+    onScreen !== null &&
+    onScreen.date === served.date &&
+    onScreen.planId === served.planId
+  );
 }

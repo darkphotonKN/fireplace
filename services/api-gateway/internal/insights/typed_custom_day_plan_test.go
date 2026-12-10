@@ -31,6 +31,16 @@ type fakeCustomDayPlans struct {
 	gotItem uuid.UUID
 	gotQ    *string
 	removed uuid.UUID
+
+	outcome string
+	ordered bool
+}
+
+func (f *fakeCustomDayPlans) OrderCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (OrderCustomDayPlanResponse, error) {
+	f.calls++
+	f.ordered = true
+	f.gotPlan, f.gotUser, f.gotDate = planID, userID, date
+	return OrderCustomDayPlanResponse{Outcome: f.outcome, Plan: f.plan}, f.err
 }
 
 func (f *fakeCustomDayPlans) GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (CustomDayPlanResponse, error) {
@@ -75,13 +85,14 @@ func newCustomDayPlanAPI(t *testing.T, c CustomDayPlanService, userID uuid.UUID)
 const (
 	customDayPlanPath = "/api/insights/day-plan/custom"
 	customEntriesPath = customDayPlanPath + "/entries"
+	customOrderPath   = customDayPlanPath + "/order"
 	candidatesPath    = "/api/insights/day-plan/candidates"
 )
 
 func plannedCustomDayPlan(planID uuid.UUID) (CustomDayPlanResponse, uuid.UUID) {
 	item, parent := uuid.New(), uuid.New()
 	return CustomDayPlanResponse{
-		PlanID: planID, Date: "2026-10-25", Status: "planned",
+		PlanID: planID, Date: "2026-10-25", Status: "planned", OrdersRemaining: 5,
 		Entries: []DayPlanEntryResponse{
 			{ID: uuid.New(), Kind: "existing_item", ItemID: &item, ParentItemID: &parent, Text: "Solve 3 BFS problems"},
 		},
@@ -105,8 +116,9 @@ func TestGetCustomDayPlan_ForwardsIdentityAndPublishesThePlan(t *testing.T) {
 	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body) != 4 || body["planId"] != planID.String() || body["date"] != "2026-10-25" || body["status"] != "planned" {
-		t.Fatalf("body = %s, want exactly planId, date, status, entries", resp.Body.String())
+	if len(body) != 5 || body["planId"] != planID.String() || body["date"] != "2026-10-25" || body["status"] != "planned" ||
+		body["ordersRemaining"] != float64(5) {
+		t.Fatalf("body = %s, want exactly planId, date, status, entries, ordersRemaining", resp.Body.String())
 	}
 	entry := body["entries"].([]any)[0].(map[string]any)
 	if entry["itemId"] != item.String() || entry["reason"] != "" || entry["ticked"] != false {
@@ -148,13 +160,15 @@ func TestCustomDayPlan_DomainFailuresCarryTheirCode(t *testing.T) {
 		err        error
 		wantStatus int
 		wantCode   errcode.Code
-		addOnly    bool
+		only       string // the one operation that can answer it; "" for all
 	}{
-		{"full", commongrpc.WithCode(codes.FailedPrecondition, errcode.CustomDayPlanFull, "20 of 20"), http.StatusBadRequest, errcode.CustomDayPlanFull, true},
-		{"not pickable", commongrpc.WithCode(codes.FailedPrecondition, errcode.DayPlanItemNotPickable, "done"), http.StatusBadRequest, errcode.DayPlanItemNotPickable, true},
-		{"date out of range", commongrpc.WithCode(codes.InvalidArgument, errcode.BriefDateOutOfRange, "too far"), http.StatusBadRequest, errcode.BriefDateOutOfRange, false},
-		{"not found", status.Error(codes.NotFound, "no plan"), http.StatusNotFound, errcode.NotFound, false},
-		{"insights down", status.Error(codes.Unavailable, "down"), http.StatusServiceUnavailable, errcode.ServiceUnavailable, false},
+		{"full", commongrpc.WithCode(codes.FailedPrecondition, errcode.CustomDayPlanFull, "20 of 20"), http.StatusBadRequest, errcode.CustomDayPlanFull, "addCustomDayPlanEntry"},
+		{"not pickable", commongrpc.WithCode(codes.FailedPrecondition, errcode.DayPlanItemNotPickable, "done"), http.StatusBadRequest, errcode.DayPlanItemNotPickable, "addCustomDayPlanEntry"},
+		// FS-BQ6GA R13: the 6th order passes through as problem+json with its code.
+		{"order limit", commongrpc.WithCode(codes.ResourceExhausted, errcode.DayPlanOrderLimit, "5 of 5 spent"), http.StatusTooManyRequests, errcode.DayPlanOrderLimit, "orderCustomDayPlan"},
+		{"date out of range", commongrpc.WithCode(codes.InvalidArgument, errcode.BriefDateOutOfRange, "too far"), http.StatusBadRequest, errcode.BriefDateOutOfRange, ""},
+		{"not found", status.Error(codes.NotFound, "no plan"), http.StatusNotFound, errcode.NotFound, ""},
+		{"insights down", status.Error(codes.Unavailable, "down"), http.StatusServiceUnavailable, errcode.ServiceUnavailable, ""},
 	}
 	ops := map[string]func(api humatest.TestAPI) *httptest.ResponseRecorder{
 		"getCustomDayPlan": func(api humatest.TestAPI) *httptest.ResponseRecorder {
@@ -163,10 +177,13 @@ func TestCustomDayPlan_DomainFailuresCarryTheirCode(t *testing.T) {
 		"addCustomDayPlanEntry": func(api humatest.TestAPI) *httptest.ResponseRecorder {
 			return api.Post(customEntriesPath, map[string]any{"planId": uuid.NewString(), "date": "2026-10-25", "itemId": uuid.NewString()})
 		},
+		"orderCustomDayPlan": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customOrderPath, map[string]any{"planId": uuid.NewString(), "date": "2026-10-25"})
+		},
 	}
 	for _, tt := range tests {
 		for op, call := range ops {
-			if tt.addOnly && op != "addCustomDayPlanEntry" {
+			if tt.only != "" && op != tt.only {
 				continue
 			}
 			t.Run(op+"/"+tt.name, func(t *testing.T) {
@@ -304,6 +321,21 @@ func TestCustomDayPlan_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
 		"add identity in body": func(api humatest.TestAPI) *httptest.ResponseRecorder {
 			return api.Post(customEntriesPath, map[string]any{"planId": plan, "date": "2026-10-25", "itemId": item, "userId": uuid.NewString()})
 		},
+		"order missing date": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customOrderPath, map[string]any{"planId": plan})
+		},
+		"order malformed planId": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customOrderPath, map[string]any{"planId": "nope", "date": "2026-10-25"})
+		},
+		"order malformed date": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customOrderPath, map[string]any{"planId": plan, "date": "25-10-2026"})
+		},
+		"order unknown member": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customOrderPath, map[string]any{"planId": plan, "date": "2026-10-25", "entryIds": []string{item}})
+		},
+		"order identity in body": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customOrderPath, map[string]any{"planId": plan, "date": "2026-10-25", "userId": uuid.NewString()})
+		},
 		"remove malformed id": func(api humatest.TestAPI) *httptest.ResponseRecorder {
 			return api.Delete(customEntriesPath + "/nope")
 		},
@@ -353,6 +385,10 @@ func TestCustomDayPlan_PlanAddressedOperationsRefuseAStrangerWith404(t *testing.
 		"listDayPlanCandidates": func(api humatest.TestAPI) *httptest.ResponseRecorder {
 			return api.Get(candidatesPath + "?planId=" + uuid.NewString())
 		},
+		// FS-BQ6GA R33: authorize(planId) before any model call is reached.
+		"orderCustomDayPlan": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Post(customOrderPath, map[string]any{"planId": uuid.NewString(), "date": "2026-10-25"})
+		},
 	} {
 		for name, tc := range map[string]struct {
 			access     PlanAccess
@@ -374,5 +410,49 @@ func TestCustomDayPlan_PlanAddressedOperationsRefuseAStrangerWith404(t *testing.
 				}
 			})
 		}
+	}
+}
+
+// FS-BQ6GA R10, R33: the caller's plan and date are forwarded with their
+// identity, and the outcome comes back with the plan as the key serves it.
+func TestOrderCustomDayPlan_ForwardsIdentityPlanAndDateAndPublishesTheOutcomeAndPlan(t *testing.T) {
+	for _, outcome := range []string{"ordered", "kept"} {
+		caller, planID := uuid.New(), uuid.New()
+		plan, item := plannedCustomDayPlan(planID)
+		plan.OrdersRemaining = 4
+		plan.Entries[0].Reason = "Shop before you cook"
+		c := &fakeCustomDayPlans{plan: plan, outcome: outcome}
+
+		resp := newCustomDayPlanAPI(t, c, caller).Post(customOrderPath, map[string]any{"planId": planID.String(), "date": "2026-10-25"})
+
+		if resp.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, body %s", outcome, resp.Code, resp.Body.String())
+		}
+		if !c.ordered || c.gotUser != caller || c.gotPlan != planID || c.gotDate != "2026-10-25" {
+			t.Fatalf("%s: service ordered %v with user %s plan %s date %q", outcome, c.ordered, c.gotUser, c.gotPlan, c.gotDate)
+		}
+		var body struct {
+			Outcome string         `json:"outcome"`
+			Plan    map[string]any `json:"plan"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		entry := body.Plan["entries"].([]any)[0].(map[string]any)
+		if body.Outcome != outcome || body.Plan["ordersRemaining"] != float64(4) || entry["itemId"] != item.String() ||
+			entry["reason"] != "Shop before you cook" {
+			t.Fatalf("%s: body = %s", outcome, resp.Body.String())
+		}
+	}
+}
+
+// An empty plan's entries are never null inside the order's answer either.
+func TestOrderCustomDayPlan_NotPlannedEntriesAreNotNull(t *testing.T) {
+	c := &fakeCustomDayPlans{outcome: "kept", plan: CustomDayPlanResponse{PlanID: uuid.New(), Date: "2026-10-25", Status: "not_planned", OrdersRemaining: 5}}
+
+	resp := newCustomDayPlanAPI(t, c, uuid.New()).Post(customOrderPath, map[string]any{"planId": uuid.NewString(), "date": "2026-10-25"})
+
+	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"entries":[]`) {
+		t.Fatalf("status %d body %s, want entries: []", resp.Code, resp.Body.String())
 	}
 }

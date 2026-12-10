@@ -49,6 +49,9 @@ insights-service is the **owner** of the AI Insights + video-suggestion domain i
 - [ ] Global LLM spend cap with a rule-based fallback → FS-02JBZ
 - [x] Custom day plan picked from the plan's own items → FS-QVWTD
 - [x] Daily reset setting, with day plans carried forward when off → FS-KK5FT
+- [x] Ordering a day plan with FireIntelligence → FS-BQ6GA
+- [x] Skip for now on day plan entries → FS-BQ6GA
+- [x] Account-level focus style → FS-BQ6GA
 
 ## Retrieval
 

@@ -720,3 +720,11 @@ No operation, path, field or error code changes; the contract changes in descrip
 - **Editing an entry's text in My day**, or refreshing it from the item.
 - **Any storage or migration change.** The entry's text is already stored (R10).
 - **A per-plan tick for My day.** Day ticks stay shared (D8).
+
+## Change: My day ordered by FireIntelligence → FS-BQ6GA
+Status: shipped
+Date: 2026-12-10
+
+Order my day rewrites a custom plan's positions into FireIntelligence's order and fills its unused
+`reason` with a one-line why, so My day's order is no longer always the order the items were added.
+Carried by FS-BQ6GA (§Amendments to FS-QVWTD there).

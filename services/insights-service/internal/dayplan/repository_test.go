@@ -281,3 +281,144 @@ func TestRepositoryIntegration_ConcurrentFirstSavesStoreExactlyOne(t *testing.T)
 		}
 	}
 }
+
+// Migration 000018 (FS-BQ6GA R12, R15, R32): rows written as every row before
+// it was, without the focus columns, read unskipped and with no orders used,
+// and the CHECK keeps orders_used within the cap. Skipped when it has not run.
+func TestDayPlanMigrationIntegration_RowsWithoutTheFocusColumnsReadUnskippedAndUnordered(t *testing.T) {
+	db := openTestDB(t)
+	var migrated bool
+	if err := db.Get(&migrated, `
+		SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'day_plan_entries' AND column_name = 'skipped_at')`); err != nil || !migrated {
+		t.Skip("day_plan_entries.skipped_at not migrated in the test database")
+	}
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	if _, won, err := repo.Save(ctx, testPlan(key, "Graphs"), DrawRef{}); err != nil || !won {
+		t.Fatalf("Save: won %v err %v", won, err)
+	}
+	if _, err := repo.AddCustomEntry(ctx, key, customEntry(uuid.New(), "Groceries")); err != nil {
+		t.Fatalf("AddCustomEntry: %v", err)
+	}
+
+	var skipped, entries int
+	if err := db.QueryRow(`
+		SELECT count(*) FILTER (WHERE e.skipped_at IS NOT NULL), count(*)
+		FROM day_plan_entries e JOIN day_plans p ON p.id = e.day_plan_id WHERE p.plan_id = $1`, key.PlanID).Scan(&skipped, &entries); err != nil {
+		t.Fatal(err)
+	}
+	if entries != 4 || skipped != 0 {
+		t.Fatalf("entries = %d, skipped = %d; want 4 entries, none skipped", entries, skipped)
+	}
+	var used []int
+	if err := db.Select(&used, `SELECT orders_used FROM day_plans WHERE plan_id = $1`, key.PlanID); err != nil {
+		t.Fatal(err)
+	}
+	if len(used) != 2 || used[0] != 0 || used[1] != 0 {
+		t.Fatalf("orders_used = %v; want 0 on both rows", used)
+	}
+
+	for _, n := range []int{-1, 6} {
+		if _, err := db.Exec(`UPDATE day_plans SET orders_used = $2 WHERE plan_id = $1`, key.PlanID, n); err == nil {
+			t.Errorf("orders_used %d was stored, want the CHECK to refuse it", n)
+		}
+	}
+	if _, err := db.Exec(`UPDATE day_plans SET orders_used = 5 WHERE plan_id = $1`, key.PlanID); err != nil {
+		t.Errorf("orders_used 5 refused: %v", err)
+	}
+}
+
+// FS-BQ6GA R16–R19: SkipEntry stamps an entry of the key's current draw, of
+// either kind, and every read serves the stamp; skipping again stamps it
+// later. An entry of a replaced draw, one removed from My day and another
+// user's are not stamped. Nothing but skipped_at is written: the tick and the
+// rows' tick_version stay.
+func TestRepositoryIntegration_SkipEntryStampsACurrentEntryOfEitherKindOnly(t *testing.T) {
+	db := openTestDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	old := testPlan(key, "Graphs")
+	if _, won, err := repo.Save(ctx, old, DrawRef{}); err != nil || !won {
+		t.Fatalf("Save: %v %v", won, err)
+	}
+	replaced := old.Groups[0].Entries[1]
+	plan := testPlan(key, "Graphs")
+	if _, won, err := repo.Save(ctx, plan, old.Ref()); err != nil || !won {
+		t.Fatalf("redraw: %v %v", won, err)
+	}
+	generated := plan.Groups[0].Entries[0]
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *generated.ItemID, EntryID: generated.ID, DrawID: plan.DrawID}); err != nil {
+		t.Fatal(err)
+	}
+	custom, err := repo.AddCustomEntry(ctx, key, customEntry(uuid.New(), "Groceries"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := repo.AddCustomEntry(ctx, key, customEntry(uuid.New(), "Cook"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := repo.RemoveCustomEntry(ctx, key, removed.Entries[1].ID); err != nil || !ok {
+		t.Fatalf("remove: %v %v", ok, err)
+	}
+	versions := func() []int64 {
+		var v []int64
+		if err := db.Select(&v, `SELECT tick_version FROM day_plans WHERE plan_id = $1 ORDER BY kind`, key.PlanID); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	before := versions()
+
+	first, ok, err := repo.SkipEntry(ctx, key, plan.DrawID, generated.ID)
+	if err != nil || !ok {
+		t.Fatalf("skip generated: %v %v", ok, err)
+	}
+	second, ok, err := repo.SkipEntry(ctx, key, plan.DrawID, generated.ID)
+	if err != nil || !ok || !second.After(first) {
+		t.Fatalf("skip again = %s ok %v err %v, want later than %s", second, ok, err, first)
+	}
+	mine, ok, err := repo.SkipEntry(ctx, key, custom.DrawID, custom.Entries[0].ID)
+	if err != nil || !ok {
+		t.Fatalf("skip custom: %v %v", ok, err)
+	}
+
+	got, _, _ := repo.Find(ctx, key)
+	if e := got.Groups[0].Entries[0]; e.SkippedAt == nil || !e.SkippedAt.Equal(second) || !e.Ticked {
+		t.Fatalf("Find entry = %+v, want ticked, skipped at %s", e, second)
+	}
+	if e := got.Groups[0].Entries[1]; e.SkippedAt != nil {
+		t.Fatalf("an unskipped entry read skipped: %+v", e)
+	}
+	byEntry, _, _ := repo.FindByEntry(ctx, generated.ID, key.UserID)
+	if e, _ := byEntry.entry(generated.ID); e.SkippedAt == nil || !e.SkippedAt.Equal(second) {
+		t.Fatalf("FindByEntry entry = %+v, want skipped at %s", e, second)
+	}
+	c, _, _ := repo.FindCustom(ctx, key)
+	if e := c.Entries[0]; e.SkippedAt == nil || !e.SkippedAt.Equal(mine) {
+		t.Fatalf("FindCustom entry = %+v, want skipped at %s", e, mine)
+	}
+
+	other := key
+	other.UserID = uuid.New()
+	for name, call := range map[string]func() (time.Time, bool, error){
+		"replaced draw":  func() (time.Time, bool, error) { return repo.SkipEntry(ctx, key, old.DrawID, replaced.ID) },
+		"removed":        func() (time.Time, bool, error) { return repo.SkipEntry(ctx, key, custom.DrawID, removed.Entries[1].ID) },
+		"another user's": func() (time.Time, bool, error) { return repo.SkipEntry(ctx, other, plan.DrawID, generated.ID) },
+	} {
+		if _, ok, err := call(); err != nil || ok {
+			t.Fatalf("%s: ok %v err %v, want nothing stamped", name, ok, err)
+		}
+	}
+	if at := skippedAt(t, db, replaced.ID); at != nil {
+		t.Fatalf("the replaced draw's entry was stamped at %s", at)
+	}
+	if after := versions(); len(after) != 2 || after[0] != before[0] || after[1] != before[1] {
+		t.Fatalf("tick versions %v -> %v, want unmoved", before, after)
+	}
+	if ticks := ticksOn(t, db, key); len(ticks) != 1 {
+		t.Fatalf("ticks = %+v, want the one tick", ticks)
+	}
+}

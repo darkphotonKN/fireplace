@@ -32,7 +32,7 @@ export default function DayPlanPicker({
   date,
   addedItemIds,
   full,
-  onAdded,
+  beginAdd,
   onClose,
 }: {
   planId: string;
@@ -42,8 +42,12 @@ export default function DayPlanPicker({
   addedItemIds: ReadonlySet<string>;
   /** My day holds MY_DAY_MAX entries already (R36). */
   full: boolean;
-  /** An add went through: the plan the server returned replaces My day's. */
-  onAdded: (plan: CustomDayPlan) => void;
+  /**
+   * An add is being sent: returns what takes the plan the server returns,
+   * which replaces My day's. Called as the add goes, so My day can tell what
+   * changed on screen while it was in flight.
+   */
+  beginAdd: () => (plan: CustomDayPlan) => void;
   /** Done, Escape, or a click outside (S11). */
   onClose: () => void;
 }) {
@@ -118,8 +122,9 @@ export default function DayPlanPicker({
     if (isFull || pending.has(itemId) || addedItemIds.has(itemId)) return;
     setPending((prev) => toggled(prev, itemId, true));
     setFailed((prev) => toggled(prev, itemId, false));
+    const landed = beginAdd();
     try {
-      onAdded(await addCustomDayPlanEntry(planId, date, itemId));
+      landed(await addCustomDayPlanEntry(planId, date, itemId));
     } catch (err) {
       if (err instanceof ApiError && err.code === FULL) {
         setRefusedFull(true);

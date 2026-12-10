@@ -385,6 +385,8 @@ func TestCarryForward_WritesNeverCarry(t *testing.T) {
 		"save reset": func(f *fixture, _, _ Entry) error { _, err := f.setReset(false, 2, false); return err },
 		"save keep":  func(f *fixture, _, _ Entry) error { _, err := f.setReset(true, 2, true); return err },
 		"revisions":  func(f *fixture, _, _ Entry) error { return f.setRevisions(tf.bfs, false) },
+		"skip":       func(f *fixture, g, _ Entry) error { _, err := f.skip(g.ID); return err },
+		"order":      func(f *fixture, _, _ Entry) error { _, _, err := f.order(); return err },
 	}
 	for setName, setting := range carrying {
 		for name, op := range ops {

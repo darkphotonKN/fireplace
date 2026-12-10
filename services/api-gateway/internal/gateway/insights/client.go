@@ -236,17 +236,62 @@ func (c *Client) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, 
 	return toDayPlanSettings(resp.GetSettings()), nil
 }
 
+// SkipDayPlanEntry stamps an entry of the caller's current day plan skipped
+// now and returns it (FS-BQ6GA R16). NotFound (not a current entry of the
+// caller, or the plan out of reach) and BRIEF_DATE_OUT_OF_RANGE are returned
+// untouched for apierr to map.
+func (c *Client) SkipDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) (insightstransport.DayPlanEntryResponse, error) {
+	conn, err := c.ensureConn(ctx)
+	if err != nil {
+		return insightstransport.DayPlanEntryResponse{}, err
+	}
+	resp, err := pb.NewInsightsServiceClient(conn).SkipDayPlanEntry(ctx, &pb.SkipDayPlanEntryRequest{
+		EntryId: entryID.String(), UserId: userID.String(),
+	})
+	if err != nil {
+		return insightstransport.DayPlanEntryResponse{}, err
+	}
+	return toDayPlanEntry(resp.GetEntry())
+}
+
+// SetFocusStyle saves the caller's account-level focus style and returns it
+// as stored (FS-BQ6GA R24). It names no plan. InvalidArgument (a style
+// outside the four, which the gateway never forwards) is returned untouched
+// for apierr to map.
+func (c *Client) SetFocusStyle(ctx context.Context, userID uuid.UUID, style string) (string, error) {
+	conn, err := c.ensureConn(ctx)
+	if err != nil {
+		return "", err
+	}
+	resp, err := pb.NewInsightsServiceClient(conn).SetFocusStyle(ctx, &pb.SetFocusStyleRequest{
+		UserId: userID.String(), FocusStyle: style,
+	})
+	if err != nil {
+		return "", err
+	}
+	return resp.GetFocusStyle(), nil
+}
+
+// defaultFocusStyle is the style of a caller who never saved one (FS-BQ6GA
+// R23, R25).
+const defaultFocusStyle = "path"
+
 // toDayPlanSettings translates a proto day plan setting; unset minutes stay
-// nil. nil (never sent) is the default setting: not asked, and the reset on
-// at 12am with keep off (FS-KK5FT R6, R60), never proto3's zero values,
-// which would read as the reset switched off.
+// nil. nil (never sent) is the default setting: not asked, the reset on at
+// 12am with keep off (FS-KK5FT R6, R60), never proto3's zero values, which
+// would read as the reset switched off, and the default focus style. An empty
+// focus style (an insights-service that predates it) is the default too, so
+// the published value is always in its enum (FS-BQ6GA R36).
 func toDayPlanSettings(s *pb.DayPlanSettings) insightstransport.DayPlanSettingsResponse {
 	if s == nil {
-		return insightstransport.DayPlanSettingsResponse{ResetEnabled: true}
+		return insightstransport.DayPlanSettingsResponse{ResetEnabled: true, FocusStyle: defaultFocusStyle}
 	}
 	out := insightstransport.DayPlanSettingsResponse{
 		Asked: s.GetAsked(), ResetEnabled: s.GetResetEnabled(), ResetHour: int(s.GetResetHour()),
-		ResetKeepTodos: s.GetResetKeepTodos(),
+		ResetKeepTodos: s.GetResetKeepTodos(), FocusStyle: s.GetFocusStyle(),
+	}
+	if out.FocusStyle == "" {
+		out.FocusStyle = defaultFocusStyle
 	}
 	if s.DailyMinutes != nil {
 		m := int(s.GetDailyMinutes())
@@ -316,6 +361,10 @@ func toDayPlanEntry(e *pb.DayPlanEntry) (insightstransport.DayPlanEntryResponse,
 	if e.RevisionsEnabled != nil {
 		enabled := e.GetRevisionsEnabled()
 		out.RevisionsEnabled = &enabled
+	}
+	if e.SkippedAt != nil {
+		at := e.GetSkippedAt().AsTime()
+		out.SkippedAt = &at
 	}
 	return out, nil
 }
@@ -397,6 +446,29 @@ func (c *Client) ListDayPlanCandidates(ctx context.Context, planID, userID uuid.
 	return toDayPlanCandidates(resp.GetCandidates())
 }
 
+// OrderCustomDayPlan is Order my day (FS-BQ6GA R1–R11): it returns the
+// outcome, ordered or kept, and the custom day plan as the key then serves it.
+// DAY_PLAN_ORDER_LIMIT arrives as ErrorInfo on ResourceExhausted and, with
+// NotFound and BRIEF_DATE_OUT_OF_RANGE, is returned untouched for apierr to
+// map. A failed generation is not an error: it arrives as outcome kept.
+func (c *Client) OrderCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (insightstransport.OrderCustomDayPlanResponse, error) {
+	conn, err := c.ensureConn(ctx)
+	if err != nil {
+		return insightstransport.OrderCustomDayPlanResponse{}, err
+	}
+	resp, err := pb.NewInsightsServiceClient(conn).OrderCustomDayPlan(ctx, &pb.OrderCustomDayPlanRequest{
+		PlanId: planID.String(), UserId: userID.String(), Date: date,
+	})
+	if err != nil {
+		return insightstransport.OrderCustomDayPlanResponse{}, err
+	}
+	plan, err := toCustomDayPlan(resp.GetPlan())
+	if err != nil {
+		return insightstransport.OrderCustomDayPlanResponse{}, err
+	}
+	return insightstransport.OrderCustomDayPlanResponse{Outcome: resp.GetOutcome(), Plan: plan}, nil
+}
+
 // toCustomDayPlan translates the proto custom day plan into the gateway's
 // transport mirror; entries are never nil. A malformed id is a server fault.
 func toCustomDayPlan(p *pb.CustomDayPlan) (insightstransport.CustomDayPlanResponse, error) {
@@ -405,7 +477,7 @@ func toCustomDayPlan(p *pb.CustomDayPlan) (insightstransport.CustomDayPlanRespon
 		return insightstransport.CustomDayPlanResponse{}, fmt.Errorf("insights gateway: custom day plan id %q: %w", p.GetPlanId(), err)
 	}
 	out := insightstransport.CustomDayPlanResponse{
-		PlanID: planID, Date: p.GetDate(), Status: p.GetStatus(),
+		PlanID: planID, Date: p.GetDate(), Status: p.GetStatus(), OrdersRemaining: int(p.GetOrdersRemaining()),
 		Entries: make([]insightstransport.DayPlanEntryResponse, 0, len(p.GetEntries())),
 	}
 	for _, e := range p.GetEntries() {

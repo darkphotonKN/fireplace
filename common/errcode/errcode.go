@@ -69,6 +69,11 @@ const (
 	// BriefRefreshLimitReached (429): the 3 counted draws for this plan and
 	// date are spent. The stored day plan is untouched; the next date resets.
 	BriefRefreshLimitReached Code = "BRIEF_REFRESH_LIMIT_REACHED"
+	// DayPlanOrderLimit (429): the 5 Order my day presses for this plan and
+	// date are spent (FS-BQ6GA R12, R13). The custom day plan is untouched;
+	// the next date resets. Decided by insights-service and sent as an
+	// ErrorInfo detail on ResourceExhausted.
+	DayPlanOrderLimit Code = "DAY_PLAN_ORDER_LIMIT"
 
 	// DailyScopeRetired (400): an item was created as, or updated to, scope
 	// `daily` (FS-02JBZ R51). The enum value stays in the proto and the HTTP

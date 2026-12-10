@@ -69,6 +69,9 @@
 - [ ] Day plan on the plan page → FS-02JBZ
 - [x] Hand-built day plan beside the AI one → FS-QVWTD
 - [x] Daily reset settings for both day plans → FS-KK5FT
+- [x] Focus mode on the day plan → FS-BQ6GA
+- [x] Order my day with FireIntelligence → FS-BQ6GA
+- [x] Focus style chosen in the day plan settings → FS-BQ6GA
 
 ## Project Overview
 

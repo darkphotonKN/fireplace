@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 func newDBService(db *sqlx.DB, plans PlanReader, gen Generator, refreshes guided.RefreshCounter) *Service {
 	repo := NewRepository(db)
 	return NewService(plans, gen, guided.NewSnippetSource(guided.NoRetrieval{}, noMemory{}),
-		Stores{DayPlans: repo, Revisions: repo, Settings: repo, Resets: repo, Refreshes: refreshes, Custom: repo})
+		Stores{DayPlans: repo, Revisions: repo, Settings: repo, Resets: repo, Refreshes: refreshes, Custom: repo, FocusStyles: repo})
 }
 
 // Plan my day's redraws are capped by the Postgres refresh counter: the key's
@@ -273,5 +274,58 @@ func TestServiceIntegration_ACustomPlanOnTheKeyLeavesTheGeneratedPlanAsItWas(t *
 	custom, err := svc.GetCustomDayPlan(ctx, key.PlanID, key.UserID, date)
 	if err != nil || len(custom.Entries) != 2 || *custom.Entries[0].ItemID != tf.bfs || *custom.Entries[1].ItemID != tf.dp {
 		t.Fatalf("custom plan after the redraw = %+v err %v, want it untouched", custom, err)
+	}
+}
+
+// Order my day on Postgres (FS-BQ6GA R2–R14): the day tick read onto the
+// custom entries decides the called set, the order is stored and served, a
+// failed generation gives its order back, and the sixth is refused.
+func TestServiceIntegration_OrderMyDayIsStoredAndCappedOnTheCustomRow(t *testing.T) {
+	db := openTickDB(t)
+	key := testKey(t, db)
+	tf := newTreeFixture()
+	plans := &fakePlans{profile: PlanProfile{Type: "project", Focus: "Graphs"}, items: tf.items()}
+	gen := &fakeGenerator{}
+	svc := newDBService(db, plans, gen, guided.NewRefreshCounters(db))
+	svc.now = func() time.Time { return key.Date.Add(12 * time.Hour) }
+	ctx := context.Background()
+	date := key.Date.Format(guided.DateLayout)
+	var p CustomDayPlan
+	for _, item := range []uuid.UUID{tf.graphs, tf.bfs, tf.dp} {
+		var err error
+		if p, err = svc.AddCustomDayPlanEntry(ctx, key.PlanID, key.UserID, date, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.TickEntry(ctx, p.Entries[0].ID, key.UserID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	gen.fail(ai.ErrBudgetExhausted)
+	if outcome, kept, err := svc.OrderCustomDayPlan(ctx, key.PlanID, key.UserID, date); err != nil || outcome != OrderKept || kept.OrdersRemaining != MaxOrders {
+		t.Fatalf("over budget: %q, %d left, err %v; want kept with the order given back", outcome, kept.OrdersRemaining, err)
+	}
+	gen.answer(orderOutput("e2", "Recursion before the BFS set.", "e1", "Practice last."))
+	outcome, ordered, err := svc.OrderCustomDayPlan(ctx, key.PlanID, key.UserID, date)
+	if err != nil || outcome != OrderOrdered || ordered.OrdersRemaining != MaxOrders-1 {
+		t.Fatalf("order: %q, %d left, err %v; want ordered with one spent", outcome, ordered.OrdersRemaining, err)
+	}
+	read, err := svc.GetCustomDayPlan(ctx, key.PlanID, key.UserID, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := itemOrder(read); !slices.Equal(got, []uuid.UUID{tf.graphs, tf.dp, tf.bfs}) || read.Entries[1].Reason != "Recursion before the BFS set." ||
+		!read.Entries[0].Ticked || read.Entries[0].Reason != "" {
+		t.Fatalf("read = %v %+v, want the ticked entry first, then the model's order with its whys", got, read.Entries)
+	}
+
+	for range MaxOrders - 1 {
+		if _, _, err := svc.OrderCustomDayPlan(ctx, key.PlanID, key.UserID, date); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := gen.calls()
+	if _, _, err := svc.OrderCustomDayPlan(ctx, key.PlanID, key.UserID, date); !errors.Is(err, ErrOrderLimitReached) || gen.calls() != calls {
+		t.Fatalf("6th order = %v (%d new calls), want ErrOrderLimitReached with no call", err, gen.calls()-calls)
 	}
 }

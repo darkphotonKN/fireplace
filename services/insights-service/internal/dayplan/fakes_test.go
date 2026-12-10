@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -129,6 +130,15 @@ type memStore struct {
 	// carried marks the ticks a carry copied, per key and item, as
 	// day_ticks.carried does (FS-KK5FT R20).
 	carried map[guided.DayKey]map[uuid.UUID]bool
+	// ordersUsed are the Order my day presses spent per key, as the custom
+	// row's orders_used holds them (FS-BQ6GA R12).
+	ordersUsed map[guided.DayKey]int
+	// focusStyles are the focus styles per user, as day_plan_focus_styles
+	// holds them (FS-BQ6GA R23); no entry is the default.
+	focusStyles map[uuid.UUID]FocusStyle
+	// skips counts SkipEntry stamps, the fake's clock for skipped_at
+	// (FS-BQ6GA R16).
+	skips int
 }
 
 type settingsKey struct{ planID, userID uuid.UUID }
@@ -159,6 +169,9 @@ func newMemStore() *memStore {
 		custom:   map[guided.DayKey]CustomDayPlan{},
 		resets:   map[settingsKey]Reset{},
 		carried:  map[guided.DayKey]map[uuid.UUID]bool{},
+
+		ordersUsed:  map[guided.DayKey]int{},
+		focusStyles: map[uuid.UUID]FocusStyle{},
 	}
 }
 
@@ -238,7 +251,8 @@ func (m *memStore) FindCustom(ctx context.Context, key guided.DayKey) (CustomDay
 	return m.customWithTicks(c), ok, nil
 }
 
-// customWithTicks is a copy of c with each entry's tick read in.
+// customWithTicks is a copy of c with each entry's tick read in, and its
+// orders left read from the key's spend, as the repository reads its row.
 func (m *memStore) customWithTicks(c CustomDayPlan) CustomDayPlan {
 	entries := make([]Entry, len(c.Entries))
 	for i, e := range c.Entries {
@@ -246,7 +260,64 @@ func (m *memStore) customWithTicks(c CustomDayPlan) CustomDayPlan {
 		entries[i] = e
 	}
 	c.Entries = entries
+	if c.Planned {
+		c.OrdersRemaining = MaxOrders - m.ordersUsed[c.Key]
+	}
 	return c
+}
+
+// SpendOrder applies the repository's conditional spend under the lock.
+func (m *memStore) SpendOrder(ctx context.Context, key guided.DayKey) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.custom[key]; !ok || m.ordersUsed[key] >= MaxOrders {
+		return ErrOrderLimitReached
+	}
+	m.ordersUsed[key]++
+	return nil
+}
+
+// ReturnOrder fails on a done context, as the database round trip would.
+func (m *memStore) ReturnOrder(ctx context.Context, key guided.DayKey) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ordersUsed[key] > 0 {
+		m.ordersUsed[key]--
+	}
+	return nil
+}
+
+// ApplyOrder applies the repository's R7 sequence under the lock, refusing
+// an Order that fails validate first, as the repository does.
+func (m *memStore) ApplyOrder(ctx context.Context, key guided.DayKey, o Order) error {
+	if err := o.validate(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.custom[key]
+	if !ok {
+		return fmt.Errorf("no custom plan for %v", key)
+	}
+	byID := make(map[uuid.UUID]Entry, len(c.Entries))
+	current := make([]uuid.UUID, len(c.Entries))
+	for i, e := range c.Entries {
+		byID[e.ID], current[i] = e, e.ID
+	}
+	ids, whys := o.sequence(current)
+	out := make([]Entry, len(ids))
+	for i, id := range ids {
+		out[i] = byID[id]
+		if whys[i] != "" {
+			out[i].Reason, out[i].SkippedAt = whys[i], nil
+		}
+	}
+	c.Entries = out
+	m.custom[key] = c
+	return nil
 }
 
 // AddCustomEntry applies the repository's rules under the lock: create on
@@ -348,6 +419,44 @@ func (m *memStore) Untick(ctx context.Context, key guided.DayKey, itemID uuid.UU
 	delete(m.ticks[key], itemID)
 	delete(m.carried[key], itemID)
 	return true, carried, nil
+}
+
+// SkipEntry stamps the entry in key's generated or custom plan while that
+// plan is still on draw drawID, as the repository's conditional update does,
+// leaving the tick version where it is. Each stamp is a minute after the
+// last, so a later skip always reads later.
+func (m *memStore) SkipEntry(ctx context.Context, key guided.DayKey, drawID, entryID uuid.UUID) (time.Time, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.skips++
+	at := today.Add(time.Duration(m.skips) * time.Minute)
+	stamp := func(entries []Entry) ([]Entry, bool) {
+		i := slices.IndexFunc(entries, func(e Entry) bool { return e.ID == entryID })
+		if i < 0 {
+			return entries, false
+		}
+		out := slices.Clone(entries)
+		out[i].SkippedAt = &at
+		return out, true
+	}
+	if p, ok := m.plans[key]; ok && p.DrawID == drawID {
+		groups := slices.Clone(p.Groups)
+		for gi := range groups {
+			if entries, found := stamp(groups[gi].Entries); found {
+				groups[gi].Entries, p.Groups = entries, groups
+				m.plans[key] = p
+				return at, true, nil
+			}
+		}
+	}
+	if c, ok := m.custom[key]; ok && c.DrawID == drawID {
+		if entries, found := stamp(c.Entries); found {
+			c.Entries = entries
+			m.custom[key] = c
+			return at, true, nil
+		}
+	}
+	return time.Time{}, false, nil
 }
 
 func (m *memStore) Ladder(ctx context.Context, key guided.DayKey, itemID uuid.UUID) (ladderState, error) {
@@ -475,11 +584,27 @@ func (m *memStore) SaveDayPlanReset(ctx context.Context, planID, userID uuid.UUI
 	return r, nil
 }
 
+func (m *memStore) FocusStyle(ctx context.Context, userID uuid.UUID) (FocusStyle, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if style, ok := m.focusStyles[userID]; ok {
+		return style, nil
+	}
+	return DefaultFocusStyle, nil
+}
+
+func (m *memStore) SaveFocusStyle(ctx context.Context, userID uuid.UUID, style FocusStyle) (FocusStyle, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.focusStyles[userID] = style
+	return style, nil
+}
+
 // CarryForward applies the repository's carry under the lock: nothing when
 // key holds a plan of kind or nothing earlier is stored; otherwise the latest
-// earlier plan of kind copied with fresh entry ids and, with ticks, the
-// source date's ticks on its items copied as carried where key has none, and
-// the other kind's tick version moved when a tick was copied.
+// earlier plan of kind copied with fresh entry ids, unskipped, and, with
+// ticks, the source date's ticks on its items copied as carried where key has
+// none, and the other kind's tick version moved when a tick was copied.
 func (m *memStore) CarryForward(ctx context.Context, key guided.DayKey, kind Kind, ticks bool) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -518,10 +643,12 @@ func (m *memStore) CarryForward(ctx context.Context, key guided.DayKey, kind Kin
 	}
 
 	fresh := map[uuid.UUID]uuid.UUID{} // source entry id -> copy's
+	// A copy is unskipped, as the repository's copy never selects skipped_at
+	// (FS-BQ6GA R22).
 	copyEntries := func(in []Entry) []Entry {
 		out := slices.Clone(in)
 		for i := range out {
-			out[i].ID = uuid.New()
+			out[i].ID, out[i].SkippedAt = uuid.New(), nil
 			fresh[in[i].ID] = out[i].ID
 		}
 		return out
@@ -650,7 +777,7 @@ func newFixture(items []guided.PlanItem) *fixture {
 		counter: newMemCounter(),
 	}
 	f.svc = NewService(f.plans, f.gen, guided.NewSnippetSource(guided.NoRetrieval{}, noMemory{}),
-		Stores{DayPlans: f.store, Revisions: f.store, Settings: f.store, Resets: f.store, Refreshes: f.counter, Custom: f.store})
+		Stores{DayPlans: f.store, Revisions: f.store, Settings: f.store, Resets: f.store, Refreshes: f.counter, Custom: f.store, FocusStyles: f.store})
 	f.svc.now = func() time.Time { return today }
 	return f
 }

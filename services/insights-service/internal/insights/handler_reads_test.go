@@ -38,6 +38,11 @@ var rpcClasses = map[string]string{
 	"ListDayPlanCandidates":    rpcRead,
 	"AddCustomDayPlanEntry":    rpcWrite,
 	"RemoveCustomDayPlanEntry": rpcWrite,
+	// FS-BQ6GA R4: Order my day is a model call made only on the user's
+	// press; R19, R24: a skip and a focus style save never draw.
+	"OrderCustomDayPlan": rpcGenerate,
+	"SkipDayPlanEntry":   rpcWrite,
+	"SetFocusStyle":      rpcWrite,
 }
 
 // FS-02JBZ R92, A2: the daily brief's RPCs are gone; every RPC left is

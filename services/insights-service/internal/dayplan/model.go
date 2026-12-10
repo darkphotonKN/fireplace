@@ -66,6 +66,9 @@ const (
 // for the plan date (R24), read beside the entry, never stored on it.
 // RevisionsEnabled is the item's revisions switch (R49), set when served and
 // only on existing_item entries of learning plans; nil everywhere else.
+// SkippedAt is when the user last skipped the entry for now (FS-BQ6GA R15,
+// R17), nil when they never did; it sends the entry to the end of the focus
+// queue.
 type Entry struct {
 	ID           uuid.UUID
 	Kind         EntryKind
@@ -76,6 +79,7 @@ type Entry struct {
 	Minutes      *int
 	Revision     *int
 	Ticked       bool
+	SkippedAt    *time.Time
 
 	RevisionsEnabled *bool
 }
@@ -129,14 +133,18 @@ func (p DayPlan) Ref() DrawRef {
 }
 
 // CustomDayPlan is the custom day plan for one key (FS-QVWTD R3, R14): the
-// user's own entries, in the order they were added, all existing items with
-// no reason and no minutes. Planned is false for the not_planned state a read
+// user's own entries, all existing items with no minutes, in position order:
+// the order they were added, or FireIntelligence's once Order my day has run,
+// when an ordered entry's reason is its why (FS-BQ6GA R7, R8). Planned is false for the not_planned state a read
 // answers when nothing was ever added for the key; an emptied plan stays
 // planned (S3). DrawID is minted when the plan is created and kept for its
 // life, so a tick finds its entries as it finds a generated draw's.
+// OrdersRemaining is how many Order my day presses the key has left
+// (FS-BQ6GA R14), derived from orders_used when served, never stored.
 type CustomDayPlan struct {
-	Key     guided.DayKey
-	Planned bool
-	DrawID  uuid.UUID
-	Entries []Entry
+	Key             guided.DayKey
+	Planned         bool
+	DrawID          uuid.UUID
+	Entries         []Entry
+	OrdersRemaining int
 }

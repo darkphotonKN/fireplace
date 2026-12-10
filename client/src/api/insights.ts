@@ -22,6 +22,11 @@ export type DayPlanEntry = components["schemas"]["DayPlanEntryResponse"];
 export type DayPlanSettings = components["schemas"]["DayPlanSettingsResponse"];
 export type CustomDayPlan = components["schemas"]["CustomDayPlanResponse"];
 export type DayPlanCandidate = components["schemas"]["DayPlanCandidateResponse"];
+/** How Focus mode presents a day plan (FS-BQ6GA R23): the caller's, for every plan. */
+export type FocusStyle = components["schemas"]["FocusStyleResponse"]["focusStyle"];
+/** What Order my day did (FS-BQ6GA R10): `kept` left the order as it was. */
+export type OrderOutcome = components["schemas"]["OrderCustomDayPlanResponse"]["outcome"];
+export type CustomDayPlanOrder = components["schemas"]["OrderCustomDayPlanResponse"];
 
 /** Fallback preserved from services/api.ts: a failed suggestion shows copy
  *  rather than nothing. Masks the error by design — pre-existing behaviour. */
@@ -210,9 +215,11 @@ export const setDayPlanReset = async (
 
 /**
  * The caller's custom day plan for a plan and a browser-local date (FS-QVWTD
- * R14): the entries they added by hand, in add order, or `status: not_planned`
+ * R14): the entries they added by hand, in position order (the order added,
+ * or FireIntelligence's once ordered, FS-BQ6GA R8), or `status: not_planned`
  * with no entries when nothing was added for the date. A read never generates.
- * Entries are `DayPlanEntry`s with an empty `reason` and no `minutes`.
+ * Entries are `DayPlanEntry`s with no `minutes`; `reason` is empty until an
+ * order gives the entry its why. `ordersRemaining` is always present.
  *
  * THROWS an `ApiError` on failure, as `getDayPlan` does:
  * `BRIEF_DATE_OUT_OF_RANGE` (a client clock off by more than a day) and 503
@@ -289,6 +296,70 @@ export const listDayPlanCandidates = async (
   );
   if (error) throw apiErrorFrom(error, response.status);
   return data!.candidates;
+};
+
+/**
+ * Order my day (FS-BQ6GA R1–R11, R33): asks FireIntelligence to order the
+ * caller's unticked custom day plan entries for the date, and resolves to the
+ * outcome and the plan as it now stands. Call it only on the user's press
+ * (ADR-0019). `ordered` stored the order, a why in each ordered entry's
+ * `reason`, their skips cleared. `kept` left the order as it was: fewer than 2
+ * unticked entries, or the generation failed (no order spent either way).
+ *
+ * THROWS an `ApiError`. Callers switch on its `code` (ADR-0004):
+ * `DAY_PLAN_ORDER_LIMIT` (429) means the date's 5 orders are spent and the
+ * plan is unchanged; `NOT_FOUND` (404) means the plan is not the caller's to
+ * see; `BRIEF_DATE_OUT_OF_RANGE` (400) and 503 are worth retrying.
+ */
+export const orderCustomDayPlan = async (
+  planId: string,
+  date: string,
+): Promise<CustomDayPlanOrder> => {
+  const { data, error, response } = await api.POST(
+    "/api/insights/day-plan/custom/order",
+    { body: { planId, date } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+  return data!;
+};
+
+/**
+ * Skip for now (FS-BQ6GA R16–R19, R34): stamps an entry of either day plan
+ * skipped now, which sends it to the end of the focus queue, and resolves to
+ * the entry with `skippedAt`. Skipping again sends it to the end again.
+ * Writes nothing else: no tick, no model call.
+ *
+ * THROWS an `ApiError`: `NOT_FOUND` (404) means the entry is no longer in a
+ * current day plan of the caller (removed, or the plan redrawn), so the plan
+ * on screen is stale; `BRIEF_DATE_OUT_OF_RANGE` (400) and 503 are worth
+ * retrying.
+ */
+export const skipDayPlanEntry = async (
+  entryId: string,
+): Promise<DayPlanEntry> => {
+  const { data, error, response } = await api.PUT(
+    "/api/insights/day-plan/entries/{id}/skip",
+    { params: { path: { id: entryId } } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+  return data!;
+};
+
+/**
+ * Saves the caller's focus style (FS-BQ6GA R24, R35): one per user, for every
+ * plan, and resolves to the style as stored. It names no plan; every
+ * `DayPlanSettings` carries it back as `focusStyle`.
+ *
+ * THROWS an `ApiError`: `VALIDATION_FAILED` (422) means a style outside the
+ * four was sent; 503 is worth retrying.
+ */
+export const setFocusStyle = async (style: FocusStyle): Promise<FocusStyle> => {
+  const { data, error, response } = await api.PUT(
+    "/api/insights/day-plan/focus-style",
+    { body: { focusStyle: style } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+  return data!.focusStyle;
 };
 
 /**

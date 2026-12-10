@@ -25,6 +25,7 @@ type CustomDayPlanService interface {
 	AddCustomDayPlanEntry(ctx context.Context, planID, userID uuid.UUID, date string, itemID uuid.UUID) (CustomDayPlanResponse, error)
 	RemoveCustomDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error
 	ListDayPlanCandidates(ctx context.Context, planID, userID uuid.UUID, q *string) ([]DayPlanCandidateResponse, error)
+	OrderCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (OrderCustomDayPlanResponse, error)
 }
 
 // CustomDayPlanResponse is FS-QVWTD's CustomDayPlan: one card, a flat entry
@@ -35,10 +36,34 @@ type CustomDayPlanResponse struct {
 	Status string    `json:"status" enum:"planned,not_planned" doc:"planned from the first add for this date on, even when every entry was removed since; not_planned until then"`
 	// No omitempty on purpose: entries are always present, empty when
 	// not_planned, so the client never null-checks them.
-	Entries []DayPlanEntryResponse `json:"entries" maxItems:"20" nullable:"false" doc:"Zero to twenty existing_item entries in the order they were added; never null, empty when not_planned. reason is always empty and minutes absent on these entries"`
+	Entries []DayPlanEntryResponse `json:"entries" maxItems:"20" nullable:"false" doc:"Zero to twenty existing_item entries in position order: the order they were added, or FireIntelligence's order once ordered; never null, empty when not_planned. reason is empty on an entry no order has reached and its why on one it has; minutes is absent on these entries"`
+	// No omitempty on purpose: always present, 5 on a key never ordered
+	// (FS-BQ6GA R14, R36).
+	OrdersRemaining int `json:"ordersRemaining" minimum:"0" maximum:"5" doc:"Order my day presses left for this plan and date, 0 to 5; 5 until the first order, the not_planned state included"`
 }
 
 type CustomDayPlanOutput struct{ Body CustomDayPlanResponse }
+
+// OrderCustomDayPlanResponse is orderCustomDayPlan's answer (FS-BQ6GA R10,
+// R33): what the order did, and the plan as the key then serves it.
+type OrderCustomDayPlanResponse struct {
+	Outcome string                `json:"outcome" enum:"ordered,kept" doc:"ordered: FireIntelligence's order was stored, each ordered entry's why in its reason and its skip cleared. kept: the plan's order was left as it was, with nothing to order (fewer than 2 unticked entries) or the generation failed, and no order was spent"`
+	Plan    CustomDayPlanResponse `json:"plan" doc:"The custom day plan as the key now serves it"`
+}
+
+type OrderCustomDayPlanOutput struct{ Body OrderCustomDayPlanResponse }
+
+// OrderCustomDayPlanRequest is orderCustomDayPlan's body: writable fields
+// only, both required; identity comes from the JWT, never the body (ADR-0005
+// §3). Unknown members are refused (huma's additionalProperties:false).
+type OrderCustomDayPlanRequest struct {
+	PlanID uuid.UUID `json:"planId" required:"true" format:"uuid" doc:"Plan id"`
+	Date   string    `json:"date" required:"true" format:"date" doc:"The caller's local calendar date, YYYY-MM-DD. Must be within one day of the server's UTC date"`
+}
+
+type OrderCustomDayPlanInput struct {
+	Body OrderCustomDayPlanRequest
+}
 
 // AddCustomDayPlanEntryRequest is addCustomDayPlanEntry's body: writable
 // fields only, all required; identity comes from the JWT, never the body
@@ -99,7 +124,7 @@ func RegisterCustomDayPlanOperations(api huma.API, customs CustomDayPlanService,
 		Middlewares: huma.Middlewares{protect}, Security: secured,
 		Summary: "Get the custom day plan for a plan",
 		Description: "Returns the day plan the caller built by hand for the plan and date: up to twenty entries " +
-			"in the order they were added, or status not_planned with no entries when nothing was added for " +
+			"in position order, the order they were added or FireIntelligence's once ordered, or status not_planned with no entries when nothing was added for " +
 			"the date. A read never generates anything. A date more than one day from the server's UTC date " +
 			"is refused with BRIEF_DATE_OUT_OF_RANGE. A plan the caller cannot access is 404.",
 		Errors: []int{
@@ -141,6 +166,45 @@ func RegisterCustomDayPlanOperations(api huma.API, customs CustomDayPlanService,
 		}
 		p, err := customs.AddCustomDayPlanEntry(ctx, in.Body.PlanID, userID, in.Body.Date, in.Body.ItemID)
 		return customDayPlanOutput(op, p, err)
+	})
+
+	// Order my day is a user action, so it may call the model (ADR-0019); the
+	// plan is authorized first, so a stranger never reaches it (FS-BQ6GA R33).
+	huma.Register(api, huma.Operation{
+		OperationID: "orderCustomDayPlan", Method: http.MethodPost,
+		Path:        "/api/insights/day-plan/custom/order",
+		Middlewares: huma.Middlewares{protect}, Security: secured,
+		Summary: "Order my day",
+		Description: "Asks FireIntelligence to put the caller's unticked custom day plan entries for the plan and " +
+			"date in the order a person would do them, prerequisites first, and returns the outcome with the plan. " +
+			"ordered: one model call ran and its order was stored; the ticked entries stay first, the ordered ones " +
+			"follow, each with a one-line why in reason and its skip cleared, and any entry added meanwhile goes " +
+			"last. kept: the order was left as it was. With fewer than 2 unticked entries no call is made and no " +
+			"order is spent. A failed generation (the platform's daily token budget spent, the model unreachable " +
+			"or its output invalid) is not an error: nothing is written, the order is given back and outcome is " +
+			"kept. Each plan and date allows 5 orders (ordersRemaining); the 6th is refused with 429 " +
+			"DAY_PLAN_ORDER_LIMIT and the plan is unchanged. Ordering never touches the generated day plan. A date " +
+			"more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE. A plan the " +
+			"caller cannot access is 404. 503 SERVICE_UNAVAILABLE means the insights service could not be " +
+			"reached; retrying is correct.",
+		Errors: []int{
+			http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
+			http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusServiceUnavailable,
+		},
+	}, func(ctx context.Context, in *OrderCustomDayPlanInput) (*OrderCustomDayPlanOutput, error) {
+		const op = "insights: order custom day plan"
+		userID, err := authorize(ctx, op, in.Body.PlanID)
+		if err != nil {
+			return nil, err
+		}
+		o, err := customs.OrderCustomDayPlan(ctx, in.Body.PlanID, userID, in.Body.Date)
+		if err != nil {
+			return nil, apierr.ProblemFor(op, err)
+		}
+		if o.Plan.Entries == nil {
+			o.Plan.Entries = []DayPlanEntryResponse{}
+		}
+		return &OrderCustomDayPlanOutput{Body: o}, nil
 	})
 
 	// Remove is entry-scoped, like the day tick: insights-service answers 404

@@ -259,6 +259,33 @@ already carries entries and ticks. Saving keep never carries; only reads do. Sto
 `day_plan_resets.keep_entries`; the wire says `keepTodos` / `resetKeepTodos`. Not a carried tick (a
 keep carry writes none). Not a recurring item or the retired daily scope: nothing on the item changes.
 
+**Focus Mode** — the client's one-at-a-time view of a day plan (FS-BQ6GA). This service never
+computes or stores it; it serves what the client builds the **focus queue** from: an entry's
+position, its reason (the *why*), its day tick and its skip. The queue is a plan's unticked entries,
+not-skipped first by position, then skipped by `skipped_at`, oldest first. Not the plan's *focus*
+(the plan field the day plan prompt reads as PLAN FOCUS), which is unrelated.
+
+**Focus Style** — the user's account-level choice of how Focus mode is presented: `spotlight` |
+`up_next` | `path` | `deck`, default `path`. One per **user**, for every plan, stored in
+`day_plan_focus_styles` and served as `DayPlanSettings.focus_style` on every response that carries
+settings; saved by `SetFocusStyle`, which needs no plan. The first setting here not keyed by plan.
+Not an order or a rule: it changes nothing this service does.
+
+**Order My Day** — `OrderCustomDayPlan`: one bounded structured generation (ledger kind
+`day_plan_order`, the day plan generator's model and ceiling, under the token budget) that puts a
+**custom day plan**'s unticked entries in the order to do them, each with a one-line why. Applied in
+one transaction under the custom row's lock: positions rewritten dense, the why stored in the
+entry's `reason`, their skips cleared. At most 5 per (user, plan, plan date) (`orders_used`, refused
+with `DAY_PLAN_ORDER_LIMIT`). Over budget, provider down or invalid output, the order is **kept**:
+nothing written, the spend given back. Not a draw: it never adds, drops or rewords an entry, never
+spends a refresh and never touches the generated plan, whose order comes from Plan my day.
+
+**Skip For Now** — `SkipDayPlanEntry`: stamps `day_plan_entries.skipped_at` with now on an entry of
+either kind, so it sorts after the not-skipped entries in the focus queue; skipping again re-stamps
+it. Writes nothing else (no tick, no tick version, no ladder). A carry, keep or redraw copy starts
+unskipped, and an Order my day clears the skips of what it orders. Not a dismiss (client-only) or a
+remove (deletes a custom entry).
+
 **Usage Ledger** — one row per generation (kind, model, input / cached input / output tokens).
 FS-DF4ZB introduced it; FS-02JBZ makes it load-bearing: every model call this service makes is
 recorded, including the single checklist suggestion (`checklist_suggestion`) and video search
@@ -273,6 +300,7 @@ and the **refresh counter** (one key): the budget is the one bound across every 
 **Vocabulary boundary.** Server names say item, parent item and top-level item, never
 *milestone* (ADR-0014); only prompt prose may use the word. *Day plan*, *entry*, *day tick* and
 *revision* are the same words in the UI (no translation); the client's *My day* is this service's
-custom day plan; *FireIntelligence* is the same name on both sides; the client's *basic plan* is this
+custom day plan; *FireIntelligence* is the same name on both sides; *Focus style*, *Order my day* and *Skip for now* are the same words on
+both sides; the client's *basic plan* is this
 service's rules plan, and its *done for today* / *milestone done* contrast is day tick versus the
 item's `done`.

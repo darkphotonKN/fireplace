@@ -48,7 +48,7 @@ export function EntryRow({
    * The row's X: Dismiss hides a FireIntelligence entry for the session
    * (FS-02JBZ R74); Remove takes an entry out of My day (FS-QVWTD R31).
    */
-  close: { verb: 'Dismiss' | 'Remove'; onClick: () => void };
+  close: { verb: 'Dismiss' | 'Remove'; onClick: () => void; disabled?: boolean };
   onAdd: () => void;
   onTick: () => void;
   onMarkDone: (ask: DoneAsk) => void;
@@ -92,9 +92,7 @@ export function EntryRow({
             {entry.text}
           </span>
           {entry.revision !== undefined && (
-            <span className="whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-              {`Revision ${entry.revision}`}
-            </span>
+            <RevisionTag revision={entry.revision} />
           )}
         </p>
         {/* My day's entries carry neither (FS-QVWTD R30): no empty line. */}
@@ -153,13 +151,27 @@ export function EntryRow({
       <button
         type="button"
         onClick={close.onClick}
+        disabled={close.disabled}
         aria-label={`${close.verb} ${entry.text}`}
         title={close.verb}
-        className="mt-[3px] shrink-0 text-foreground/25 opacity-0 transition-[color,opacity] hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100"
+        className={cn(
+          'mt-[3px] shrink-0 text-foreground/25 opacity-0 transition-[color,opacity] hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100',
+          // Held (an order in flight, FS-BQ6GA R54): dimmed, no highlight.
+          'disabled:cursor-not-allowed disabled:hover:text-foreground/25 disabled:group-hover/row:opacity-40'
+        )}
       >
         <X strokeWidth={1.75} className="h-4 w-4" />
       </button>
     </li>
+  );
+}
+
+/** "Revision N" on a revision entry (R81), in List and in Focus (FS-BQ6GA R44). */
+export function RevisionTag({ revision }: { revision: number }) {
+  return (
+    <span className="whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+      {`Revision ${revision}`}
+    </span>
   );
 }
 

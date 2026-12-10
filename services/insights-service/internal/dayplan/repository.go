@@ -34,6 +34,9 @@ type planRow struct {
 	PlanStateHash string    `db:"plan_state_hash"`
 	TickVersion   int64     `db:"tick_version"`
 	FreeDrawUsed  bool      `db:"free_draw_used"`
+	// OrdersUsed is a custom row's Order my day presses spent (FS-BQ6GA
+	// R12); a generated row's is always 0.
+	OrdersUsed int `db:"orders_used"`
 }
 
 type entryRow struct {
@@ -48,6 +51,7 @@ type entryRow struct {
 	Minutes       *int       `db:"minutes"`
 	Revision      *int       `db:"revision"`
 	Ticked        bool       `db:"ticked"`
+	SkippedAt     *time.Time `db:"skipped_at"`
 }
 
 // Find returns the stored generated plan for key: the key's generated row and
@@ -76,7 +80,7 @@ func (r *Repository) Find(ctx context.Context, key guided.DayKey) (DayPlan, bool
 func (r *Repository) find(ctx context.Context, key guided.DayKey, kind Kind) (planRow, []entryRow, bool, error) {
 	var row planRow
 	err := r.db.GetContext(ctx, &row, `
-		SELECT id, plan_id, user_id, plan_date, draw_id, source, generated_at, plan_state_hash, tick_version, free_draw_used
+		SELECT id, plan_id, user_id, plan_date, draw_id, source, generated_at, plan_state_hash, tick_version, free_draw_used, orders_used
 		FROM day_plans WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind = $4`,
 		key.PlanID, key.UserID, key.Date.Format(guided.DateLayout), string(kind))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -88,7 +92,7 @@ func (r *Repository) find(ctx context.Context, key guided.DayKey, kind Kind) (pl
 
 	var entries []entryRow
 	if err := r.db.SelectContext(ctx, &entries, `
-		SELECT e.id, e.group_position, e.group_label, e.kind, e.item_id, e.parent_item_id, e.text, COALESCE(e.reason, '') AS reason, e.minutes, e.revision,
+		SELECT e.id, e.group_position, e.group_label, e.kind, e.item_id, e.parent_item_id, e.text, COALESCE(e.reason, '') AS reason, e.minutes, e.revision, e.skipped_at,
 			EXISTS (
 				SELECT 1 FROM day_ticks t
 				WHERE t.user_id = $2 AND t.plan_id = $3 AND t.plan_date = $4::date AND t.item_id = e.item_id
@@ -135,9 +139,19 @@ func toGroups(rows []entryRow) []Group {
 		g.Entries = append(g.Entries, Entry{
 			ID: e.ID, Kind: EntryKind(e.Kind), ItemID: e.ItemID, ParentItemID: e.ParentItemID,
 			Text: e.Text, Reason: e.Reason, Minutes: e.Minutes, Revision: e.Revision, Ticked: e.Ticked,
+			SkippedAt: utc(e.SkippedAt),
 		})
 	}
 	return groups
+}
+
+// utc is t in UTC, nil when t is.
+func utc(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 // Save stores p in one transaction if the key is still at prev: with the zero
@@ -351,6 +365,32 @@ func (r *Repository) Untick(ctx context.Context, key guided.DayKey, itemID uuid.
 		return false, false, commonhelpers.WrapDBErr("day_ticks", "commit", err)
 	}
 	return true, carried, nil
+}
+
+// SkipEntry sets skipped_at to now on entry entryID of draw drawID, in one
+// statement conditional on that draw still being one key's row serves, of
+// either kind, and returns the stamp (FS-BQ6GA R16). It does not touch the
+// row, so the key's tick_version stays and a redraw in flight is not made to
+// lose (R19); a redraw committing first replaces the draw, and the skip then
+// finds nothing (ok false) and is lost with the old draw.
+func (r *Repository) SkipEntry(ctx context.Context, key guided.DayKey, drawID, entryID uuid.UUID) (time.Time, bool, error) {
+	var at time.Time
+	err := r.db.GetContext(ctx, &at, `
+		UPDATE day_plan_entries e SET skipped_at = NOW()
+		WHERE e.draw_id = $1 AND e.id = $2
+		AND EXISTS (
+			SELECT 1 FROM day_plans p
+			WHERE p.draw_id = $1 AND p.plan_id = $3 AND p.user_id = $4 AND p.plan_date = $5::date
+		)
+		RETURNING e.skipped_at`,
+		drawID, entryID, key.PlanID, key.UserID, key.Date.Format(guided.DateLayout))
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, commonhelpers.WrapDBErr("day_plan_entries", "skip", err)
+	}
+	return at.UTC(), true, nil
 }
 
 // bumpTickVersion moves key's tick_version inside tx, taking the key's row

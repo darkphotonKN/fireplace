@@ -10,6 +10,7 @@ import (
 	"github.com/darkphotonKN/fireplace/services/insights-service/internal/guided"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // customGroupLabel is the one group label every custom entry is stored under
@@ -17,8 +18,9 @@ import (
 const customGroupLabel = "custom"
 
 // FindCustom returns the stored custom plan for key, its entries in order,
-// each with the day tick on its item for the key (FS-QVWTD R14); ok is false
-// when nothing was ever added for the key.
+// each with the day tick on its item for the key (FS-QVWTD R14), and its
+// orders left from the row's orders_used (FS-BQ6GA R14); ok is false when
+// nothing was ever added for the key.
 func (r *Repository) FindCustom(ctx context.Context, key guided.DayKey) (CustomDayPlan, bool, error) {
 	row, entries, ok, err := r.find(ctx, key, KindCustom)
 	if !ok || err != nil {
@@ -28,7 +30,7 @@ func (r *Repository) FindCustom(ctx context.Context, key guided.DayKey) (CustomD
 }
 
 func (row planRow) customDayPlan(entries []entryRow) CustomDayPlan {
-	p := CustomDayPlan{Key: row.key(), Planned: true, DrawID: row.DrawID, Entries: []Entry{}}
+	p := CustomDayPlan{Key: row.key(), Planned: true, DrawID: row.DrawID, Entries: []Entry{}, OrdersRemaining: MaxOrders - row.OrdersUsed}
 	for _, g := range toGroups(entries) {
 		p.Entries = append(p.Entries, g.Entries...)
 	}
@@ -180,4 +182,91 @@ func removeAndClose(ctx context.Context, tx *sqlx.Tx, drawID, entryID uuid.UUID)
 		return false, commonhelpers.WrapDBErr("day_plan_entries", "close gap", err)
 	}
 	return true, nil
+}
+
+// SpendOrder spends one Order my day press on key's custom row: one
+// conditional UPDATE, so concurrent spends serialize on the row and never pass
+// MaxOrders (FS-BQ6GA R12). No row updated (at the cap, or no custom row) is
+// ErrOrderLimitReached. A caller that hangs up after the UPDATE commits but
+// before its result arrives sees an error and gives nothing back: that window
+// can lose at most one order, and the cap still holds.
+func (r *Repository) SpendOrder(ctx context.Context, key guided.DayKey) error {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE day_plans SET orders_used = orders_used + 1
+		WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind = 'custom' AND orders_used < $4`,
+		key.PlanID, key.UserID, key.Date.Format(guided.DateLayout), MaxOrders)
+	if err != nil {
+		return commonhelpers.WrapDBErr("day_plans", "spend order", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return commonhelpers.WrapDBErr("day_plans", "spend order", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: %d spent", ErrOrderLimitReached, MaxOrders)
+	}
+	return nil
+}
+
+// ReturnOrder gives back one Order my day press on key's custom row, never
+// below none (FS-BQ6GA R12).
+func (r *Repository) ReturnOrder(ctx context.Context, key guided.DayKey) error {
+	if _, err := r.db.ExecContext(ctx, `
+		UPDATE day_plans SET orders_used = orders_used - 1
+		WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind = 'custom' AND orders_used > 0`,
+		key.PlanID, key.UserID, key.Date.Format(guided.DateLayout)); err != nil {
+		return commonhelpers.WrapDBErr("day_plans", "return order", err)
+	}
+	return nil
+}
+
+// ApplyOrder stores o as key's custom plan's order in one transaction holding
+// the custom row's lock (FOR UPDATE, as adds and removes hold it), against the
+// entries as they stand then (FS-BQ6GA R7): o.First's, then o.Ordered's with
+// their whys and their skips cleared (R21), then the rest (added since the
+// order read the plan), each part in its order. An entry removed since is
+// simply absent. The positions are rewritten in one UPDATE, so the draw's
+// unique position, checked when the statement ends, sees only the dense
+// result. An Order with a blank why is refused before anything is written.
+func (r *Repository) ApplyOrder(ctx context.Context, key guided.DayKey, o Order) error {
+	if err := o.validate(); err != nil {
+		return err
+	}
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return commonhelpers.WrapDBErr("day_plans", "begin", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+
+	var drawID uuid.UUID
+	if err := tx.GetContext(ctx, &drawID, `
+		SELECT draw_id FROM day_plans
+		WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind = 'custom'
+		FOR UPDATE`, key.PlanID, key.UserID, key.Date.Format(guided.DateLayout)); err != nil {
+		return commonhelpers.WrapDBErr("day_plans", "lock custom", err)
+	}
+	var current []uuid.UUID
+	if err := tx.SelectContext(ctx, &current, `
+		SELECT id FROM day_plan_entries WHERE draw_id = $1 ORDER BY position`, drawID); err != nil {
+		return commonhelpers.WrapDBErr("day_plan_entries", "list custom", err)
+	}
+	ids, whys := o.sequence(current)
+	strIDs := make([]string, len(ids))
+	for i, id := range ids {
+		strIDs[i] = id.String()
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE day_plan_entries e
+		SET position   = o.n - 1,
+		    reason     = CASE WHEN o.why = '' THEN e.reason ELSE o.why END,
+		    skipped_at = CASE WHEN o.why = '' THEN e.skipped_at ELSE NULL END
+		FROM unnest($2::uuid[], $3::text[]) WITH ORDINALITY AS o(id, why, n)
+		WHERE e.draw_id = $1 AND e.id = o.id`,
+		drawID, pq.Array(strIDs), pq.Array(whys)); err != nil {
+		return commonhelpers.WrapDBErr("day_plan_entries", "apply order", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return commonhelpers.WrapDBErr("day_plans", "commit", err)
+	}
+	return nil
 }

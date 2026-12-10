@@ -26,6 +26,33 @@ func (r *resetRecorder) SetDayPlanReset(_ context.Context, req *pb.SetDayPlanRes
 	return &pb.SetDayPlanResetResponse{}, nil
 }
 
+// focusRecorder is an insights-service that remembers the FS-BQ6GA requests
+// and answers each with a fixed response.
+type focusRecorder struct {
+	pb.UnimplementedInsightsServiceServer
+	order *pb.OrderCustomDayPlanRequest
+	skip  *pb.SkipDayPlanEntryRequest
+	style *pb.SetFocusStyleRequest
+
+	orderResp *pb.OrderCustomDayPlanResponse
+	skipResp  *pb.SkipDayPlanEntryResponse
+}
+
+func (r *focusRecorder) OrderCustomDayPlan(_ context.Context, req *pb.OrderCustomDayPlanRequest) (*pb.OrderCustomDayPlanResponse, error) {
+	r.order = req
+	return r.orderResp, nil
+}
+
+func (r *focusRecorder) SkipDayPlanEntry(_ context.Context, req *pb.SkipDayPlanEntryRequest) (*pb.SkipDayPlanEntryResponse, error) {
+	r.skip = req
+	return r.skipResp, nil
+}
+
+func (r *focusRecorder) SetFocusStyle(_ context.Context, req *pb.SetFocusStyleRequest) (*pb.SetFocusStyleResponse, error) {
+	r.style = req
+	return &pb.SetFocusStyleResponse{FocusStyle: req.GetFocusStyle()}, nil
+}
+
 // clientOver serves srv in-process and returns a Client already holding the
 // connection, so no discovery is involved.
 func clientOver(t *testing.T, srv pb.InsightsServiceServer) *Client {
@@ -138,6 +165,21 @@ func TestToDayPlanEntry_CarriesTheDayTick(t *testing.T) {
 	}
 }
 
+// FS-BQ6GA R17: skippedAt is carried iff insights-service set it.
+func TestToDayPlanEntry_CarriesSkippedAtOnlyWhenSet(t *testing.T) {
+	id := uuid.New()
+	at := time.Date(2026, 10, 25, 9, 30, 0, 0, time.UTC)
+
+	e, err := toDayPlanEntry(&pb.DayPlanEntry{Id: id.String(), Kind: "existing_item", SkippedAt: timestamppb.New(at)})
+	if err != nil || e.SkippedAt == nil || !e.SkippedAt.Equal(at) {
+		t.Fatalf("entry = %+v err %v, want skippedAt %v", e, err, at)
+	}
+	e, err = toDayPlanEntry(&pb.DayPlanEntry{Id: id.String(), Kind: "existing_item"})
+	if err != nil || e.SkippedAt != nil {
+		t.Fatalf("entry = %+v err %v, want no skippedAt", e, err)
+	}
+}
+
 func TestToDayPlanEntry_CarriesTheRevisionsSwitchOnlyWhenSet(t *testing.T) {
 	id, item := uuid.New(), uuid.New()
 	itemStr := item.String()
@@ -156,7 +198,8 @@ func TestToDayPlanEntry_CarriesTheRevisionsSwitchOnlyWhenSet(t *testing.T) {
 // FS-02JBZ R101: settings are always present on the day plan; unset minutes
 // stay absent. FS-KK5FT R28, R60: the reset is mapped as sent, keep included,
 // and settings never sent read as the default reset, on at 12am with keep
-// off, never as the reset off.
+// off, never as the reset off. FS-BQ6GA R25: the focus style as sent, path
+// when none is.
 func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 	minutes := int32(150)
 	for name, tc := range map[string]struct {
@@ -166,14 +209,19 @@ func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 		wantReset   bool
 		wantHour    int
 		wantKeep    bool
+		wantStyle   string
 	}{
-		"none sent":        {nil, false, nil, true, 0, false},
-		"never asked":      {&pb.DayPlanSettings{ResetEnabled: true}, false, nil, true, 0, false},
-		"asked, no budget": {&pb.DayPlanSettings{Asked: true, ResetEnabled: true}, true, nil, true, 0, false},
-		"asked, 2½ hours":  {&pb.DayPlanSettings{Asked: true, DailyMinutes: &minutes, ResetEnabled: true}, true, ptr(150), true, 0, false},
-		"reset off at 4am": {&pb.DayPlanSettings{ResetEnabled: false, ResetHour: 4}, false, nil, false, 4, false},
-		"keep on at 4am":   {&pb.DayPlanSettings{ResetEnabled: true, ResetHour: 4, ResetKeepTodos: true}, false, nil, true, 4, true},
-		"keep kept, off":   {&pb.DayPlanSettings{ResetEnabled: false, ResetKeepTodos: true}, false, nil, false, 0, true},
+		"none sent":        {nil, false, nil, true, 0, false, "path"},
+		"never asked":      {&pb.DayPlanSettings{ResetEnabled: true, FocusStyle: "path"}, false, nil, true, 0, false, "path"},
+		"asked, no budget": {&pb.DayPlanSettings{Asked: true, ResetEnabled: true, FocusStyle: "path"}, true, nil, true, 0, false, "path"},
+		"asked, 2½ hours":  {&pb.DayPlanSettings{Asked: true, DailyMinutes: &minutes, ResetEnabled: true, FocusStyle: "path"}, true, ptr(150), true, 0, false, "path"},
+		"reset off at 4am": {&pb.DayPlanSettings{ResetEnabled: false, ResetHour: 4, FocusStyle: "path"}, false, nil, false, 4, false, "path"},
+		"keep on at 4am":   {&pb.DayPlanSettings{ResetEnabled: true, ResetHour: 4, ResetKeepTodos: true, FocusStyle: "path"}, false, nil, true, 4, true, "path"},
+		"keep kept, off":   {&pb.DayPlanSettings{ResetEnabled: false, ResetKeepTodos: true, FocusStyle: "path"}, false, nil, false, 0, true, "path"},
+		"deck saved":       {&pb.DayPlanSettings{ResetEnabled: true, FocusStyle: "deck"}, false, nil, true, 0, false, "deck"},
+		// An insights-service from before FS-BQ6GA sends no style: the
+		// default, never an empty string outside the enum.
+		"style not sent": {&pb.DayPlanSettings{ResetEnabled: true}, false, nil, true, 0, false, "path"},
 	} {
 		got, err := toDayPlan(&pb.DayPlan{PlanId: uuid.NewString(), Status: "not_planned", Settings: tc.in})
 		if err != nil {
@@ -182,8 +230,8 @@ func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 		s := got.Settings
 		if s.Asked != tc.wantAsked || (s.DailyMinutes == nil) != (tc.wantMinutes == nil) ||
 			(s.DailyMinutes != nil && *s.DailyMinutes != *tc.wantMinutes) ||
-			s.ResetEnabled != tc.wantReset || s.ResetHour != tc.wantHour || s.ResetKeepTodos != tc.wantKeep {
-			t.Fatalf("%s: settings = %+v, want asked %v minutes %v reset %v at %d keep %v", name, s, tc.wantAsked, tc.wantMinutes, tc.wantReset, tc.wantHour, tc.wantKeep)
+			s.ResetEnabled != tc.wantReset || s.ResetHour != tc.wantHour || s.ResetKeepTodos != tc.wantKeep || s.FocusStyle != tc.wantStyle {
+			t.Fatalf("%s: settings = %+v, want asked %v minutes %v reset %v at %d keep %v style %q", name, s, tc.wantAsked, tc.wantMinutes, tc.wantReset, tc.wantHour, tc.wantKeep, tc.wantStyle)
 		}
 	}
 }
@@ -196,14 +244,14 @@ func TestToCustomDayPlan_TranslatesThePlanAndItsEntries(t *testing.T) {
 	planID, a, item, parent := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	itemStr, parentStr, revision := item.String(), parent.String(), int32(1)
 
-	got, err := toCustomDayPlan(&pb.CustomDayPlan{PlanId: planID.String(), Date: "2026-10-25", Status: "planned", Entries: []*pb.DayPlanEntry{
+	got, err := toCustomDayPlan(&pb.CustomDayPlan{PlanId: planID.String(), Date: "2026-10-25", Status: "planned", OrdersRemaining: 3, Entries: []*pb.DayPlanEntry{
 		{Id: a.String(), Kind: "existing_item", ItemId: &itemStr, ParentItemId: &parentStr, Text: "t", Revision: &revision, Ticked: true},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if got.PlanID != planID || got.Date != "2026-10-25" || got.Status != "planned" || len(got.Entries) != 1 {
+	if got.PlanID != planID || got.Date != "2026-10-25" || got.Status != "planned" || got.OrdersRemaining != 3 || len(got.Entries) != 1 {
 		t.Fatalf("plan = %+v", got)
 	}
 	e := got.Entries[0]
@@ -259,5 +307,52 @@ func TestToDayPlanCandidates_CarriesTheParentOnlyOnChildren(t *testing.T) {
 		if _, err := toDayPlanCandidates([]*pb.DayPlanCandidate{c}); err == nil {
 			t.Fatalf("%s: want an error", name)
 		}
+	}
+}
+
+// FS-BQ6GA R39: order, skip and focus style send the caller's identity with
+// their arguments and translate the answer.
+func TestClientFocusOperations_SendTheCallerAndTranslateTheAnswer(t *testing.T) {
+	planID, caller, entryID := uuid.New(), uuid.New(), uuid.New()
+	at := time.Date(2026, 10, 25, 9, 30, 0, 0, time.UTC)
+	srv := &focusRecorder{
+		orderResp: &pb.OrderCustomDayPlanResponse{Outcome: "ordered", Plan: &pb.CustomDayPlan{
+			PlanId: planID.String(), Date: "2026-10-25", Status: "planned", OrdersRemaining: 4,
+			Entries: []*pb.DayPlanEntry{{Id: entryID.String(), Kind: "existing_item", Reason: "Shop before you cook"}},
+		}},
+		skipResp: &pb.SkipDayPlanEntryResponse{Entry: &pb.DayPlanEntry{Id: entryID.String(), Kind: "existing_item", SkippedAt: timestamppb.New(at)}},
+	}
+	c := clientOver(t, srv)
+	ctx := context.Background()
+
+	o, err := c.OrderCustomDayPlan(ctx, planID, caller, "2026-10-25")
+	if err != nil {
+		t.Fatalf("OrderCustomDayPlan: %v", err)
+	}
+	if g := srv.order; g == nil || g.PlanId != planID.String() || g.UserId != caller.String() || g.Date != "2026-10-25" {
+		t.Errorf("order request = %+v", g)
+	}
+	if o.Outcome != "ordered" || o.Plan.PlanID != planID || o.Plan.OrdersRemaining != 4 || len(o.Plan.Entries) != 1 ||
+		o.Plan.Entries[0].Reason != "Shop before you cook" {
+		t.Errorf("order = %+v", o)
+	}
+
+	e, err := c.SkipDayPlanEntry(ctx, entryID, caller)
+	if err != nil {
+		t.Fatalf("SkipDayPlanEntry: %v", err)
+	}
+	if g := srv.skip; g == nil || g.EntryId != entryID.String() || g.UserId != caller.String() {
+		t.Errorf("skip request = %+v", g)
+	}
+	if e.ID != entryID || e.SkippedAt == nil || !e.SkippedAt.Equal(at) {
+		t.Errorf("skipped entry = %+v", e)
+	}
+
+	style, err := c.SetFocusStyle(ctx, caller, "up_next")
+	if err != nil {
+		t.Fatalf("SetFocusStyle: %v", err)
+	}
+	if g := srv.style; g == nil || g.UserId != caller.String() || g.FocusStyle != "up_next" || style != "up_next" {
+		t.Errorf("style request = %+v, answer %q", g, style)
 	}
 }

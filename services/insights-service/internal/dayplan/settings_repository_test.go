@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // The day plan setting's storage against the insights test database (R95).
@@ -200,5 +201,46 @@ func TestResetMigrationIntegration_CheckRefusesAnHourOutsideZeroToTwelve(t *test
 			planID, uuid.New(), hour); err != nil {
 			t.Errorf("reset_hour %d refused: %v", hour, err)
 		}
+	}
+}
+
+// Migration 000018 (FS-BQ6GA R23): one focus style per user, and the CHECK
+// refuses what is not one of the four, whoever writes it. Skipped when it has
+// not run.
+func TestFocusStyleMigrationIntegration_OneRowPerUserAndOnlyTheFourStyles(t *testing.T) {
+	db := openTestDB(t)
+	var migrated bool
+	if err := db.Get(&migrated, `SELECT to_regclass('public.day_plan_focus_styles') IS NOT NULL`); err != nil || !migrated {
+		t.Skip("day_plan_focus_styles not migrated in the test database")
+	}
+	var users []uuid.UUID
+	insert := func(style string) (uuid.UUID, error) {
+		userID := uuid.New()
+		users = append(users, userID)
+		_, err := db.Exec(`INSERT INTO day_plan_focus_styles (user_id, focus_style) VALUES ($1, $2)`, userID, style)
+		return userID, err
+	}
+	t.Cleanup(func() {
+		if _, err := db.Exec(`DELETE FROM day_plan_focus_styles WHERE user_id = ANY($1)`, pq.Array(users)); err != nil {
+			t.Errorf("cleanup day_plan_focus_styles: %v", err)
+		}
+	})
+
+	for _, style := range []string{"", "Path", "list", "up-next"} {
+		if _, err := insert(style); err == nil {
+			t.Errorf("focus_style %q was stored, want the CHECK to refuse it", style)
+		}
+	}
+	for _, style := range []FocusStyle{FocusStyleSpotlight, FocusStyleUpNext, FocusStylePath, FocusStyleDeck} {
+		if _, err := insert(string(style)); err != nil {
+			t.Errorf("focus_style %q refused: %v", style, err)
+		}
+	}
+	userID, err := insert(string(DefaultFocusStyle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO day_plan_focus_styles (user_id, focus_style) VALUES ($1, 'deck')`, userID); err == nil {
+		t.Errorf("a second row for one user was stored, want one per user")
 	}
 }

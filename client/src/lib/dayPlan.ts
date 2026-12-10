@@ -32,6 +32,8 @@ export interface DayPlanEntrySource {
   revision?: number;
   /** The item's "revise" switch: only on learning plans' existing items (R49). */
   revisionsEnabled?: boolean;
+  /** When the entry was last skipped for now (FS-BQ6GA R17). Absent: never. */
+  skippedAt?: string;
 }
 
 export interface DayPlanGroupSource {
@@ -75,6 +77,8 @@ export interface ResolvedEntry {
    * learning plans' existing items (R49, R80). Absent means no switch.
    */
   revisionsEnabled?: boolean;
+  /** When the entry was last skipped for now (FS-BQ6GA R17). Absent: never. */
+  skippedAt?: string;
 }
 
 export interface ResolvedGroup {
@@ -120,6 +124,7 @@ export function resolveDayPlan(
       ...(entry.revisionsEnabled !== undefined
         ? { revisionsEnabled: entry.revisionsEnabled }
         : {}),
+      ...(entry.skippedAt !== undefined ? { skippedAt: entry.skippedAt } : {}),
     };
 
     if (entry.kind === 'existing_item') {
@@ -355,6 +360,110 @@ export function dayPlanView({
   return generated ? 'fireIntelligence' : 'myDay';
 }
 
+/** The fields the focus queue reads. Structural, so a resolved entry fits. */
+export interface QueueEntry {
+  id: string;
+  ticked: boolean;
+  skippedAt?: string;
+}
+
+/**
+ * The focus queue (FS-BQ6GA R20): what Focus mode serves, in order. The
+ * entries not ticked for the day, the not-skipped ones first in position
+ * order (the order given), then the skipped ones by skip time, oldest first,
+ * so a skip sends an entry to the end. Never stored: a tick takes an entry
+ * out, and an untick puts it back where its position or its skip time says,
+ * its skip kept. Pass the plan's entries on screen, dismissed ones already
+ * out: the counter's N excludes them too (R43).
+ */
+export function focusQueue<E extends QueueEntry>(entries: readonly E[]): E[] {
+  const open = entries.filter((e) => !e.ticked);
+  const skipTime = (e: E) => Date.parse(e.skippedAt ?? '');
+  // Array.prototype.sort is stable: two skipped at the same instant keep
+  // their positions.
+  const skipped = open
+    .filter((e) => e.skippedAt !== undefined)
+    .sort((a, b) => skipTime(a) - skipTime(b));
+  return [...open.filter((e) => e.skippedAt === undefined), ...skipped];
+}
+
+/**
+ * The stamp an optimistic skip takes until the server's arrives (FS-BQ6GA
+ * R50): now, or just after the latest skip among `entries` when that is
+ * later. The other skips were stamped by the server's clock, and a skip
+ * stamped earlier than one of them would sort ahead of it, not at the end.
+ */
+export function skipStamp(
+  entries: readonly Pick<QueueEntry, 'skippedAt'>[],
+  now: Date
+): string {
+  const latest = Math.max(
+    ...entries.map((e) => (e.skippedAt ? Date.parse(e.skippedAt) : -Infinity))
+  );
+  return new Date(Math.max(now.getTime(), latest + 1)).toISOString();
+}
+
+/**
+ * How Focus mode presents the queue (FS-BQ6GA U4, R59–R62), one per user. The
+ * API's `FocusStyle`, named here so these rules stay free of the API module.
+ */
+export type FocusStyle = 'spotlight' | 'up_next' | 'path' | 'deck';
+
+const FOCUS_STYLES: readonly FocusStyle[] = ['spotlight', 'up_next', 'path', 'deck'];
+
+/** The style to render in: Path, the default, for one this client doesn't know (R70). */
+export const focusStyleOf = (value: string | undefined): FocusStyle =>
+  FOCUS_STYLES.find((s) => s === value) ?? 'path';
+
+/**
+ * The line over the current to-do (FS-BQ6GA R43): "k of N", N the plan's
+ * entries on screen and k the ticked ones plus one; the eyebrow "Start here"
+ * while nothing is ticked, then "Next up" on Spotlight and "Now" elsewhere.
+ */
+export function focusCounter(
+  entries: readonly QueueEntry[],
+  style: FocusStyle
+): { count: string; eyebrow: string } {
+  const ticked = entries.filter((e) => e.ticked).length;
+  return {
+    count: `${ticked + 1} of ${entries.length}`,
+    eyebrow:
+      ticked === 0 ? 'Start here' : style === 'spotlight' ? 'Next up' : 'Now',
+  };
+}
+
+/** One step on Path's rail (FS-BQ6GA R61). */
+export interface PathStep<E> {
+  entry: E;
+  /** Ticked for the day; the current to-do (the queue's first); still to come. */
+  state: 'done' | 'current' | 'later';
+  /**
+   * The link from the step before, on a later step: its why, shown as
+   * "↳ <why>" (S9: the links are the whys). Absent with no why.
+   */
+  link?: string;
+}
+
+/**
+ * Path's steps (FS-BQ6GA R61): every entry on the rail, the ticked ones
+ * first in position order, then the focus queue, whose first is current.
+ */
+export function pathSteps<E extends QueueEntry & { reason: string }>(
+  entries: readonly E[]
+): PathStep<E>[] {
+  const done = entries
+    .filter((e) => e.ticked)
+    .map((entry): PathStep<E> => ({ entry, state: 'done' }));
+  const queued = focusQueue(entries).map(
+    (entry, i): PathStep<E> => ({
+      entry,
+      state: i === 0 ? 'current' : 'later',
+      ...(i > 0 && entry.reason ? { link: entry.reason } : {}),
+    })
+  );
+  return [...done, ...queued];
+}
+
 /** The fields a picker row needs. Structural, so the generated API type fits. */
 export interface CandidateSource {
   itemId: string;
@@ -437,6 +546,44 @@ export function mergeAddedEntries<E extends { id: string }>(
     .map((e) => mine.get(e.id) ?? e);
   const seen = new Set(merged.map((e) => e.id));
   return [...merged, ...onScreen.filter((e) => !seen.has(e.id))];
+}
+
+/**
+ * My day's entries once an order's response lands (FS-BQ6GA R7, R55). Unlike
+ * an add's, the response wins outright: it carries the new positions, the
+ * whys and the cleared skips, and My day's ticks and removes waited on it
+ * (R54). Only an add can land meanwhile: an entry on screen the response
+ * doesn't know of stays, at the end, where the server put it too. An entry
+ * removed here never comes back.
+ *
+ * With the arguments swapped it serves the other way round: a read or an add
+ * the server built before an order, landing after it, keeps the order on
+ * screen and only brings what that order didn't know of, last.
+ */
+export function adoptOrdered<E extends { id: string }>(
+  onScreen: readonly E[],
+  served: readonly E[],
+  removed: ReadonlySet<string>
+): E[] {
+  const known = new Set(served.map((e) => e.id));
+  return [...served, ...onScreen.filter((e) => !known.has(e.id))].filter(
+    (e) => !removed.has(e.id)
+  );
+}
+
+/**
+ * What My day offers about Order my day (FS-BQ6GA R53, R56). `ordered`: an
+ * entry has a why, so FireIntelligence ordered the day. `canOrder`: 2 or more
+ * entries are unticked; with fewer the server would keep the order without a
+ * call (R2), so the card offers no order to make.
+ */
+export function orderOffer(
+  entries: readonly { ticked: boolean; reason: string }[]
+): { ordered: boolean; canOrder: boolean } {
+  return {
+    ordered: entries.some((e) => e.reason !== ''),
+    canOrder: entries.filter((e) => !e.ticked).length >= 2,
+  };
 }
 
 /**

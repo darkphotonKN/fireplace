@@ -12,7 +12,10 @@ import { DayProgress, GROUP_CARD } from '@/components/DayPlanRows';
  * added, with the picker opening inside it.
  *
  * Layout only. The rows come from the section (`renderRow`), which owns the
- * day ticks both plans share (R32), and the picker comes in as a slot.
+ * day ticks both plans share (R32), and the picker comes in as a slot. In
+ * Focus mode (FS-BQ6GA R42) the focus view comes in as a slot too and takes
+ * the list's place, under the same Add to-dos and picker. Order my day
+ * (FS-BQ6GA R53) comes in as a slot under either.
  */
 export default function MyDay({
   entries,
@@ -21,6 +24,8 @@ export default function MyDay({
   onAddTodos,
   onBack,
   removeFailed,
+  focus,
+  order,
 }: {
   /** My day's entries, resolved against the plan's items (R30). */
   entries: readonly ResolvedEntry[];
@@ -35,6 +40,10 @@ export default function MyDay({
   onBack?: () => void;
   /** The last Remove failed and its row came back (R31). */
   removeFailed: boolean;
+  /** Focus mode's view, in place of the progress and the list; absent in List. */
+  focus?: ReactNode;
+  /** Order my day, under the list or the focus view (FS-BQ6GA R53). */
+  order?: ReactNode;
 }) {
   // Done and Escape close the picker from inside it, which takes the focused
   // control away with it: the focus goes back to Add to-dos, so a keyboard
@@ -52,7 +61,7 @@ export default function MyDay({
 
   return (
     <div className="space-y-4">
-      {entries.length > 0 && <DayProgress entries={entries} />}
+      {entries.length > 0 && !focus && <DayProgress entries={entries} />}
       <div className={GROUP_CARD}>
         <div className="flex items-center justify-between gap-3">
           <h3 className="text-base font-medium leading-6 text-foreground">
@@ -71,7 +80,9 @@ export default function MyDay({
           )}
         </div>
         {picker}
-        {entries.length > 0 ? (
+        {focus ? (
+          <div className="mt-3 border-t border-foreground/[0.07] pt-3">{focus}</div>
+        ) : entries.length > 0 ? (
           <ul
             aria-label="My day"
             className="mt-3 space-y-3 border-t border-foreground/[0.07] pt-3"
@@ -87,6 +98,7 @@ export default function MyDay({
             </p>
           )
         )}
+        {order}
         {(removeFailed || onBack) && (
           <div
             className={cn(

@@ -32,10 +32,10 @@ Pick at most 6 entries for today and put them in at most 3 groups. Each entry is
 Rules:
 - Copy ids exactly from the plan tree; never invent one.
 - Group entries by topic affinity. Give each group a short label, 1 to 40 characters, naming the topic.
-- Put overdue items and nearer due dates first, both in the order of groups and within a group. Items under the plan's focus come next.
+- Order the groups, and the entries within each group, top to bottom in the order to do them today: an entry another one depends on comes before it (shopping before cooking, theory before practice). Where nothing depends on anything, put overdue items and nearer due dates first, then items under the plan's focus.
 - Give every entry a rough estimate of the minutes it takes today, between 5 and 240.
 - Use each item at most once, and each new step's text at most once.
-- reason is one short line, under 20 words, saying why this entry matters today.
+- reason is one short line, under 20 words, saying why this entry matters today and why it sits at this point in the day.
 - Due revisions, when listed, come first: place each as an existing_item for its item. Already ticked entries are fixed and done: never repeat them, and fill only the remaining entries.
 - Worked examples, when given, show how other goals were broken down. Use them for ideas only; never copy their wording as the user's own history.
 - Refer to the user's past work only when a block of things this user finished on other plans is given, and only to what it says. Without that block, never claim or imply what the user did before ("last time you...", "like you did before").`

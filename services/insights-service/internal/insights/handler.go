@@ -28,12 +28,15 @@ type InsightsService interface {
 // never generates, Plan my day, the day tick on an entry, the per-item
 // revisions switch, and the per (user, plan) day plan setting and daily reset
 // (FS-KK5FT); and the custom day plan beside it (FS-QVWTD): its read, add,
-// remove and pickable items.
+// remove and pickable items, and Order my day (FS-BQ6GA); and the caller's
+// account-level focus style (FS-BQ6GA R24) and Skip for now on an entry of
+// either plan (R16).
 type DayPlanService interface {
 	GetDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.DayPlan, error)
 	PlanMyDay(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.DayPlan, error)
 	TickEntry(ctx context.Context, entryID, userID uuid.UUID, itemID *uuid.UUID) (dayplan.Entry, error)
 	UntickEntry(ctx context.Context, entryID, userID uuid.UUID) error
+	SkipDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) (dayplan.Entry, error)
 	SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error
 	SetDayPlanSettings(ctx context.Context, planID, userID uuid.UUID, dailyMinutes *int) (dayplan.Settings, error)
 	SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (dayplan.Settings, error)
@@ -42,6 +45,9 @@ type DayPlanService interface {
 	AddCustomDayPlanEntry(ctx context.Context, planID, userID uuid.UUID, date string, itemID uuid.UUID) (dayplan.CustomDayPlan, error)
 	RemoveCustomDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error
 	ListPickableItems(ctx context.Context, planID, userID uuid.UUID, q string) ([]dayplan.PickableItem, error)
+	OrderCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.OrderOutcome, dayplan.CustomDayPlan, error)
+
+	SetFocusStyle(ctx context.Context, userID uuid.UUID, style dayplan.FocusStyle) (dayplan.FocusStyle, error)
 }
 
 // NoteSummaryService writes a note's summary on request and returns it
@@ -183,6 +189,23 @@ func (h *Handler) UntickDayPlanEntry(ctx context.Context, req *pb.UntickDayPlanE
 	return &pb.UntickDayPlanEntryResponse{}, nil
 }
 
+// SkipDayPlanEntry serves FS-BQ6GA's Skip for now (R16, R18): the entry
+// comes back as served, skipped_at set. An entry that is not the caller's
+// current one, and a plan the caller cannot reach, are NotFound; the date
+// rule is the day plan's.
+func (h *Handler) SkipDayPlanEntry(ctx context.Context, req *pb.SkipDayPlanEntryRequest) (*pb.SkipDayPlanEntryResponse, error) {
+	const op = "insights: skip day plan entry"
+	entryID, userID, err := parseEntryIDs(req.GetEntryId(), req.GetUserId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	e, err := h.dayPlans.SkipDayPlanEntry(ctx, entryID, userID)
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, dayPlanStatus(err))
+	}
+	return &pb.SkipDayPlanEntryResponse{Entry: toPBEntry(e)}, nil
+}
+
 // SetItemRevisions serves FS-02JBZ's revisions switch (R47, R48). A plan the
 // caller cannot access and an item not in the plan are both NotFound.
 func (h *Handler) SetItemRevisions(ctx context.Context, req *pb.SetItemRevisionsRequest) (*pb.SetItemRevisionsResponse, error) {
@@ -239,6 +262,22 @@ func (h *Handler) SetDayPlanReset(ctx context.Context, req *pb.SetDayPlanResetRe
 	return &pb.SetDayPlanResetResponse{Settings: toPBSettings(saved)}, nil
 }
 
+// SetFocusStyle serves FS-BQ6GA's focus style (R24): the caller's one style
+// for every plan, saved with no plan and returned as stored. A style outside
+// the four is InvalidArgument.
+func (h *Handler) SetFocusStyle(ctx context.Context, req *pb.SetFocusStyleRequest) (*pb.SetFocusStyleResponse, error) {
+	const op = "insights: set focus style"
+	userID, err := uuid.Parse(req.GetUserId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, badUUID("user_id", req.GetUserId()))
+	}
+	saved, err := h.dayPlans.SetFocusStyle(ctx, userID, dayplan.FocusStyle(req.GetFocusStyle()))
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	return &pb.SetFocusStyleResponse{FocusStyle: string(saved)}, nil
+}
+
 // GetCustomDayPlan serves FS-QVWTD's read of the caller's custom day plan
 // (R14): planned with its entries, or not_planned. It never generates.
 func (h *Handler) GetCustomDayPlan(ctx context.Context, req *pb.GetCustomDayPlanRequest) (*pb.GetCustomDayPlanResponse, error) {
@@ -284,6 +323,23 @@ func (h *Handler) RemoveCustomDayPlanEntry(ctx context.Context, req *pb.RemoveCu
 		return nil, commongrpc.Fail(ctx, op, customDayPlanStatus(err))
 	}
 	return &pb.RemoveCustomDayPlanEntryResponse{}, nil
+}
+
+// OrderCustomDayPlan serves FS-BQ6GA's Order my day (R1-R13): the outcome,
+// ordered or kept, and the custom plan as the key then serves it. A failed
+// generation is a kept outcome, never an error, so LLM_BUDGET_EXHAUSTED is
+// never answered here (R9).
+func (h *Handler) OrderCustomDayPlan(ctx context.Context, req *pb.OrderCustomDayPlanRequest) (*pb.OrderCustomDayPlanResponse, error) {
+	const op = "insights: order custom day plan"
+	planID, userID, err := parseIDs(req.GetPlanId(), req.GetUserId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	outcome, p, err := h.dayPlans.OrderCustomDayPlan(ctx, planID, userID, req.GetDate())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, orderStatus(err))
+	}
+	return &pb.OrderCustomDayPlanResponse{Outcome: string(outcome), Plan: toPBCustomDayPlan(p)}, nil
 }
 
 // ListDayPlanCandidates serves FS-QVWTD's pickable items (R17); an unset q
@@ -387,6 +443,16 @@ func customDayPlanStatus(err error) error {
 	}
 }
 
+// orderStatus gives Order my day's refusals their wire form: the key's
+// orders spent is ResourceExhausted with DAY_PLAN_ORDER_LIMIT (FS-BQ6GA R13,
+// 429 at the gateway); the rest are a custom day plan's.
+func orderStatus(err error) error {
+	if errors.Is(err, dayplan.ErrOrderLimitReached) {
+		return commongrpc.WithCode(codes.ResourceExhausted, errcode.DayPlanOrderLimit, err.Error())
+	}
+	return customDayPlanStatus(err)
+}
+
 // generationStatus gives the legacy generators' budget refusal its wire form:
 // ResourceExhausted with LLM_BUDGET_EXHAUSTED as ErrorInfo, which the gateway
 // maps to 429 (FS-02JBZ R33). Anything else goes to the shared mapper as is.
@@ -443,13 +509,15 @@ func toPBDayPlan(p dayplan.DayPlan) *pb.DayPlan {
 	return out
 }
 
-// toPBCustomDayPlan maps a custom day plan; entries are never nil.
+// toPBCustomDayPlan maps a custom day plan; entries are never nil, and
+// orders_remaining is always filled (FS-BQ6GA R14).
 func toPBCustomDayPlan(p dayplan.CustomDayPlan) *pb.CustomDayPlan {
 	out := &pb.CustomDayPlan{
-		PlanId:  p.Key.PlanID.String(),
-		Date:    p.Key.Date.Format(guided.DateLayout),
-		Status:  dayPlanNotPlanned,
-		Entries: make([]*pb.DayPlanEntry, 0, len(p.Entries)),
+		PlanId:          p.Key.PlanID.String(),
+		Date:            p.Key.Date.Format(guided.DateLayout),
+		Status:          dayPlanNotPlanned,
+		Entries:         make([]*pb.DayPlanEntry, 0, len(p.Entries)),
+		OrdersRemaining: int32(p.OrdersRemaining),
 	}
 	if p.Planned {
 		out.Status = dayPlanPlanned
@@ -461,10 +529,12 @@ func toPBCustomDayPlan(p dayplan.CustomDayPlan) *pb.CustomDayPlan {
 }
 
 // toPBSettings maps a day plan setting; unset daily minutes stay unset, and
-// the reset, keep included, is always filled (FS-KK5FT R29, §Change R60).
+// the reset, keep included, and the focus style are always filled (FS-KK5FT
+// R29, §Change R60, FS-BQ6GA R25).
 func toPBSettings(s dayplan.Settings) *pb.DayPlanSettings {
 	out := &pb.DayPlanSettings{
 		Asked: s.Asked, ResetEnabled: s.Reset.Enabled, ResetHour: int32(s.Reset.Hour), ResetKeepTodos: s.Reset.Keep,
+		FocusStyle: string(s.FocusStyle),
 	}
 	if s.DailyMinutes != nil {
 		m := int32(*s.DailyMinutes)
@@ -473,6 +543,8 @@ func toPBSettings(s dayplan.Settings) *pb.DayPlanSettings {
 	return out
 }
 
+// toPBEntry maps an entry; skipped_at is set iff the entry was skipped
+// (FS-BQ6GA R17).
 func toPBEntry(e dayplan.Entry) *pb.DayPlanEntry {
 	out := &pb.DayPlanEntry{Id: e.ID.String(), Kind: string(e.Kind), Text: e.Text, Reason: e.Reason, Ticked: e.Ticked}
 	if e.ItemID != nil {
@@ -494,6 +566,9 @@ func toPBEntry(e dayplan.Entry) *pb.DayPlanEntry {
 	if e.RevisionsEnabled != nil {
 		enabled := *e.RevisionsEnabled
 		out.RevisionsEnabled = &enabled
+	}
+	if e.SkippedAt != nil {
+		out.SkippedAt = timestamppb.New(*e.SkippedAt)
 	}
 	return out
 }

@@ -2,6 +2,7 @@ package dayplan
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 
@@ -410,5 +411,53 @@ func TestCarryRepositoryIntegration_ConcurrentCarriesOfBothKindsBothSucceed(t *t
 		if ticks := ticksOn(t, db, key); len(ticks) != 2 || !ticks[0].Carried || !ticks[1].Carried {
 			t.Fatalf("round %d: ticks = %+v; want each shared tick carried once", round, ticks)
 		}
+	}
+}
+
+// FS-BQ6GA R22, K1: a carry or keep copy of either kind never copies
+// skipped_at; the source's skips stay where they are.
+func TestCarryRepositoryIntegration_CopiesStartUnskipped(t *testing.T) {
+	db := openCarryDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	for name, ticks := range map[string]bool{"carry": true, "keep": false} {
+		t.Run(name, func(t *testing.T) {
+			key := testKey(t, db)
+			src := before(key, 1)
+			p := savedPlan(t, repo, src, "Graphs")
+			c, err := repo.AddCustomEntry(ctx, src, customEntry(uuid.New(), "Groceries"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for draw, e := range map[uuid.UUID]uuid.UUID{p.DrawID: p.Groups[0].Entries[0].ID, c.DrawID: c.Entries[0].ID} {
+				if _, ok, err := repo.SkipEntry(ctx, src, draw, e); err != nil || !ok {
+					t.Fatalf("skip %s: %v %v", e, ok, err)
+				}
+			}
+
+			for _, kind := range []Kind{KindGenerated, KindCustom} {
+				if carried, err := repo.CarryForward(ctx, key, kind, ticks); err != nil || !carried {
+					t.Fatalf("CarryForward %s: %v %v", kind, carried, err)
+				}
+			}
+
+			g, _, _ := repo.Find(ctx, key)
+			mine, _, _ := repo.FindCustom(ctx, key)
+			entries := slices.Clone(mine.Entries)
+			for _, grp := range g.Groups {
+				entries = append(entries, grp.Entries...)
+			}
+			if len(entries) != 4 {
+				t.Fatalf("copies = %+v, want the 3 generated and the 1 custom entry", entries)
+			}
+			for _, e := range entries {
+				if e.SkippedAt != nil {
+					t.Fatalf("copied entry %+v is skipped, want every copy unskipped", e)
+				}
+			}
+			if skippedAt(t, db, p.Groups[0].Entries[0].ID) == nil || skippedAt(t, db, c.Entries[0].ID) == nil {
+				t.Fatal("the source's skips were lost")
+			}
+		})
 	}
 }
