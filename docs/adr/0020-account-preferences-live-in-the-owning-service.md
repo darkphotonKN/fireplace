@@ -6,6 +6,8 @@ Scope: root. Governs where every per-user, every-plan preference is stored, and 
 the account" means for any feature that asks for it. Settings keyed by (plan, user) and on-device
 view choices are named here only to draw the line; their homes don't change.
 Realized by: FS-BQ6GA (day plan focus: the focus style, C6 and R23–R25; answers its open item O1)
+Clarified by: **ADR-0021** — rule 2, when no backend service reads the preference (it lives in
+api-gateway, in its own table keyed by user id).
 Related: ADR-0001 (the verified identity that keys a preference; metadata once the interceptor
 lands), ADR-0009 (the gateway / plan / insights split this keeps domain knowledge inside),
 ADR-0015 (the owning service answers questions about its own data; callers don't keep a copy)
