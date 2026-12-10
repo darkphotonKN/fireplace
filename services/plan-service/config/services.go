@@ -11,6 +11,7 @@ import (
 	"github.com/darkphotonKN/fireplace/common/discovery"
 	commonworker "github.com/darkphotonKN/fireplace/common/worker"
 	"github.com/darkphotonKN/fireplace/services/plan-service/internal/checklistitem"
+	"github.com/darkphotonKN/fireplace/services/plan-service/internal/drawing"
 	"github.com/darkphotonKN/fireplace/services/plan-service/internal/notecomment"
 	"github.com/darkphotonKN/fireplace/services/plan-service/internal/outbox"
 	"github.com/darkphotonKN/fireplace/services/plan-service/internal/plan"
@@ -41,6 +42,10 @@ func SetupServices(workerCtx context.Context, db *sqlx.DB, amqpChannel *amqp.Cha
 	commentRepo := notecomment.NewRepository(db)
 	comments := notecomment.NewHandler(notecomment.NewService(commentRepo))
 
+	// --- drawings (FS-KP5R3), served on ChecklistService beside items ---
+	drawingRepo := drawing.NewRepository(db)
+	drawings := drawing.NewHandler(drawing.NewService(drawingRepo))
+
 	// setup publish worker
 	worker := commonworker.NewPublishWorker(outboxService, publisher, db, time.Minute*2)
 
@@ -66,23 +71,26 @@ func SetupServices(workerCtx context.Context, db *sqlx.DB, amqpChannel *amqp.Cha
 
 	grpcServer := grpc.NewServer()
 	pb.RegisterPlanServiceServer(grpcServer, planHandler)
-	pb.RegisterChecklistServiceServer(grpcServer, checklistServer{checklistHandler, comments})
+	pb.RegisterChecklistServiceServer(grpcServer, checklistServer{checklistHandler, comments, drawings})
 
 	slog.Info("plan-service initialized successfully")
 	return grpcServer
 }
 
 // checklistServer is ChecklistService: item RPCs from checklistitem, comment
-// RPCs from notecomment. checklistitem's handler embeds the Unimplemented
-// server and notecomment's does not, so each comment method resolves to
-// notecomment's (the shallower one) and nothing else is ambiguous.
+// RPCs from notecomment, drawing RPCs from drawing. checklistitem's handler
+// embeds the Unimplemented server and the other two do not, so each comment
+// and drawing method resolves to its own package's (the shallower one) and
+// nothing else is ambiguous.
 type checklistServer struct {
 	*itemHandler
 	*commentHandler
+	*drawingHandler
 }
 
-// Aliases give the two embedded handlers distinct field names.
+// Aliases give the embedded handlers distinct field names.
 type (
 	itemHandler    = checklistitem.Handler
 	commentHandler = notecomment.Handler
+	drawingHandler = drawing.Handler
 )

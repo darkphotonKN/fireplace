@@ -134,6 +134,45 @@ const (
 	// current, so nothing was written; read again and retry (FS-7VZMC R22,
 	// R26). Named generically so the next optimistic write can reuse it.
 	// Decided by the gateway for the plan scratchpad, which attaches it
-	// through apierr.Conflict.
+	// through apierr.Conflict, and by plan-service for a drawing save
+	// (FS-KP5R3 R40), sent as an ErrorInfo detail on Aborted.
 	VersionConflict Code = "VERSION_CONFLICT"
+
+	// DrawingTooLarge (413): a drawing save body is over the 2 MiB cap, or a
+	// board copy's body over its 1 MiB limit, so nothing was read or written
+	// (FS-KP5R3 R10, R63). Decided by the gateway before
+	// any downstream call: the operation raises its body limit through
+	// apierr.LimitBody, which makes huma's own 413 carry this code.
+	DrawingTooLarge Code = "DRAWING_TOO_LARGE"
+
+	// DrawingCopyChanged (409): updating the board's linked copy was refused
+	// because the copy was edited in its plan since the board last wrote it,
+	// so nothing was written; save a new copy instead (FS-KP5R3 R31, G2).
+	// Decided by the gateway when plan-service refuses the copy's version
+	// (Aborted), attached through apierr.Conflict.
+	DrawingCopyChanged Code = "DRAWING_COPY_CHANGED"
+
+	// DrawingCopyGone (409): the board has no linked copy to update, or it is
+	// deleted, archived, no longer a drawing, its plan is deleted, or the
+	// caller no longer owns or belongs to that plan, so nothing was written;
+	// save a new copy instead (FS-KP5R3 R31, R34, G4). Decided by the gateway,
+	// attached through apierr.Conflict.
+	DrawingCopyGone Code = "DRAWING_COPY_GONE"
+
+	// DrawingCopyUnlinked (503): the copy was written in the plan (a new copy
+	// created, or the linked copy updated), but the board's link wasn't
+	// written or advanced, so the copy stands and the board keeps its old link
+	// (FS-KP5R3 R33, R63, D21). The problem carries `copy` = {planId, itemId},
+	// naming that copy. Decided by the gateway, attached through
+	// apierr.Unlinked. A plain SERVICE_UNAVAILABLE from the copy operations
+	// means nothing was written.
+	DrawingCopyUnlinked Code = "DRAWING_COPY_UNLINKED"
+
+	// ItemIsADrawing (400): the item write is one a drawing never takes, so
+	// nothing was written (FS-KP5R3 R43, charter default D12): marking it
+	// done, nesting it or nesting an item under it, changing its type, dating
+	// it, or duplicating it. Renaming, archiving, reordering and deleting a
+	// drawing are not refused. Decided by plan-service and sent as an
+	// ErrorInfo detail on FailedPrecondition.
+	ItemIsADrawing Code = "ITEM_IS_A_DRAWING"
 )

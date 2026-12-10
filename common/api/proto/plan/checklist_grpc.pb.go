@@ -38,6 +38,10 @@ const (
 	ChecklistService_GetNoteComment_FullMethodName        = "/plan.ChecklistService/GetNoteComment"
 	ChecklistService_UpdateNoteComment_FullMethodName     = "/plan.ChecklistService/UpdateNoteComment"
 	ChecklistService_DeleteNoteComment_FullMethodName     = "/plan.ChecklistService/DeleteNoteComment"
+	ChecklistService_CreateDrawing_FullMethodName         = "/plan.ChecklistService/CreateDrawing"
+	ChecklistService_GetDrawing_FullMethodName            = "/plan.ChecklistService/GetDrawing"
+	ChecklistService_SaveDrawing_FullMethodName           = "/plan.ChecklistService/SaveDrawing"
+	ChecklistService_GetDrawingThumbnail_FullMethodName   = "/plan.ChecklistService/GetDrawingThumbnail"
 )
 
 // ChecklistServiceClient is the client API for ChecklistService service.
@@ -99,6 +103,31 @@ type ChecklistServiceClient interface {
 	// neither its author nor the plan's owner is PermissionDenied (R19
 	// backstop). Scope refusals are GetNoteComment's.
 	DeleteNoteComment(ctx context.Context, in *DeleteNoteCommentRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// CreateDrawing makes a drawing item and its document in one transaction
+	// (FS-KP5R3 R38): a top-level, long-term, undone item of type drawing,
+	// placed last in plan_id (after its top-level long-term items), with the
+	// document stored beside it at version 1. The title is trimmed and must
+	// then be 1-200 characters; the document must be at most 2 MiB; the
+	// thumbnail must start with the signature of thumbnail_type (image/webp or
+	// image/png) and be at most 100 KiB (R10, R42). Any of those is
+	// InvalidArgument. A missing plan is NotFound. Who may create is the
+	// gateway's decision (ADR-0015).
+	CreateDrawing(ctx context.Context, in *CreateDrawingRequest, opts ...grpc.CallOption) (*CreateDrawingResponse, error)
+	// GetDrawing reads a drawing's document, unchanged, with its version
+	// (R39). An item that is missing, in another plan than plan_id, archived,
+	// or not a drawing is NotFound.
+	GetDrawing(ctx context.Context, in *GetDrawingRequest, opts ...grpc.CallOption) (*GetDrawingResponse, error)
+	// SaveDrawing replaces a drawing's document and thumbnail when its stored
+	// version is expected_version, as one compare-and-write, and bumps the
+	// item's updated_at in the same transaction (R40, R12). Any other version
+	// writes nothing and is Aborted with ErrorInfo reason VERSION_CONFLICT. The
+	// same document bytes at the current version write nothing and answer the
+	// current state (R13). NotFound as GetDrawing; InvalidArgument as
+	// CreateDrawing's document and thumbnail rules.
+	SaveDrawing(ctx context.Context, in *SaveDrawingRequest, opts ...grpc.CallOption) (*SaveDrawingResponse, error)
+	// GetDrawingThumbnail reads a drawing's thumbnail alone, so a grid of
+	// drawings never loads a document (R41). NotFound as GetDrawing.
+	GetDrawingThumbnail(ctx context.Context, in *GetDrawingThumbnailRequest, opts ...grpc.CallOption) (*GetDrawingThumbnailResponse, error)
 }
 
 type checklistServiceClient struct {
@@ -289,6 +318,46 @@ func (c *checklistServiceClient) DeleteNoteComment(ctx context.Context, in *Dele
 	return out, nil
 }
 
+func (c *checklistServiceClient) CreateDrawing(ctx context.Context, in *CreateDrawingRequest, opts ...grpc.CallOption) (*CreateDrawingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateDrawingResponse)
+	err := c.cc.Invoke(ctx, ChecklistService_CreateDrawing_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *checklistServiceClient) GetDrawing(ctx context.Context, in *GetDrawingRequest, opts ...grpc.CallOption) (*GetDrawingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetDrawingResponse)
+	err := c.cc.Invoke(ctx, ChecklistService_GetDrawing_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *checklistServiceClient) SaveDrawing(ctx context.Context, in *SaveDrawingRequest, opts ...grpc.CallOption) (*SaveDrawingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SaveDrawingResponse)
+	err := c.cc.Invoke(ctx, ChecklistService_SaveDrawing_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *checklistServiceClient) GetDrawingThumbnail(ctx context.Context, in *GetDrawingThumbnailRequest, opts ...grpc.CallOption) (*GetDrawingThumbnailResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetDrawingThumbnailResponse)
+	err := c.cc.Invoke(ctx, ChecklistService_GetDrawingThumbnail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ChecklistServiceServer is the server API for ChecklistService service.
 // All implementations must embed UnimplementedChecklistServiceServer
 // for forward compatibility.
@@ -348,6 +417,31 @@ type ChecklistServiceServer interface {
 	// neither its author nor the plan's owner is PermissionDenied (R19
 	// backstop). Scope refusals are GetNoteComment's.
 	DeleteNoteComment(context.Context, *DeleteNoteCommentRequest) (*emptypb.Empty, error)
+	// CreateDrawing makes a drawing item and its document in one transaction
+	// (FS-KP5R3 R38): a top-level, long-term, undone item of type drawing,
+	// placed last in plan_id (after its top-level long-term items), with the
+	// document stored beside it at version 1. The title is trimmed and must
+	// then be 1-200 characters; the document must be at most 2 MiB; the
+	// thumbnail must start with the signature of thumbnail_type (image/webp or
+	// image/png) and be at most 100 KiB (R10, R42). Any of those is
+	// InvalidArgument. A missing plan is NotFound. Who may create is the
+	// gateway's decision (ADR-0015).
+	CreateDrawing(context.Context, *CreateDrawingRequest) (*CreateDrawingResponse, error)
+	// GetDrawing reads a drawing's document, unchanged, with its version
+	// (R39). An item that is missing, in another plan than plan_id, archived,
+	// or not a drawing is NotFound.
+	GetDrawing(context.Context, *GetDrawingRequest) (*GetDrawingResponse, error)
+	// SaveDrawing replaces a drawing's document and thumbnail when its stored
+	// version is expected_version, as one compare-and-write, and bumps the
+	// item's updated_at in the same transaction (R40, R12). Any other version
+	// writes nothing and is Aborted with ErrorInfo reason VERSION_CONFLICT. The
+	// same document bytes at the current version write nothing and answer the
+	// current state (R13). NotFound as GetDrawing; InvalidArgument as
+	// CreateDrawing's document and thumbnail rules.
+	SaveDrawing(context.Context, *SaveDrawingRequest) (*SaveDrawingResponse, error)
+	// GetDrawingThumbnail reads a drawing's thumbnail alone, so a grid of
+	// drawings never loads a document (R41). NotFound as GetDrawing.
+	GetDrawingThumbnail(context.Context, *GetDrawingThumbnailRequest) (*GetDrawingThumbnailResponse, error)
 	mustEmbedUnimplementedChecklistServiceServer()
 }
 
@@ -411,6 +505,18 @@ func (UnimplementedChecklistServiceServer) UpdateNoteComment(context.Context, *U
 }
 func (UnimplementedChecklistServiceServer) DeleteNoteComment(context.Context, *DeleteNoteCommentRequest) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteNoteComment not implemented")
+}
+func (UnimplementedChecklistServiceServer) CreateDrawing(context.Context, *CreateDrawingRequest) (*CreateDrawingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateDrawing not implemented")
+}
+func (UnimplementedChecklistServiceServer) GetDrawing(context.Context, *GetDrawingRequest) (*GetDrawingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetDrawing not implemented")
+}
+func (UnimplementedChecklistServiceServer) SaveDrawing(context.Context, *SaveDrawingRequest) (*SaveDrawingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SaveDrawing not implemented")
+}
+func (UnimplementedChecklistServiceServer) GetDrawingThumbnail(context.Context, *GetDrawingThumbnailRequest) (*GetDrawingThumbnailResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetDrawingThumbnail not implemented")
 }
 func (UnimplementedChecklistServiceServer) mustEmbedUnimplementedChecklistServiceServer() {}
 func (UnimplementedChecklistServiceServer) testEmbeddedByValue()                          {}
@@ -757,6 +863,78 @@ func _ChecklistService_DeleteNoteComment_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ChecklistService_CreateDrawing_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateDrawingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChecklistServiceServer).CreateDrawing(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChecklistService_CreateDrawing_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChecklistServiceServer).CreateDrawing(ctx, req.(*CreateDrawingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ChecklistService_GetDrawing_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDrawingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChecklistServiceServer).GetDrawing(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChecklistService_GetDrawing_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChecklistServiceServer).GetDrawing(ctx, req.(*GetDrawingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ChecklistService_SaveDrawing_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveDrawingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChecklistServiceServer).SaveDrawing(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChecklistService_SaveDrawing_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChecklistServiceServer).SaveDrawing(ctx, req.(*SaveDrawingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ChecklistService_GetDrawingThumbnail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDrawingThumbnailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChecklistServiceServer).GetDrawingThumbnail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChecklistService_GetDrawingThumbnail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChecklistServiceServer).GetDrawingThumbnail(ctx, req.(*GetDrawingThumbnailRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ChecklistService_ServiceDesc is the grpc.ServiceDesc for ChecklistService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -835,6 +1013,22 @@ var ChecklistService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteNoteComment",
 			Handler:    _ChecklistService_DeleteNoteComment_Handler,
+		},
+		{
+			MethodName: "CreateDrawing",
+			Handler:    _ChecklistService_CreateDrawing_Handler,
+		},
+		{
+			MethodName: "GetDrawing",
+			Handler:    _ChecklistService_GetDrawing_Handler,
+		},
+		{
+			MethodName: "SaveDrawing",
+			Handler:    _ChecklistService_SaveDrawing_Handler,
+		},
+		{
+			MethodName: "GetDrawingThumbnail",
+			Handler:    _ChecklistService_GetDrawingThumbnail_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
