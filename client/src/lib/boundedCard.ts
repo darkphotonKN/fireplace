@@ -6,6 +6,8 @@
  * The rule lives here, pure, so the card only renders what it is handed.
  */
 
+import { isTask } from './milestones';
+
 /**
  * Whether milestone cards are bounded at all (R49). Off, every card renders
  * exactly as it did before bounding: a code constant, kept one flip away.
@@ -40,7 +42,7 @@ export interface CardFit<T> {
 }
 
 /** A done row is a task step marked done; a note is never done (R64). */
-const isDone = (row: BoundedRow) => (row.type ?? 'task') !== 'note' && row.done;
+const isDone = (row: BoundedRow) => isTask(row) && row.done;
 
 /**
  * A card's rows, in plan order, fitted to the budget.

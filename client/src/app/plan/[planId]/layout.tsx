@@ -18,6 +18,31 @@ import PlanSettingsMenu from "@/components/PlanSettingsMenu";
 import { ApiError } from "@/api/client";
 import { recordLastOpenedPlan } from "@/lib/lastOpenedPlan";
 import Link from "next/link";
+import { isPlanDrawingPath } from "@/drawing/routes";
+
+/**
+ * The plan's routes. A plan drawing shows full screen, over none of the plan's
+ * blocks (FS-KP5R3 R51): arriving at one mounts no block, so none fetches.
+ * Blocks already shown stay mounted, hidden, while a drawing is open, so going
+ * back to the plan refetches none of them (R3), as for a milestone or a note.
+ */
+export default function PlanLayout({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const onDrawing = isPlanDrawingPath(pathname);
+  const [blocksShown, setBlocksShown] = useState(!onDrawing);
+  if (!onDrawing && !blocksShown) setBlocksShown(true);
+
+  return (
+    <>
+      {onDrawing && children}
+      {blocksShown && (
+        <div hidden={onDrawing}>
+          <PlanBlocks>{onDrawing ? null : children}</PlanBlocks>
+        </div>
+      )}
+    </>
+  );
+}
 
 /**
  * Everything on a plan's page but its middle card (FS-043WP R2, G1, as
@@ -30,7 +55,7 @@ import Link from "next/link";
  * so moving between them swaps only the middle; nothing here refetches or
  * remounts (R3).
  */
-export default function PlanLayout({ children }: { children: ReactNode }) {
+function PlanBlocks({ children }: { children: ReactNode }) {
   const { planId } = useParams<{ planId: string }>();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [isLoading, setIsLoading] = useState(false);

@@ -1,5 +1,9 @@
 import type { ChecklistItem } from "@/api/checklists";
-import { readMilestones, type MilestoneReading } from "@/lib/milestones";
+import {
+  isTask,
+  readMilestones,
+  type MilestoneReading,
+} from "@/lib/milestones";
 
 /**
  * How far home looks (ADR-0013).
@@ -65,7 +69,7 @@ export function progressOf(
 ): Progress {
   const live = asOfThisVisit(items, tickedIds)
     .filter((item) => !item.archived)
-    .filter((item) => (item.type ?? "task") === "task");
+    .filter(isTask);
   return {
     done: live.filter((item) => item.done).length,
     total: live.length,

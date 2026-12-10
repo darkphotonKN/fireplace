@@ -43,7 +43,20 @@ export interface MilestoneReading {
   total: number;
 }
 
-const isTask = (item: MilestoneSourceItem) => (item.type ?? 'task') === 'task';
+/**
+ * Only a task is work: it ticks, counts toward progress and can be a
+ * milestone. A note is not, nor is a drawing (FS-KP5R3 R55, R56). An item
+ * with no type is a task, as every item was before types existed.
+ *
+ * The one statement of the rule; every reading asks here rather than
+ * restating it. Structural, so any item shape with a `type` fits.
+ */
+export const isTask = (item: { type?: string | null }): boolean =>
+  (item.type ?? 'task') === 'task';
+
+/** A note: plain text, never done, never counted (R55). */
+export const isNote = (item: { type?: string | null }): boolean =>
+  item.type === 'note';
 
 // Archived work is out of the plan (C9), whatever level it sits at.
 const isLive = (item: MilestoneSourceItem) => !item.archived;

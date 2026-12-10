@@ -28,6 +28,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isNote } from '@/lib/milestones';
 import { parseDateOnly, toDateOnly } from '@/lib/itemDates';
 import { placePanel, type PanelPlacement } from '@/lib/panelPlacement';
 import { itemName } from '@/lib/noteText';
@@ -108,19 +109,25 @@ const menuHeightGuess = (rows: number) => rows * MENU_ROW_HEIGHT + MENU_CHROME;
 export default function ItemActions({
   item,
   onEdit,
-  onToggleType,
   onArchive,
   onDelete,
-  onSetDates,
-  onIndent,
-  onOutdent,
   onMoveUp,
   onMoveDown,
-  onOpen,
-  onDuplicate,
   triggerClassName,
   ref,
+  ...offered
 }: ItemActionsProps) {
+  // A drawing is never dated, converted, nested, duplicated or opened from
+  // here, whatever the caller hands over: its menu is Rename, Move up, Move
+  // down, Archive and Delete (FS-KP5R3 R58, G17, D12).
+  const {
+    onSetDates,
+    onToggleType,
+    onIndent,
+    onOutdent,
+    onOpen,
+    onDuplicate,
+  }: Partial<typeof offered> = item.type === 'drawing' ? {} : offered;
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [range, setRange] = useState<[Date | null, Date | null]>([null, null]);
@@ -128,7 +135,7 @@ export default function ItemActions({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  const isNote = (item.type ?? 'task') === 'note';
+  const note = isNote(item);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -382,12 +389,12 @@ export default function ItemActions({
                     className={rowClass}
                     onClick={run(onToggleType)}
                   >
-                    {isNote ? (
+                    {note ? (
                       <CheckSquare aria-hidden strokeWidth={1.75} className="h-4 w-4" />
                     ) : (
                       <FileText aria-hidden strokeWidth={1.75} className="h-4 w-4" />
                     )}
-                    {isNote ? 'Make a task' : 'Make a note'}
+                    {note ? 'Make a task' : 'Make a note'}
                   </button>
                 )}
                 {(onIndent || onOutdent) && (

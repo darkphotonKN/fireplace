@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   GET: vi.fn(),
   POST: vi.fn(),
   PATCH: vi.fn(),
+  PUT: vi.fn(),
   DELETE: vi.fn(),
 }));
 
@@ -39,10 +40,12 @@ import {
   archiveChecklistItem,
   deleteChecklistItem,
 } from './checklists';
+import { savePlanDrawing } from './drawings';
+import { createBoardCopy, updateBoardCopy } from './board';
 
 const succeed = () => {
   const ok = { data: [], error: undefined, response: { status: 200 } };
-  for (const verb of [api.GET, api.POST, api.PATCH, api.DELETE]) {
+  for (const verb of [api.GET, api.POST, api.PATCH, api.PUT, api.DELETE]) {
     verb.mockResolvedValue(ok);
   }
 };
@@ -53,7 +56,7 @@ const reject = () => {
     error: { code: 'VALIDATION_FAILED' },
     response: { status: 422 },
   };
-  for (const verb of [api.GET, api.POST, api.PATCH, api.DELETE]) {
+  for (const verb of [api.GET, api.POST, api.PATCH, api.PUT, api.DELETE]) {
     verb.mockResolvedValue(failed);
   }
 };
@@ -65,7 +68,7 @@ const reject = () => {
  * the stamp has to stay unwritten on both (R14).
  */
 const crash = () => {
-  for (const verb of [api.GET, api.POST, api.PATCH, api.DELETE]) {
+  for (const verb of [api.GET, api.POST, api.PATCH, api.PUT, api.DELETE]) {
     verb.mockRejectedValue(new TypeError('Failed to fetch'));
   }
 };
@@ -86,7 +89,25 @@ const mutations: [string, () => Promise<unknown>][] = [
   ['duplicateChecklistItem', () => duplicateChecklistItem('plan-1', 'item-1')],
   ['archiveChecklistItem', () => archiveChecklistItem('plan-1', 'item-1', true)],
   ['deleteChecklistItem', () => deleteChecklistItem('plan-1', 'item-1')],
+  [
+    'savePlanDrawing',
+    () => savePlanDrawing('plan-1', 'item-1', { document: { version: 3, shapes: [] }, version: 1, thumbnail: 'UklGRg==' }),
+  ],
+  [
+    'createBoardCopy',
+    () => createBoardCopy({ planId: 'plan-1', title: 't', boardVersion: 1, thumbnail: 'UklGRg==' }),
+  ],
+  ['updateBoardCopy', () => updateBoardCopy({ boardVersion: 1, thumbnail: 'UklGRg==' })],
 ];
+
+/** The answer a copy call gets for its own failures (FS-KP5R3 R33, D21). */
+const answer = (code: string, status: number, extra: object = {}) => {
+  const failed = { data: undefined, error: { code, ...extra }, response: { status } };
+  for (const verb of [api.POST, api.PUT]) verb.mockResolvedValue(failed);
+};
+
+/** The copy calls: an item may be written even when the call fails (R33). */
+const copies = mutations.filter(([name]) => name === 'createBoardCopy' || name === 'updateBoardCopy');
 
 const reads: [string, () => Promise<unknown>][] = [
   ['listPlans', () => listPlans()],
@@ -120,6 +141,23 @@ describe('the touched-today stamp in the API layer', () => {
       expect(wasTouchedToday()).toBe(false);
     },
   );
+
+  it.each(copies)(
+    'should record a touch when %s wrote the copy but not the link (DRAWING_COPY_UNLINKED)',
+    async (_name, call) => {
+      answer('DRAWING_COPY_UNLINKED', 503, { copy: { planId: 'plan-1', itemId: 'item-9' } });
+
+      await expect(call()).rejects.toThrow();
+      expect(wasTouchedToday()).toBe(true);
+    },
+  );
+
+  it.each(copies)('should record nothing when %s wrote nothing (SERVICE_UNAVAILABLE)', async (_name, call) => {
+    answer('SERVICE_UNAVAILABLE', 503);
+
+    await expect(call()).rejects.toThrow();
+    expect(wasTouchedToday()).toBe(false);
+  });
 
   it.each([reads[0]])('should record nothing for %s — reading is not touching', async (_name, call) => {
     await call();

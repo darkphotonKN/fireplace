@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { parseSidebarState, SIDEBAR_HEAD_SCRIPT, subscribeSidebarState } from './sidebarState';
 
 /**
@@ -52,6 +52,33 @@ describe('the pre-paint head script (R5)', () => {
     expect(paintedState()).toBe('open');
   });
 
+  describe('on /board, which keeps the rail (FS-3YT0H R18)', () => {
+    afterEach(() => window.history.replaceState(null, '', '/'));
+
+    it.each([
+      ['/board', 'hidden'],
+      ['/', 'open'],
+    ])('should paint %s with sidebar=open as %s', (path, expected) => {
+      window.history.replaceState(null, '', path);
+      localStorage.setItem('sidebar', 'open');
+
+      runHeadScript();
+
+      expect(paintedState()).toBe(expected);
+    });
+
+    it('should paint the rail on /board without asking storage', () => {
+      window.history.replaceState(null, '', '/board');
+      const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('SecurityError');
+      });
+
+      runHeadScript();
+
+      expect(paintedState()).toBe('hidden');
+      expect(getItem).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('following other tabs (R7)', () => {
@@ -88,5 +115,17 @@ describe('following other tabs (R7)', () => {
     otherTabWrites('hidden');
     expect(second).toHaveBeenCalledTimes(1);
     expect(document.documentElement.getAttribute('data-sidebar')).toBe('open');
+  });
+
+  it('should keep the rail on /board when another tab opens the sidebar (FS-3YT0H R18)', () => {
+    window.history.replaceState(null, '', '/board');
+    document.documentElement.setAttribute('data-sidebar', 'hidden');
+    const unsubscribe = subscribeSidebarState(vi.fn());
+
+    otherTabWrites('open');
+
+    expect(document.documentElement.getAttribute('data-sidebar')).toBe('hidden');
+    unsubscribe();
+    window.history.replaceState(null, '', '/');
   });
 });

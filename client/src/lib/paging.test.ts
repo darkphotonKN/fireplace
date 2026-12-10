@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ChecklistItem } from '@/services/api';
 import type { ChecklistGroup } from './nesting';
-import { PAGE_SIZE, clampPage, pageCount, pageOfItem, pageSlice } from './paging';
+import { pagesOf } from './paging';
 
 const task = (id: string, parentId?: string): ChecklistItem => ({
   id,
@@ -23,57 +23,30 @@ const groups = (n: number, childCount = 0): ChecklistGroup[] =>
 
 const heads = (gs: ChecklistGroup[]) => gs.map((g) => g.item.id);
 
-describe('pageCount', () => {
-  it('should split 25 top-level items into two pages of twenty', () => {
-    expect(pageCount(25)).toBe(2);
+describe('pagesOf', () => {
+  // FS-KP5R3 G27: drawings ride on the page of the row they follow, and never count.
+  const counts = (r: string) => !r.startsWith('d');
+
+  it('should count only the rows that count, the rest riding on the page before them', () => {
+    expect(pagesOf(['a', 'b', 'd1', 'c', 'd2', 'd3', 'e'], 2, counts)).toEqual([
+      ['a', 'b', 'd1'],
+      ['c', 'd2', 'd3', 'e'],
+    ]);
   });
 
-  it('should keep exactly one page at the page size, and at zero', () => {
-    expect(pageCount(PAGE_SIZE)).toBe(1);
-    expect(pageCount(0)).toBe(1);
-  });
-});
-
-describe('clampPage', () => {
-  it('should pull a page past the end back to the last page', () => {
-    expect(clampPage(4, 25)).toBe(2);
+  it('should put riders before any counted row on page 1, and give one empty page for nothing', () => {
+    expect(pagesOf(['d0', 'a', 'b', 'c'], 2, counts)).toEqual([['d0', 'a', 'b'], ['c']]);
+    expect(pagesOf(['d0'], 2, counts)).toEqual([['d0']]);
+    expect(pagesOf([], 2, counts)).toEqual([[]]);
   });
 
-  it('should leave a page inside the range alone and floor below one', () => {
-    expect(clampPage(2, 45)).toBe(2);
-    expect(clampPage(0, 45)).toBe(1);
-  });
-});
-
-describe('pageSlice', () => {
-  it('should cut twenty top-level groups per page, the last page short', () => {
-    const all = groups(25);
-    expect(heads(pageSlice(all, 1))).toEqual(heads(all).slice(0, 20));
-    expect(heads(pageSlice(all, 2))).toEqual(heads(all).slice(20));
+  it('should count every row when told nothing', () => {
+    expect(pagesOf(['a', 'b', 'c'], 2)).toEqual([['a', 'b'], ['c']]);
   });
 
-  it('should never split a family, however many children it holds', () => {
-    // Twenty groups of eight children each: page 1 takes all twenty whole.
-    const page = pageSlice(groups(20, 8), 1);
-    expect(page).toHaveLength(20);
-    expect(page.every((g) => g.children.length === 8)).toBe(true);
-  });
-
-});
-
-describe('pageOfItem', () => {
-  it('should find the page of a top-level item', () => {
-    expect(pageOfItem(groups(45), 'g1')).toBe(1);
-    expect(pageOfItem(groups(45), 'g20')).toBe(1);
-    expect(pageOfItem(groups(45), 'g21')).toBe(2);
-    expect(pageOfItem(groups(45), 'g45')).toBe(3);
-  });
-
-  it("should find a child on its parent's page", () => {
-    expect(pageOfItem(groups(25, 2), 'g21c2')).toBe(2);
-  });
-
-  it('should give null for an id that is nowhere in the set', () => {
-    expect(pageOfItem(groups(25), 'nope')).toBeNull();
+  it('should cut twenty groups a page by default, never splitting a family', () => {
+    const pages = pagesOf(groups(25, 8));
+    expect(pages.map(heads)).toEqual([heads(groups(20)), heads(groups(25)).slice(20)]);
+    expect(pages.flat().every((g) => g.children.length === 8)).toBe(true);
   });
 });

@@ -4,18 +4,19 @@ import { ReactNode, useEffect } from "react";
 import Sidebar from "./Sidebar";
 import UserProfile from "./UserProfile";
 import Logo from "./Logo";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import AuthGuard from "./AuthGuard";
 import ThemeToggle from "./ThemeToggle";
 import HomeButton from "./HomeButton";
+import BoardButton from "./BoardButton";
 import { toast } from "@/components/ui/use-toast";
 import { getSidebarState } from "@/lib/sidebarState";
 import PlansDrawer, { PlansMenuButton, usePlansDrawer } from "./PlansDrawer";
 import { PlansListProvider } from "./PlansList";
-import { DOCKED_QUERY, FOCUS_RING } from "@/lib/chrome";
+import { DOCKED_QUERY } from "@/lib/chrome";
 import { cn } from "@/lib/utils";
+import { isPlanDrawingPath } from "@/drawing/routes";
 
 /** The tip's own flags; blocked storage reads as unset and drops writes (FS-S6WVY R8). */
 function readFlag(key: string): string | null {
@@ -44,6 +45,13 @@ export default function LayoutContent({ children }: LayoutContentProps) {
   const isHomePage = pathname === "/";
   const isAuthPage = pathname === "/auth";
   const isPlanPage = pathname.startsWith("/plan/");
+  // The Drawing board fills everything under the top bar and beside the
+  // sidebar: its main has no gutters and no centred column (FS-KP5R3 R19).
+  const isBoardPage = pathname === "/board";
+  // A plan drawing is full screen too, and covers the sidebar as well: no
+  // dock, no rail, no offset for them (FS-KP5R3 R51). The top bar stays.
+  const isPlanDrawingPage = isPlanDrawingPath(pathname);
+  const isFullBleed = isBoardPage || isPlanDrawingPage;
 
   // Sidebar hints for plan pages only (FS-KSJFR R46).
   //
@@ -66,7 +74,7 @@ export default function LayoutContent({ children }: LayoutContentProps) {
   // Same localStorage-gated behavior as before: first-timer toast once, then
   // a 24hr reminder — so dismissed hints don't re-appear.
   useEffect(() => {
-    if (!isPlanPage || !isAuthenticated) return;
+    if (!isPlanPage || isPlanDrawingPage || !isAuthenticated) return;
     if (getSidebarState() !== "hidden") return;
     if (!window.matchMedia(DOCKED_QUERY).matches) return;
 
@@ -103,7 +111,7 @@ export default function LayoutContent({ children }: LayoutContentProps) {
         position: "bottom-left",
       });
     }
-  }, [isPlanPage, isAuthenticated]);
+  }, [isPlanPage, isPlanDrawingPage, isAuthenticated]);
 
   // Below md the plans panel is a drawer, local to the page (FS-49CQ2 R3-R8).
   const drawer = usePlansDrawer();
@@ -122,7 +130,7 @@ export default function LayoutContent({ children }: LayoutContentProps) {
     <AuthGuard>
       {/* One plan list and filter for the dock and the drawer (FS-49CQ2 R4). */}
       <PlansListProvider>
-        <Sidebar />
+        {!isPlanDrawingPage && <Sidebar />}
         <PlansDrawer drawer={drawer} />
       </PlansListProvider>
 
@@ -148,15 +156,21 @@ export default function LayoutContent({ children }: LayoutContentProps) {
         <div className="flex h-full items-center justify-between gap-3 px-4 md:pl-2.5">
           <div className="flex shrink-0 items-center gap-2 text-2xl">
             <PlansMenuButton drawer={drawer} />
-            {/* Below sm the title is read, not shown: title plus four controls
-                don't fit 375px, and the logo still links home (R16). */}
-            <Link href="/" className={cn("flex items-center gap-2 rounded-md", FOCUS_RING)}>
+            {/* The logo and title are brand only: not a link, not focusable.
+                Home is the one way home (FS-3YT0H R2, R3). Below sm the title
+                is read, not shown: title plus four controls don't fit 375px
+                (FS-49CQ2 R16). */}
+            <div className="flex items-center gap-2">
               <Logo />
               <h1 className="sr-only text-2xl font-bold sm:not-sr-only">Fireplace</h1>
-            </Link>
+            </div>
           </div>
-          <div className="flex min-w-0 items-center gap-3">
+          {/* The account's own places, then theme and account (FS-3YT0H R6),
+              with a small space, not a divider, before the theme (R29). */}
+          <div className="flex min-w-0 items-center gap-1">
             <HomeButton />
+            <BoardButton />
+            <span aria-hidden className="w-2 shrink-0" />
             <ThemeToggle />
             <UserProfile />
           </div>
@@ -169,11 +183,17 @@ export default function LayoutContent({ children }: LayoutContentProps) {
           in step with the sidebar (FS-S6WVY R5, R18, R19). Below md the offset
           is 0 and the gutters tighten (FS-49CQ2 R1, R15); while the drawer is
           open the page behind it is out of reach (R8). */}
-      <div className="fp-sidebar-offset" inert={drawer.isOpen}>
-        {/* Main content with top padding to accommodate the top bar */}
-        <main className="px-4 pb-4 pt-20 md:px-8 md:pb-8">
-          <div className="max-w-7xl mx-auto">{children}</div>
-        </main>
+      <div className={cn(!isPlanDrawingPage && "fp-sidebar-offset")} inert={drawer.isOpen}>
+        {/* Main content with top padding to accommodate the top bar. On
+            /board and a plan drawing it is the viewport's height below the
+            bar, edge to edge. */}
+        {isFullBleed ? (
+          <main className="h-dvh pt-16">{children}</main>
+        ) : (
+          <main className="px-4 pb-4 pt-20 md:px-8 md:pb-8">
+            <div className="max-w-7xl mx-auto">{children}</div>
+          </main>
+        )}
       </div>
     </AuthGuard>
   );

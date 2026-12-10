@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { itemName } from './noteText';
-import { matchName, searchGroups } from './itemSearch';
+import { matchName, searchRows } from './itemSearch';
 
 describe('matchName', () => {
   it('should match exactly on a substring, ignoring case and surrounding whitespace', () => {
@@ -38,8 +38,14 @@ const row = (id: string, description: string, extra: Partial<Row> = {}): Row => 
 });
 const group = (item: Row, ...children: Row[]) => ({ item, children });
 const ids = (groups: { item: Row }[]) => groups.map((g) => g.item.id);
+type Group = ReturnType<typeof group>;
+/** Groups searched as rows of their own, as every filter but All draws them. */
+const searchGroups = (groups: Group[], query: string, nameOf: (r: Row) => string) => {
+  const { rows, matchedIds } = searchRows(groups, query, (g) => [g.item, ...g.children], nameOf);
+  return { groups: rows, matchedIds };
+};
 
-describe('searchGroups', () => {
+describe('searchRows over groups', () => {
   const plan = [
     group(row('A', 'De-ploy the docs'), row('a1', 'Unrelated step')),
     group(row('B', 'Write tests'), row('b1', 'Deploy to staging'), row('b2', 'Ship it')),
@@ -70,5 +76,20 @@ describe('searchGroups', () => {
     const note = row('N', 'Groceries\nbuy saffron for the risotto', { type: 'note' });
     expect(ids(searchGroups([group(note)], 'groceries', itemName).groups)).toEqual(['N']);
     expect(searchGroups([group(note)], 'saffron', itemName).groups).toEqual([]);
+  });
+});
+
+describe('searchRows', () => {
+  // FS-KP5R3 G30: a row (an item and the drawings beside it) shows whole when any of them matches.
+  const plan = [
+    [group(row('M', 'Goroutines')), group(row('D', 'Worker pool sketch', { type: 'drawing' }))],
+    [group(row('N', 'Channels'))],
+  ];
+  const itemsOf = (r: typeof plan[number]) => r.flatMap((g) => [g.item, ...g.children]);
+
+  it("should show a row whole for a drawing's match, washing only the drawing", () => {
+    const { rows, matchedIds } = searchRows(plan, 'worker', itemsOf, itemName);
+    expect(rows).toEqual([plan[0]]);
+    expect(matchedIds).toEqual(new Set(['D']));
   });
 });

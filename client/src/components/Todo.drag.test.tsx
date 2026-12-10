@@ -15,7 +15,11 @@ import { api, item as baseItem, order, renderTodo } from '@/test/todoHarness';
  */
 
 const { reorderChecklistItems } = api;
-const item = (id: string, type: 'task' | 'note' = 'task', parentId: string | null = null) =>
+const item = (
+  id: string,
+  type: 'task' | 'note' | 'drawing' = 'task',
+  parentId: string | null = null
+) =>
   baseItem(id, { type, parentId });
 
 const THREE = [item('A'), item('B'), item('C')];
@@ -133,6 +137,33 @@ describe('Todo drag to reorder', () => {
         name: 'Checklist',
       }));
     expect(order()).toEqual(['item C', 'item A', 'item B']);
+  });
+
+  it('should carry the drawing after a card when the card is dropped (FS-KP5R3 G28)', async () => {
+    await renderGrid([item('A'), item('S', 'drawing'), item('B'), item('C')]);
+    expect(document.querySelectorAll('[data-checklist-card]').length).toBe(3);
+    expect(document.querySelectorAll('[data-drawing-tile]').length).toBe(1);
+
+    await drag('item C', 'item A');
+
+    expect(order()).toEqual(['item C', 'item A', 'item S', 'item B']);
+    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['C', 'A', 'S', 'B'],
+    });
+  });
+
+  it('should move only the drawing when a drawing is dropped on another (G28)', async () => {
+    await renderGrid([item('A'), item('S', 'drawing'), item('B'), item('T', 'drawing')]);
+
+    await drag('item S', 'item T');
+
+    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['A', 'B', 'T', 'S'],
+    });
   });
 
   it('should drag a step within its own card (R4.2)', async () => {

@@ -24,7 +24,7 @@
  */
 import { resolveDayPlan, type DayPlanEntrySource } from './dayPlan';
 import { parseDateOnly } from './itemDates';
-import type { MilestoneSourceItem } from './milestones';
+import { isTask, type MilestoneSourceItem } from './milestones';
 
 /** Rows a plan contributes when it shares the block (R88). */
 export const ROLLUP_ROWS_PER_PLAN = 2;
@@ -85,7 +85,7 @@ export interface DayPlanRollup {
 }
 
 const isOpenTask = (item: RollupItem) =>
-  !item.archived && !item.done && (item.type ?? 'task') === 'task';
+  !item.archived && !item.done && isTask(item);
 
 /** Ties keep plan order: `Array.prototype.sort` is stable. */
 function rulePickIds(items: readonly RollupItem[]): string[] {

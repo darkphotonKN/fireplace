@@ -40,6 +40,8 @@ const pausePomodoro = vi.fn();
 const toast = vi.fn();
 const mounts = { todo: 0, calendar: 0 };
 const params = { planId: 'plan-1' };
+// The route under the plan; null is the plan itself.
+const route = { path: null as string | null };
 
 // The URL's query, stable between renders as Next's is; `replace` is spied.
 const url = { search: new URLSearchParams() };
@@ -47,7 +49,7 @@ const router = { replace: vi.fn() };
 
 vi.mock('next/navigation', () => ({
   useParams: () => params,
-  usePathname: () => `/plan/${params.planId}`,
+  usePathname: () => route.path ?? `/plan/${params.planId}`,
   useSearchParams: () => url.search,
   useRouter: () => router,
 }));
@@ -140,6 +142,7 @@ beforeEach(() => {
   pausePomodoro.mockReset();
   toast.mockReset();
   params.planId = 'plan-1';
+  route.path = null;
   url.search = new URLSearchParams();
   router.replace.mockReset();
   window.localStorage.clear();
@@ -397,6 +400,58 @@ describe('PlanLayout', () => {
 
     expect(await screen.findByRole('heading', { name: 'Plan Details' })).toBeInTheDocument();
     expect(screen.queryByText('get it out')).toBeNull();
+  });
+});
+
+describe('PlanLayout — a plan drawing, full screen (FS-KP5R3 R51)', () => {
+  const drawingPath = '/plan/plan-1/d/item-1';
+
+  it('should render only the drawing on its address, fetching none of the plan\'s blocks', async () => {
+    route.path = drawingPath;
+    render(
+      <PlanLayout>
+        <div data-testid="drawing" />
+      </PlanLayout>
+    );
+    await act(async () => {});
+
+    expect(screen.getByTestId('drawing')).toBeInTheDocument();
+    expect(getPlan).not.toHaveBeenCalled();
+    expect(getPlanLayout).not.toHaveBeenCalled();
+    expect(getDayPlan).not.toHaveBeenCalled();
+    expect(mounts.calendar).toBe(0);
+  });
+
+  it('should keep the blocks it showed, hidden, so plan → drawing → plan fetches them once', async () => {
+    const { rerender } = render(
+      <PlanLayout>
+        <div data-testid="items" />
+      </PlanLayout>
+    );
+    await screen.findByRole('heading', { name: 'Ship the thing' });
+    await screen.findByTestId('calendar');
+
+    route.path = drawingPath;
+    rerender(
+      <PlanLayout>
+        <div data-testid="drawing" />
+      </PlanLayout>
+    );
+    expect(screen.getByTestId('drawing')).toBeVisible();
+    expect(screen.getByTestId('calendar')).not.toBeVisible();
+
+    route.path = null;
+    rerender(
+      <PlanLayout>
+        <div data-testid="items" />
+      </PlanLayout>
+    );
+    expect(await screen.findByTestId('calendar')).toBeVisible();
+    expect(screen.queryByTestId('drawing')).toBeNull();
+    expect(getPlan).toHaveBeenCalledTimes(1);
+    expect(getDayPlan).toHaveBeenCalledTimes(1);
+    expect(getPlanLayout).toHaveBeenCalledTimes(1);
+    expect(mounts.calendar).toBe(1);
   });
 });
 

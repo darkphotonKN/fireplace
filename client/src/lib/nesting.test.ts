@@ -62,6 +62,11 @@ describe('findAddBarTarget', () => {
     expect(targetOf([task('A'), note('N')])).toBe('A');
   });
 
+  // A drawing takes no children (FS-KP5R3 D12, R56).
+  it('should skip a trailing drawing for the task above it', () => {
+    expect(targetOf([task('A'), { ...task('S'), type: 'drawing' }])).toBe('A');
+  });
+
   it('should find no target in a list of only notes', () => {
     expect(targetOf([note('N'), note('M')])).toBeNull();
   });

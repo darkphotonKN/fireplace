@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Plus } from 'lucide-react';
 import SharedMark from './SharedMark';
 import { usePlansList, type PlanFilter } from './PlansList';
 import { FOCUS_RING } from '@/lib/chrome';
@@ -22,16 +21,21 @@ const EMPTY: Record<PlanFilter, string> = {
 };
 
 /**
- * The plans panel's body: the All / Projects / Learning filter, the plan list
+ * The plans panel's body: the "Plans" heading, which links the overview
+ * (`/myplans`, FS-3YT0H R8), the All / Projects / Learning filter, the plan list
  * (with the shared mark) and "New plan" pinned at the bottom. The dock and the
  * narrow-width drawer both render it, so its look is defined once (FS-S6WVY
  * R25–R31, FS-49CQ2 R4). The list and the filter come from the shell's
  * `PlansListProvider`, so both surfaces show the same ones. The caller supplies
  * the surface it sits on, and the dock indents the title past its toggle.
+ *
+ * Its look is C3 "Quiet ink" (FS-3YT0H R32–R36): type, not controls. No hover
+ * fills, no icons; coral only on the place you are.
  */
 export default function PlansPanel({ titleClassName }: { titleClassName?: string }) {
   const pathname = usePathname();
   const planId = pathname?.split('/plan/')?.[1] || '';
+  const isOverview = pathname === '/myplans';
 
   const { plans, isLoading, error, activeFilter, setActiveFilter } = usePlansList();
 
@@ -52,13 +56,33 @@ export default function PlansPanel({ titleClassName }: { titleClassName?: string
       <div className="shrink-0 px-3 pb-3 pt-3">
         <h2
           className={cn(
-            'flex h-8 items-center text-sm font-semibold text-foreground',
+            'flex h-8 items-center font-medium text-foreground',
             titleClassName ?? 'px-3',
           )}
         >
-          Plans
+          {/* The one way to the overview from the chrome, its "all" inside
+              the same link (FS-3YT0H R8, N15). Italic "Plans", coral on the
+              overview; "all" underlines on hover, and nothing fills (R32). The
+              negative margin keeps the focus ring off the text. The aria-label
+              names it whole, in step with the visible "Plans all": the two
+              adjacent texts would otherwise be read "Plansall". */}
+          <Link
+            href="/myplans"
+            aria-label="Plans, all plans"
+            aria-current={isOverview ? 'page' : undefined}
+            className={cn(
+              'group -mx-2 flex h-8 flex-1 items-baseline gap-2.5 rounded-control px-2',
+              FOCUS_RING,
+            )}
+          >
+            <span className={cn('text-xl italic', isOverview && 'text-primary')}>Plans</span>
+            <span className="text-xs font-normal text-muted-foreground underline-offset-[3px] transition-colors group-hover:text-foreground group-hover:underline">
+              all
+            </span>
+          </Link>
         </h2>
-        <div className="mt-2 flex rounded-control bg-muted p-0.5">
+        {/* Text tabs: no track, the chosen one underlined in coral (R33). */}
+        <div className="ml-1 mt-2 flex gap-4">
           {FILTERS.map(({ value, label }) => {
             const isActive = activeFilter === value;
             return (
@@ -68,12 +92,10 @@ export default function PlansPanel({ titleClassName }: { titleClassName?: string
                 aria-pressed={isActive}
                 onClick={() => setActiveFilter(value)}
                 className={cn(
-                  // Sized to the label, the leftover shared: All stays
-                  // compact and the longer labels keep their breathing room.
-                  'h-7 flex-auto whitespace-nowrap rounded-control px-2 text-xs font-medium transition-colors',
+                  'relative h-7 whitespace-nowrap rounded-control text-xs transition-colors',
                   FOCUS_RING,
                   isActive
-                    ? 'bg-background text-foreground shadow-sm dark:bg-card'
+                    ? 'font-medium text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-primary'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -100,16 +122,19 @@ export default function PlansPanel({ titleClassName }: { titleClassName?: string
                   href={item.href}
                   aria-current={item.isActive ? 'page' : undefined}
                   className={cn(
-                    'relative flex items-center rounded-control px-3 py-2 text-sm transition-colors hover:bg-muted focus-visible:ring-inset',
+                    'relative flex items-center rounded-control py-1.5 pl-4 pr-1 text-sm transition-colors focus-visible:ring-inset',
                     FOCUS_RING,
-                    item.isActive ? 'font-medium text-primary' : 'text-foreground',
+                    item.isActive
+                      ? 'font-medium text-primary'
+                      : 'text-foreground/70 hover:text-foreground',
                   )}
                 >
-                  {/* The view's one coral moment (R27). */}
+                  {/* The current plan: coral, and a very small, soft dot on the
+                      name's line, almost a list bullet. No glow (R34). */}
                   {item.isActive && (
                     <span
                       aria-hidden
-                      className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary"
+                      className="absolute left-1.5 top-1/2 h-1 w-1 -translate-y-1/2 rounded-full bg-primary/60"
                     />
                   )}
                   <span className="min-w-0 truncate">{item.name}</span>
@@ -125,11 +150,12 @@ export default function PlansPanel({ titleClassName }: { titleClassName?: string
         <Link
           href="/create-plan"
           className={cn(
-            'flex w-full items-center justify-center gap-2 rounded-control border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted',
+            // Plain text, no border, fill or icon (R35).
+            'flex w-full items-center rounded-control px-1 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground',
             FOCUS_RING,
           )}
         >
-          <Plus aria-hidden className="h-4 w-4" />
+          <span aria-hidden>+&nbsp;</span>
           New plan
         </Link>
       </div>

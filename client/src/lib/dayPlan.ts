@@ -15,7 +15,7 @@
  * Kept free of React and of the API module: the section and its tests share
  * one set of rules.
  */
-import type { MilestoneSourceItem } from './milestones';
+import { isTask, type MilestoneSourceItem } from './milestones';
 
 /** The fields an entry needs. Structural, so the generated API type fits. */
 export interface DayPlanEntrySource {
@@ -205,7 +205,7 @@ export function findAddedStep(
     (i) =>
       i.parentId === parentId &&
       !i.archived &&
-      (i.type ?? 'task') === 'task' &&
+      isTask(i) &&
       normalize(i.description) === wanted
   )?.id;
 }

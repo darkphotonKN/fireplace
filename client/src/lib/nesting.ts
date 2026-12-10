@@ -1,4 +1,5 @@
 import type { ChecklistItem } from '@/services/api';
+import { isTask } from './milestones';
 
 /** A top-level row and the Child Items rendered beneath it (possibly none). */
 export interface ChecklistGroup {
@@ -53,7 +54,7 @@ export function resolveAddBarTarget(
 // from addInsightAsTodo carry temporary ids the server doesn't know yet.
 function canParentAddBar(item: ChecklistItem): boolean {
   return (
-    (item.type ?? 'task') === 'task' &&
+    isTask(item) &&
     !item.parentId &&
     !item.id.startsWith('insight_') &&
     !item.id.startsWith('fallback_')
@@ -80,7 +81,7 @@ export function visibleRows(
  * Only meaningful for a parent with at least one child.
  */
 export function collapsedCount(children: ChecklistItem[]): string {
-  const tasks = children.filter((t) => (t.type ?? 'task') === 'task');
+  const tasks = children.filter(isTask);
   if (tasks.length > 0) {
     return `${tasks.filter((t) => t.done).length}/${tasks.length}`;
   }

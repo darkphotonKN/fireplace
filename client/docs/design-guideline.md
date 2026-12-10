@@ -127,6 +127,32 @@ authoritative**; hex values below are for reference/approximation.
 - The sheet's text is `text-note` (17px on a 1.75 line), the one reading size off the scale: long
   writing wants a little less than `text-base` and more room between lines.
 
+### Drawing paper and ink (FS-KP5R3)
+
+The drawing canvas's fire look. Unlike every other token these are **hex**, not HSL triplets: the
+canvas paints them (`client/src/drawing/canvas/fireLook.ts` reads them at each theme switch) and
+shapes store the ink values. `grid` and `glow` carry their alpha as `#rrggbbaa`.
+
+| Role | Token | Light | Dark |
+|---|---|---|---|
+| Paper (canvas surface) | `--drawing-paper` | `#FBF7F0` | `#221D19` |
+| Ember dot grid | `--drawing-grid` | `#E07A5F47` | `#EC9B5F38` |
+| Ember glow (from the bottom edge) | `--drawing-glow` | `#EC9B5F29` | `#E07A5F33` |
+| Selection, Marquee, handles | `--drawing-accent` | `#D4573B` (3.8:1) | `#F76F53` (5.9:1) |
+| Halo under too-dark ink | `--drawing-halo` | `none` | `#EADFCF` |
+| Ink palette: ink, coral, peach, rust, amber | `--drawing-ink`, `--drawing-ink-coral`, `-peach`, `-rust`, `-amber` | `#2B211C` `#E07A5F` `#F2A98A` `#B9583F` `#EC9B5F` | same |
+
+- **Usage rule: the drawing canvas and its editor, nothing else.** The paper is not a page or card
+  surface; the editor's toolbar and style panel float on it as ordinary `bg-card` tiles.
+- **The ink palette is the same in both themes on purpose.** A shape stores the palette value, so
+  a drawing reads the same whoever opens it in whichever theme. The theme changes the paper, not
+  the ink. In the dark, ink too dark for the paper (the ink itself) is painted on the warm
+  `--drawing-halo`; the light paper has no halo. `model/style.ts` `STYLE_PALETTE` holds the same
+  values, and a test holds the two equal: change both or neither.
+- On the light paper coral, peach and amber are under the 3:1 the ink rule asks (about 2.8:1,
+  1.8:1 and 2.1:1), and that paper has no halo to lift them. There they are accents and fills,
+  not the ink to write in; the ink and rust (about 14.7:1 and 4.3:1) read.
+
 ---
 
 ## Typography
@@ -238,6 +264,17 @@ Defined in `tailwind.config.js` + `tailwindcss-animate`.
 - **Sizing:** align to the type/spacing grid — `h-4 w-4` inline with text, `h-5 w-5` for standalone
   controls; icon buttons are `h-9 w-9`. Keep the default stroke width; scale with `size`, not
   transforms.
+  - **Exception: the navigation chrome** (top bar, plans panel, drawer; FS-3YT0H R36). Its
+    look is text first ("Quiet ink"), so its few icons are lucide at a **1.5 stroke**
+    (`strokeWidth={1.5}`), and appear only where words don't fit: Home below `sm` (`House`),
+    the board item (`Shapes`), the theme toggle (`Moon` / `Sun`), the rail toggle
+    (`PanelLeftClose` / `PanelLeftOpen`) and the drawer's menu button (`Menu`). The heading,
+    the filter, plan rows and "New plan" carry none. Everywhere else, the default stroke holds.
+- **Navigation marks:** "you are here" in the chrome is a mark, not a fill. In the top bar the
+  current place's word turns semibold `foreground` with a small coral dot (~5px, a soft glow
+  of the same coral) centred under it. In the plans panel the current plan's name is coral
+  with a very small, soft dot before it (~4px, `bg-primary/60`, no glow), so it reads almost
+  as a list bullet; the filter's chosen tab is underlined in coral. No hover fills on these.
 - **Colour:** icons inherit `currentColor` — they follow the text token. Coral only when the icon
   *is* the primary action/active state.
 - **Imagery:** favour warmth and light (hearth/ember tones). Avoid cold stock or hard neutrals.

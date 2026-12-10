@@ -71,3 +71,17 @@ describe('Todo — deleting an archived item from the confirmation modal', () =>
     expect(screen.getByText('item A1')).toBeInTheDocument();
   });
 });
+
+describe('Todo — the archived list', () => {
+  // FS-KP5R3 R57, G19: an archived drawing reads as its title, like any
+  // archived item, and is no way into its page. The rule outlives the interim.
+  it('should show an archived drawing by its title as plain text, not a link', async () => {
+    fetchArchivedChecklist.mockResolvedValue([item('S0', { type: 'drawing', archived: true })]);
+    await renderTodo(ITEMS);
+    fireEvent.click(screen.getByRole('button', { name: 'Archived tasks' }));
+
+    const title = await screen.findByText('item S0');
+    expect(title.closest('a')).toBeNull();
+    expect(screen.getByTitle('Delete task permanently')).toBeInTheDocument();
+  });
+});
