@@ -1,6 +1,6 @@
 # FS-FSFEC: Milestones as blocks of progress
 
-> Status: work-order · SPECIFICATION.md: client `## Checklists` "Milestones as blocks of progress", "New-milestone composer"; client `## Plans` "Plan progress across its milestones" → this FS · Brownfield sibling: client `## Checklists` "Card view of a plan's items" → FS-none (the grid as it ships today, commit 715764b) · Related ADRs: docs/adr/0014-milestones-are-a-client-reading-of-items.md, docs/adr/0013-home-composes-capped-fan-out.md · Related FS: FS-0007 (nesting, add-bar Tab), FS-0008 (paging, pinned add bar, page jumps, filter sets add type), FS-0009 (drag), FS-KSJFR (dashboard Continue cards)
+> Status: shipped · SPECIFICATION.md: client `## Checklists` "Milestones as blocks of progress", "New-milestone composer"; client `## Plans` "Plan progress across its milestones" → this FS · Brownfield sibling: client `## Checklists` "Card view of a plan's items" → FS-none (the grid as it ships today, commit 715764b) · Related ADRs: docs/adr/0014-milestones-are-a-client-reading-of-items.md, docs/adr/0013-home-composes-capped-fan-out.md · Related FS: FS-0007 (nesting, add-bar Tab), FS-0008 (paging, pinned add bar, page jumps, filter sets add type), FS-0009 (drag), FS-KSJFR (dashboard Continue cards)
 
 ## Summary
 
@@ -404,7 +404,7 @@ requirements below, marked *(charter default)*.
 - **Product tour and landing copy** rewritten around milestones.
 
 ## Change: bounded milestone card
-Status: work-order
+Status: shipped
 Date: 2026-12-10
 
 A milestone card draws every one of its steps, and a step's text is never clamped (only note text
@@ -594,7 +594,7 @@ change is cheap to reverse (R49).
 - Any API, gRPC, data or route change.
 
 ## Change: fit-first milestone card
-Status: work-order
+Status: shipped
 Date: 2026-12-10
 
 The bounded card (§Change: bounded milestone card) folded done steps as soon as there was one,
