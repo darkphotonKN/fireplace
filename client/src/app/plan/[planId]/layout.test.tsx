@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useEffect } from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { DndContextProps } from '@dnd-kit/core';
 
@@ -416,19 +416,30 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     );
 
+  /**
+   * The title card's Customize layout, which lives behind its cog (FS-QMRB1
+   * §Change: Plan settings cog): opens the cog's panel if it is shut.
+   */
+  const customize = () => {
+    if (!screen.queryByRole('dialog', { name: 'Plan settings' })) {
+      fireEvent.click(screen.getByRole('button', { name: 'Plan settings' }));
+    }
+    return screen.getByRole('button', { name: 'Customize layout' });
+  };
+
   /** Renders the page and opens edit mode once the layout has loaded. */
   async function openEditor() {
     const user = userEvent.setup();
     const view = render(page());
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Customize layout' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Customize layout' }));
+    await waitFor(() => expect(customize()).toBeEnabled());
+    await user.click(customize());
     return { user, ...view };
   }
 
   it('should disable Customize layout while the layout loads and after a failed read (R17, R23)', async () => {
     getPlanLayout.mockReturnValue(new Promise(() => {}));
     const loading = render(page());
-    expect(screen.getByRole('button', { name: 'Customize layout' })).toBeDisabled();
+    expect(customize()).toBeDisabled();
     loading.unmount();
 
     forgetPlanLayout();
@@ -436,16 +447,17 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     render(page());
     await screen.findByTestId('calendar');
-    const customize = screen.getByRole('button', { name: 'Customize layout' });
-    expect(customize).toBeDisabled();
-    expect(customize.closest('[title]')).toHaveAttribute('title', "Your layout couldn't load.");
+    const button = customize();
+    expect(button).toBeDisabled();
+    expect(button.closest('[title]')).toHaveAttribute('title', "Your layout couldn't load.");
     quiet.mockRestore();
   });
 
   it("should open edit mode with arrows and the edit bar, and keep it across the plan's routes (R23–R25, R32)", async () => {
     const { rerender } = await openEditor();
 
-    expect(screen.queryByRole('button', { name: 'Customize layout' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Plan settings' })).toBeNull();
+    expect(customize()).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Reset to default' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Move Schedule up' })).toBeEnabled();
 
@@ -467,7 +479,7 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
     expect(setPlanLayout).toHaveBeenCalledTimes(1);
     expect(setPlanLayout).toHaveBeenCalledWith(scheduleUp);
     expect(screen.queryByRole('button', { name: /^Move / })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Customize layout' })).toBeInTheDocument();
+    expect(customize()).toBeInTheDocument();
   });
 
   it('should reset to the default with one PUT, stopping a widget it hides, and stay in edit mode (R22, R29)', async () => {
@@ -542,7 +554,7 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
     rerender(page());
 
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Customize layout' })).toBeInTheDocument();
+    expect(customize()).toBeInTheDocument();
   });
 
   it('should open edit mode from ?edit=1 once the layout is ready, then drop the param without a history entry (R36)', async () => {
@@ -563,7 +575,7 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
 
   it('should open edit mode from ?edit=1 on arrival from another plan, past the reset on leaving (R32, R36)', async () => {
     const { rerender } = render(page());
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Customize layout' })).toBeEnabled());
+    await waitFor(() => expect(customize()).toBeEnabled());
 
     params.planId = 'plan-2';
     url.search = new URLSearchParams('edit=1');
@@ -581,7 +593,7 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
 
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/plan/plan-1', { scroll: false }));
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Customize layout' })).toBeDisabled();
+    expect(customize()).toBeDisabled();
     quiet.mockRestore();
   });
 

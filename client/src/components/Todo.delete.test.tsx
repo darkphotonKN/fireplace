@@ -52,10 +52,7 @@ describe('Todo — deleting an archived item from the confirmation modal', () =>
   const openArchived = async () => {
     fetchArchivedChecklist.mockResolvedValue([item('A0'), item('A1')]);
     await renderTodo(ITEMS);
-    fireEvent.click(screen.getByTitle('Settings'));
-    fireEvent.click(
-      screen.getByRole('button', { name: /view archived tasks/i }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Archived tasks' }));
     await screen.findByText('item A0');
   };
 

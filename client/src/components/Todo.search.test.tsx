@@ -131,18 +131,15 @@ describe('Todo item search', () => {
     expect(screen.getByText('0 of 3 milestones')).toBeTruthy();
   });
 
-  it('should keep the query out of storage, and offer no box in Settings or Archived, coming back empty', async () => {
+  it('should keep the query out of storage, and offer no box in Archived, coming back empty', async () => {
     await renderTodo(PLAN, { view: 'list' });
     search('book');
     const stored = Object.keys(window.localStorage).map((k) => window.localStorage.getItem(k));
     expect(stored.some((v) => v?.includes('book'))).toBe(false);
 
-    fireEvent.click(screen.getByTitle('Settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'Archived tasks' }));
     expect(screen.queryByRole('searchbox', { name: 'Search items' })).toBeNull();
-    fireEvent.click(screen.getByText('View archived tasks'));
-    expect(screen.queryByRole('searchbox', { name: 'Search items' })).toBeNull();
-    fireEvent.click(await screen.findByText('Back to settings'));
-    fireEvent.click(screen.getByText('Back to tasks'));
+    fireEvent.click(await screen.findByText('Back to tasks'));
 
     expect(searchBox()).toHaveValue('');
     expect(screen.getByText('Launch site')).toBeTruthy();

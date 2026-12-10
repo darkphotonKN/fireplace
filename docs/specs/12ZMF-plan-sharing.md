@@ -509,3 +509,11 @@ stores or returns an email.
 - The `intention` field on checklist items (FS-043WP).
 - Glossary entries for **member**, **owner** and **relation** in plan-service / api-gateway
   `CONTEXT.md`. These are new terms here, flagged for `domain-model`.
+
+## Change: Plan settings cog → FS-QMRB1
+Status: shipped
+Date: 2026-12-11
+
+Sharing (R28) moves out of the Items card's Settings into the plan settings cog on the title card,
+next to Customize layout; its behaviour (R28–R31) is unchanged, and the Items cog keeps archived
+items. Carried by FS-QMRB1 (§Change: Plan settings cog, C4–C5).

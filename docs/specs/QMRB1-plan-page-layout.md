@@ -537,3 +537,51 @@ No new errcode (R10): the domain refusal is `400 · VALIDATION_FAILED`, the shap
 - **A settings page** listing account preferences (ADR-0021's revisit trigger).
 - **Server-side record of the last-opened plan** (R35 keeps it on the device).
 - **Changes to plan-service, insights-service or `common/`**, a new errcode included (R10).
+
+## Change: Plan settings cog
+Status: shipped
+Date: 2026-12-11
+
+The title card's always-visible **Customize layout** button (R23) becomes one entry in a plan
+settings cog, and the Items card's plan-wide **Sharing** (FS-12ZMF R28) moves into the same cog.
+The owner's words, paraphrased: customizing belongs on the title banner's cog, top right, showing
+on hover rather than always; sharing is plan-wide too, so it goes there; the Items cog keeps the
+archived tasks.
+
+### Requirements
+
+- **C1. The cog.** The title card carries a **Plan settings** cog in its top right. It shows
+  while the title card is hovered or the cog has keyboard focus, and stays while its panel is
+  open. On a device with no hover (a phone) it always shows. Hovering the title card doesn't
+  open the focus tooltip in its bottom right.
+- **C2. The panel.** Pressing the cog opens a panel under it with **Layout** (a line saying what
+  it does and the **Customize layout** button) and then **Sharing**. Escape closes it and returns
+  focus to the cog; a press outside closes it; moving to another plan closes it. It fits a 375px
+  screen without sideways scroll.
+- **C3. Customize layout (amends R23).** The panel's Customize layout turns edit mode on and
+  closes the panel. It is disabled while the layout reads, after a failed read (with "Your layout
+  couldn't load." as its hint, R17), and while edit mode is already on. The edit bar (R24) is
+  unchanged.
+- **C4. Sharing (amends FS-12ZMF R28, R31).** The panel's Sharing is FS-12ZMF's Sharing section,
+  unchanged in behaviour: the owner adds and removes, a member sees the list. It is hidden until
+  the plan has loaded, and when the plan's relation isn't known.
+- **C5. The Items cog.** The Items card's cog no longer holds Sharing. It opens the archived
+  items straight away ("Archived Tasks", with **Back to tasks**); there is no Settings shift left
+  in the Items card. The Items card no longer reads the plan for its relation.
+
+### Acceptance Criteria
+
+- [x] The title card shows no cog at rest on a desktop, and shows it on hover and on keyboard focus.
+- [x] On a 375px no-hover screen the cog shows at rest, and its panel fits the screen.
+- [x] The cog's panel offers Customize layout and, for a plan with a known relation, Sharing.
+- [x] Customize layout from the panel opens edit mode and closes the panel; it is disabled while
+  loading, after a failed read (with its hint) and in edit mode.
+- [x] Escape closes the panel and focuses the cog; a press outside or another plan closes it.
+- [x] The owner's Sharing in the panel has the email field and Remove; a member's has neither.
+- [x] The Items card's cog opens Archived Tasks directly, and Back to tasks returns to the list.
+- [x] `/myplans`' Customize layout link and `?edit=1` (R34–R36) still open edit mode.
+
+### Out of Scope
+
+- Other plan-wide settings in the panel (rename, daily reset, delete): they stay where they are.
+- A keyboard shortcut for the cog.

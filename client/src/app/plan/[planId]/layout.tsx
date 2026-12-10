@@ -13,8 +13,8 @@ import { toast } from "@/components/ui/use-toast";
 import { DEFAULT_LAYOUT, newlyHidden, show } from "@/lib/planLayout";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { PlanDetailData } from "@/services/api";
-import { getPlan } from "@/api/plans";
+import { getPlan, type Plan } from "@/api/plans";
+import PlanSettingsMenu from "@/components/PlanSettingsMenu";
 import { ApiError } from "@/api/client";
 import { recordLastOpenedPlan } from "@/lib/lastOpenedPlan";
 import Link from "next/link";
@@ -32,7 +32,7 @@ import Link from "next/link";
  */
 export default function PlanLayout({ children }: { children: ReactNode }) {
   const { planId } = useParams<{ planId: string }>();
-  const [plan, setPlan] = useState<PlanDetailData | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [notHere, setNotHere] = useState(false);
   const { status: layoutStatus, layout, setCached } = usePlanLayout();
@@ -169,8 +169,8 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
             which is its own stacking context too; without it the focus tooltip
             that opens downward is painted under the Day plan whatever its own
             z-index. Keep it above the Day plan card's z-[5]. */}
-        <div className="relative z-10 backdrop-blur-sm rounded-2xl p-8 bg-card shadow-tile dark:shadow-lg dark:bg-gray-900/10">
-          <h1 className="text-4xl font-bold mb-2 break-words">
+        <div className="group/title relative z-10 backdrop-blur-sm rounded-2xl p-8 bg-card shadow-tile dark:shadow-lg dark:bg-gray-900/10">
+          <h1 className="text-4xl font-bold mb-2 break-words pr-10">
             {isLoading ? "Loading..." : plan?.name || "Plan Details"}
           </h1>
           <p className="text-base opacity-80">
@@ -179,25 +179,18 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
               : plan?.description || "Let's continue your development journey."}
           </p>
 
-          {/* Customize layout (FS-QMRB1 R23): the edit bar below replaces it
-              in edit mode. Disabled until the layout reads, and for good
-              after a failed read (R17); the wrapper carries the tooltip,
-              which a disabled button can't. */}
-          {!editing && (
-            <span
-              className="mt-4 inline-block"
-              title={layoutStatus === "failed" ? "Your layout couldn't load." : undefined}
-            >
-              <button
-                type="button"
-                disabled={layoutStatus !== "ready"}
-                onClick={() => setEditing(true)}
-                className="rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-              >
-                Customize layout
-              </button>
-            </span>
-          )}
+          {/* The plan's settings (FS-QMRB1 §Change: Plan settings cog): a cog
+              in the top right, shown on hover, holding Customize layout
+              (R23) and Sharing (FS-12ZMF R28). Customize layout waits for the
+              layout to read and is off for good after a failed read (R17);
+              in edit mode the edit bar below has the controls. */}
+          <PlanSettingsMenu
+            planId={planId}
+            relation={plan?.relation ?? null}
+            canCustomize={layoutStatus === "ready" && !editing}
+            customizeHint={layoutStatus === "failed" ? "Your layout couldn't load." : undefined}
+            onCustomize={() => setEditing(true)}
+          />
 
           <div className="absolute bottom-[20px] right-[20px] z-10">
             <div className="relative group">

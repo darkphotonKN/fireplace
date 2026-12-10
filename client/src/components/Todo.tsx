@@ -41,7 +41,6 @@ import {
 import SortableItem from '@/components/SortableItem';
 import { closestInSameSet } from '@/lib/sortableCollision';
 import { getChecklistSuggestion } from '@/api/insights';
-import { getPlan, type PlanMember } from '@/api/plans';
 import { duplicateChecklistItem } from '@/api/checklists';
 import { errorCode, NOTE_HAS_COMMENTS_MESSAGE } from '@/api/client';
 import { insertDuplicate } from '@/lib/duplicate';
@@ -52,7 +51,6 @@ import {
   NOTE_ROW_LINK,
   notePageHref,
 } from '@/lib/noteText';
-import PlanSharing from '@/components/PlanSharing';
 import { useParams } from 'next/navigation';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -312,12 +310,6 @@ export default function Todo({
   // Archived state
   const [showArchived, setShowArchived] = useState(false);
   const [archivedTodos, setArchivedTodos] = useState<ChecklistItem[]>([]);
-
-  // Settings state
-  const [showSettings, setShowSettings] = useState(false);
-  // The viewer's relation to the plan (FS-12ZMF), from getPlan. Null until the
-  // plan has loaded: Sharing waits for it (R31).
-  const [relation, setRelation] = useState<PlanMember['relation'] | null>(null);
 
   // Delete confirmation state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -869,7 +861,7 @@ export default function Todo({
   // Blocks only make sense where nesting does, so the long-term list is the
   // only place the toggle is offered; archived stays rows whatever
   // is remembered. A block is taller than a row, hence its own page size.
-  const canUseGrid = taskType === 'longterm' && !showArchived && !showSettings;
+  const canUseGrid = taskType === 'longterm' && !showArchived;
   const isGrid = canUseGrid && view === 'grid';
 
   // The plan's milestones read off the whole list, not this page or this
@@ -906,11 +898,11 @@ export default function Todo({
     setPage(1);
   }, [taskType, listTypeFilter, isGrid, query]);
 
-  // Another plan, or leaving the list for Settings or Archived, starts the
-  // search again empty (FS-MKX8V R21).
+  // Another plan, or leaving the list for Archived, starts the search again
+  // empty (FS-MKX8V R21).
   useEffect(() => {
     setQuery('');
-  }, [planId, showSettings, showArchived]);
+  }, [planId, showArchived]);
 
   // A row lands where the list puts it, which is rarely the page being looked
   // at, so the view goes to meet it and the arrival is seen (R16, R17). Read
@@ -1427,46 +1419,16 @@ export default function Todo({
     }
   };
 
-  // Fetch plan metadata (the viewer's relation). This effect owns PLAN state only — it
-  // must never touch `todos`. The taskType effect above is the single writer
-  // of the checklist, and it is the only one that knows which scope this
-  // instance is showing. This effect used to also fetch scope 'daily' and
-  // setTodos with the result; because it does not depend on taskType, on a
-  // <Todo fixedTaskType="longterm" /> instance it overwrote the long-term list
-  // with daily items once its slower Promise.all settled — making a
-  // just-created long-term item vanish on reload even though it had persisted.
-  useEffect(() => {
-    const loadPlanDetails = async () => {
-      if (!planId) return;
-
-      try {
-        const planResponse = await getPlan(planId);
-        // Bare resource, not planResponse.result — serialized (FS-0004).
-        setRelation(planResponse.relation ?? null);
-      } catch (error) {
-        console.error('Error fetching plan details:', error);
-      }
-    };
-
-    loadPlanDetails();
-  }, [planId]);
-
   if (loading) {
     return <div className="py-4">Loading tasks...</div>;
   }
 
   return (
     <div className="space-y-4">
-      {/* Header with Back button when in settings/archived view */}
-      {(showSettings || showArchived) && (
+      {/* Header with Back button in the archived view */}
+      {showArchived && (
         <button
-          onClick={() => {
-            if (showArchived) {
-              setShowArchived(false);
-            } else {
-              setShowSettings(false);
-            }
-          }}
+          onClick={() => setShowArchived(false)}
           className="flex items-center text-base text-muted-foreground hover:text-foreground dark:hover:text-gray-300 mb-4"
         >
           <svg
@@ -1481,20 +1443,16 @@ export default function Todo({
               clipRule="evenodd"
             />
           </svg>
-          {showArchived ? 'Back to settings' : 'Back to tasks'}
+          Back to tasks
         </button>
       )}
 
       {/* Section Title with Task Type Switcher or Settings Title */}
       <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-2 mb-4">
         <h2 className="text-lg font-semibold">
-          {showSettings
-            ? 'Settings'
-            : showArchived
-            ? 'Archived Tasks'
-            : 'Items'}
+          {showArchived ? 'Archived Tasks' : 'Items'}
         </h2>
-        {!showSettings && !showArchived && (
+        {!showArchived && (
           <div className="flex flex-wrap items-center gap-3">
             {/* Item search (FS-MKX8V R1, R2): the long-term list only, in
                 both readings. */}
@@ -1587,9 +1545,10 @@ export default function Todo({
               </button>
             )}
             <button
-              onClick={() => setShowSettings(true)}
+              onClick={() => setShowArchived(true)}
               className="ml-2 p-1.5 rounded-full hover:bg-muted dark:hover:bg-gray-800 transition-colors"
-              title="Settings"
+              title="Archived tasks"
+              aria-label="Archived tasks"
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -1611,23 +1570,6 @@ export default function Todo({
       {error && (
         <div className="p-2 text-base text-red-600 bg-red-50 rounded-md">
           {error}
-        </div>
-      )}
-
-      {/* Settings View */}
-      {showSettings && !showArchived && (
-        <div className="space-y-6 animate-slideIn">
-          {relation && <PlanSharing planId={planId} relation={relation} />}
-
-          <button
-            onClick={() => setShowArchived(true)}
-            className="w-full p-4 text-left bg-background dark:bg-gray-800/20 rounded-tile hover:bg-muted dark:hover:bg-gray-800/30 transition-colors"
-          >
-            <h3 className="text-base font-medium mb-1">View archived tasks</h3>
-            <p className="text-sm text-muted-foreground">
-              View and manage your archived tasks
-            </p>
-          </button>
         </div>
       )}
 
@@ -1734,7 +1676,7 @@ export default function Todo({
       )}
 
       {/* Main Tasks View */}
-      {!showSettings && !showArchived && (
+      {!showArchived && (
         <div className="space-y-4">
 
           {/* The plan's progress across its milestones, in both readings.

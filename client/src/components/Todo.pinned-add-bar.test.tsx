@@ -13,10 +13,9 @@ const LONG = Array.from({ length: 24 }, (_, i) => item(`L${i}`));
 describe('Todo pinned add bar (FS-0008 R13–R14)', () => {
   it('should leave no pinned strip when the archived view is open', async () => {
     await renderTodo(LONG, { view: 'list' });
-    fireEvent.click(screen.getByTitle('Settings'));
-    fireEvent.click(screen.getByText('View archived tasks'));
-    // The back link naming settings is the archived view's own marker.
-    await screen.findByText('Back to settings');
+    fireEvent.click(screen.getByRole('button', { name: 'Archived tasks' }));
+    // The back link is the archived view's own marker.
+    await screen.findByText('Back to tasks');
     expect(screen.queryByRole('textbox', { name: /^New (task|note)/ })).toBeNull();
   });
 });
