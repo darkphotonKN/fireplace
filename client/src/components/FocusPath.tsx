@@ -13,7 +13,7 @@ import {
 } from '@/components/FocusActions';
 
 /**
- * Path (FS-BQ6GA R61), the default focus style: the day as steps on a
+ * Path (FS-BQ6GA R61): the day as steps on a
  * vertical rail. The steps ticked today come first, struck, with filled dots;
  * then the queue. The current step opens in place as a card with the
  * counter, its why and the actions, its dot ringed; the later ones are faded.

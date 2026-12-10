@@ -1210,7 +1210,7 @@ export interface components {
              */
             dailyMinutes?: number;
             /**
-             * @description How Focus mode presents the caller's day plans: spotlight, up_next, path or deck. Account-level, the same on every plan of the caller; path when the caller never saved one
+             * @description How Focus mode presents the caller's day plans: spotlight, up_next, path or deck. Account-level, the same on every plan of the caller; up_next when the caller never saved one
              * @enum {string}
              */
             focusStyle: "spotlight" | "up_next" | "path" | "deck";

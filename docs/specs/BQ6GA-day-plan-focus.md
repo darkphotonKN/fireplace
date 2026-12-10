@@ -686,3 +686,13 @@ Where the thread was silent, this FS chose. Each is cheap to change before the s
   today" was chosen here; the mockups fixed the rest.
 - **O3. Order count on failure** (S3): flip to "a call that reached the model counts" if real usage
   shows retries burning the global budget.
+
+## Change: Up next is the default focus style
+Status: shipped
+Date: 2026-12-10
+
+The owner asked for Up next as the default instead of Path. This supersedes U5's default and the
+defaults in R23 and R25: a user who never saved a style is served `up_next` (insights-service
+`DefaultFocusStyle`, and the gateway's guard for a missing style). R70's fallback for a style the
+client doesn't know also renders Up next. Nothing is migrated: no row was ever written for the
+default, so everyone who never picked a style moves to Up next, and saved choices are kept.

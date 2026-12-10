@@ -411,9 +411,9 @@ export type FocusStyle = 'spotlight' | 'up_next' | 'path' | 'deck';
 
 const FOCUS_STYLES: readonly FocusStyle[] = ['spotlight', 'up_next', 'path', 'deck'];
 
-/** The style to render in: Path, the default, for one this client doesn't know (R70). */
+/** The style to render in: Up next, the default, for one this client doesn't know (R70). */
 export const focusStyleOf = (value: string | undefined): FocusStyle =>
-  FOCUS_STYLES.find((s) => s === value) ?? 'path';
+  FOCUS_STYLES.find((s) => s === value) ?? 'up_next';
 
 /**
  * The line over the current to-do (FS-BQ6GA R43): "k of N", N the plan's

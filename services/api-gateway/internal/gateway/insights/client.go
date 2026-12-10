@@ -274,7 +274,7 @@ func (c *Client) SetFocusStyle(ctx context.Context, userID uuid.UUID, style stri
 
 // defaultFocusStyle is the style of a caller who never saved one (FS-BQ6GA
 // R23, R25).
-const defaultFocusStyle = "path"
+const defaultFocusStyle = "up_next"
 
 // toDayPlanSettings translates a proto day plan setting; unset minutes stay
 // nil. nil (never sent) is the default setting: not asked, the reset on at

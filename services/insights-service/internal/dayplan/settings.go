@@ -61,7 +61,7 @@ const (
 )
 
 // DefaultFocusStyle is the style of a user who never saved one (R23).
-const DefaultFocusStyle = FocusStylePath
+const DefaultFocusStyle = FocusStyleUpNext
 
 // Reset is one user's daily reset for one plan (FS-KK5FT R1), shared by both
 // kinds of day plan. Enabled: the day starts fresh at Hour, local. Off: a
