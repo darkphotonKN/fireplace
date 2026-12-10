@@ -1,6 +1,6 @@
 # FS-XCTMG: Bento landing
 
-> Status: work-order · SPECIFICATION.md: `client` → `## Onboarding` → `- [ ] Feature showcase on the logged-out landing → FS-XCTMG` · Supersedes in part: FS-0003 (see §Relationship to FS-0003) · Amended 2026-12-11: four more tiles and tile captions (D13–D19, R30–R40) · Amended again 2026-12-11: new wording, three feature sections, checkerboard captions, a verification pass (D20–D26, R41–R56) · Related FS: FS-BQ6GA, FS-QVWTD, FS-MKX8V, FS-PGG2N, FS-65B3N, FS-12ZMF (the features the new tiles show) · Related ADRs: none
+> Status: work-order · SPECIFICATION.md: `client` → `## Onboarding` → `- [ ] Feature showcase on the logged-out landing → FS-XCTMG` · Supersedes in part: FS-0003 (see §Relationship to FS-0003) · Amended 2026-12-11: four more tiles and tile captions (D13–D19, R30–R40) · Amended again 2026-12-11: new wording, three feature sections, checkerboard captions, a verification pass (D20–D26, R41–R56) · Amended a third time 2026-12-11: the MILESTONES tile lists every milestone (D27, R57–R59) · Related FS: FS-BQ6GA, FS-QVWTD, FS-MKX8V, FS-PGG2N, FS-65B3N, FS-12ZMF (the features the new tiles show) · Related ADRs: none
 
 ## Summary
 
@@ -28,6 +28,15 @@ Notes). Captions alternate above and below their mocks in a checkerboard. This t
 verified on the dev server in both themes at desktop and phone widths. Mocks, content and the
 reveal contract don't change. See D20–D26 and R41–R56.
 
+**Amended a third time 2026-12-11:** since D23 the MILESTONES tile sits beside the tall PLAN tile
+in S1, so its row is about 690px tall at `lg`, and the mock showed only a header and a strip on
+the floor with an empty middle. The owner saw it on the live landing and asked for it to be
+filled. Between the header and the strip the tile now lists every milestone of the plan, each
+with its own small bar and count, and on reveal each open row fills in step with its strip
+segment. From `md` up only: below `md` the tiles stack, the tile sizes to its content and has no
+empty middle, so the list is hidden there and the tile stays header and strip. See D27 and
+R57–R59.
+
 Everything shown is still static and invented. No API calls, no real data, nothing interactive
 beyond navigation and the hover reveal.
 
@@ -43,7 +52,8 @@ and are not domain terms.
 D1–D19 were set as **charter defaults** under an approved `/charter` run and locked by the owner
 through the charter's lock preview. None was interviewed in this session. D20–D26 are the
 owner's own picks after looking at rendered variants (second 2026-12-11 amendment), locked with
-the lock preview and slice review pre-approved.
+the lock preview and slice review pre-approved. D27 is the owner's call after seeing the live
+landing (third 2026-12-11 amendment), pre-approved with no interview.
 
 | # | Decision | Source | Rationale |
 |---|---|---|---|
@@ -73,6 +83,7 @@ the lock preview and slice review pre-approved.
 | D24 | **Checkerboard captions.** `BentoTile` gains `captionAt?: 'top' \| 'bottom'` (default `'bottom'`). `'top'` puts the label row and the caption above the mock; `'bottom'` is the current layout. Fixed per tile so neighbours differ across and down (R52). Accessible name and description unchanged. Amends R11 and R32's placement. | owner, after rendered variants (2026-12-11) | With every label on the same edge the grid read as a table. Alternating edges breaks the rows up. |
 | D25 | **Verification this time.** D19's waiver is withdrawn. A final pass on the dev server at `http://localhost:3010` (`npm run dev` in `client/`), screenshots in light and dark at desktop (1280) and phone (375), checking no orphan cells, captions placed per R52, hover reveals still playing, and nothing clipping at 375px (R55). The orchestrator runs it; it is not an issue slice. | owner, after rendered variants (2026-12-11) | Layout and caption placement are exactly what jsdom can't see. |
 | D26 | **Unchanged:** the mocks, the persona and `mocks/content.ts`, the reveal contract (R16, R17, R36), and the bounds of D1/D18 apart from D22. D12 still holds: no [HUMAN] or owner-gated slices. | owner, after rendered variants (2026-12-11) | The pick was about words and layout, not about what the tiles show. |
+| D27 | **MILESTONES lists every milestone.** Between the header ("N of 14 milestones") and the strip, the mock lists all 14 milestones in plan order, each with its title, a small bar filled to its progress and a "done/total" count; closed ones read quieter. Shown from `md` up only, in two columns read down the first column then the second; hidden below `md`, where the tile is header and strip as before. On reveal each open row's bar fills and its count goes to total/total in step with its strip segment, so the end state still reads "14 of 14 milestones". Per R57–R59. Amends R15's MILESTONES row and, for this one mock, D26/R56's "mocks unchanged". | owner, after seeing the live landing (2026-12-11) | Since D23 the tile sits beside PLAN in S1, whose height sets the row (about 690px at `lg`). The mock showed a header and a strip pinned to the floor with nothing between: "there's nothing inside". The list fills the tile with the same story the strip tells, by name. Below `md` the tiles stack and the tile sizes to its content, so there is no gap to fill, and a one-column list of 14 rows made the tile about 1000px tall on a 375px phone (owner follow-up, 2026-12-11). |
 
 Derived while writing (follow from the decisions above; flagged so a reviewer can contest them):
 
@@ -294,6 +305,21 @@ Verified at HEAD 52a94b0; the first amendment shipped (I-XCTMG-9..13 are `done`)
   now. Sit down by the fire."*"; §Voice & Tone gives "Sit down by the fire" as its example of the
   hearth metaphor.
 
+### Starting state for the third 2026-12-11 amendment
+
+Verified at HEAD 6783dad; the second amendment shipped (I-XCTMG-14 and -15 are `done`).
+
+- `mocks/MilestonesTileMock.tsx` renders the plan title, a `RevealSwap` headline ("4 of 14
+  milestones" → "14 of 14 milestones" at `LAST_FILL`) and a `data-milestone-track` of 14
+  `h-2` segments, each a `RevealFill` from done/total to 1. Open segments carry `FILL_DELAYS`
+  (open ones left to right, `STAGGER_MS` 50ms apart: ten open, the last at 450ms); closed ones
+  none. The `Mock` is `h-full flex-col justify-between`, a comment still saying it sits beside
+  CALENDAR.
+- `PLAN_MILESTONES` in `mocks/content.ts` holds the 14 milestones in plan order: four closed,
+  Database 1/5, Microservices 6/8, eight not started.
+- No test file covers this mock beyond the shared contract check in `mocks/tileMocks.test.tsx`.
+  `mocks/shown.ts` is the shared start/end text helper the other mock tests use.
+
 ## Requirements
 
 ### Structure
@@ -419,6 +445,8 @@ A changing number (1/5 → 2/5, "N of 14") is two pre-rendered labels cross-fade
 change, so the reveal stays transform/opacity only.
 
 *Amended by R33: four more rows, for FOCUS MODE, MY DAY, SEARCH and NOTES.*
+*Amended by R57–R58 (D27): MILESTONES also lists every milestone between its header and strip,
+and each open row fills with its segment.*
 
 ### Reveal contract
 
@@ -791,7 +819,53 @@ the repo. No issue slice carries this.
 **R56** — **Unchanged** (D26). Mocks, `mocks/content.ts`, the persona, the reveal contract (R16,
 R17, R18, R36) and every tile's start and end state stay as they are. Nothing outside
 `client/src/components/landing/**`, landing tests, `client/docs/design-guideline.md` and this FS
-changes.
+changes. *Amended by D27: the MILESTONES mock's content changes (R57–R58).*
+
+### MILESTONES lists every milestone (third amendment, 2026-12-11)
+
+**R57** — **MILESTONES content** (D27, amends R15's row). Top to bottom the mock shows:
+1. **Header**, unchanged: the plan title over "N of 14 milestones".
+2. **Milestone list**: one row per entry of `PLAN_MILESTONES`, all 14, in plan order. A row
+   holds the milestone's title, a small progress bar filled to done/total, and a "done/total"
+   count in `tabular-nums`. Styled like the PLAN mock's cards (R37): the bar is an `h-1`
+   `rounded-full` track in `bg-foreground/[0.08]` with a `bg-primary` fill, the count in the
+   cards' muted `text-foreground/45`, titles at `text-sm`. A **closed** milestone (done equals
+   total) has its title muted; an **open** one has it in `text-foreground`. Tokens only (R24).
+3. **Strip**, unchanged, on the mock's floor.
+
+Layout: **from `md` up only.** Below `md` the list is not rendered visibly (`hidden md:grid` on
+the list container; the mock is decorative and `aria-hidden`, so nothing is lost to assistive
+tech) and the tile is header and strip, as before this amendment. Reason: below `md` the tiles
+stack and the tile sizes to its content, so there is no empty band to fill, and a one-column
+list of 14 rows made the tile about 1000px tall on a 375px phone. From `md`, two columns read in
+plan order down the first column and then the second (`grid-flow-col` with the row count derived
+from the list's length, half of it rounded up). The list takes the space between header and strip, so the mock fills its tile
+without a large empty band when the row is taller than the list (the PLAN tile beside it sets
+the row at `md` and `lg`). Long titles truncate on one line rather than wrap.
+
+**R58** — **MILESTONES reveal** (D27). R16–R18 and R36 hold. On reveal:
+- each open row's bar fills from done/total to full (`RevealFill`), with the **same delay** as
+  that milestone's strip segment (`FILL_DELAYS`);
+- at that same delay the row's count cross-fades from "done/total" to "total/total"
+  (`RevealSwap`), so the end state agrees with the header's "14 of 14 milestones";
+- closed rows have no reveal part: a full static bar and a fixed count;
+- titles don't change.
+
+No new delay: the last is still the strip's (450ms), inside `REVEAL_MS` with the module's
+`--reveal-ms`. Transform and opacity only. The tile's box is the same at start and end (R11,
+R38): the swapped counts share one cell sized to the larger label.
+
+**R59** — **Tests**, in the existing mock suites' style (`mocks/MilestonesTileMock.test.tsx`,
+using `shown` from `mocks/shown.ts`):
+- the list renders a row for each of the 14 milestones in `PLAN_MILESTONES` order; in the start
+  phase each reads "title done/total", in the end phase "title total/total";
+- each open row's fill and count carry exactly its strip segment's delay, and its fill runs from
+  done/total to 1;
+- closed rows contain no `data-reveal-part`;
+- the list container carries `hidden md:grid` (and its column classes are `md:`-prefixed), so it
+  shows only from `md`; jsdom ignores media queries, so the row and reveal tests above still run;
+- the header still reads "4 of 14 milestones" at start and "14 of 14 milestones" at end;
+- the shared mock contract (`tileMocks.test.tsx`) still passes.
 
 ## User Stories
 
@@ -942,6 +1016,19 @@ Added by the second 2026-12-11 amendment:
 71. As the owner, I want the result checked on the dev server in both themes at desktop and phone
     width, so that I see what I picked is what shipped.
 
+Added by the third 2026-12-11 amendment:
+
+72. As a visitor, I want the Milestones tile to name every milestone of the plan, so that I see
+    what the whole road is made of, not just how many pieces it has.
+73. As a visitor, I want to see at a glance which milestones are done and which are still ahead,
+    so that the progress reads without counting segments.
+74. As a visitor, I want each open milestone to fill as its strip segment does, so that the list
+    and the strip tell one story.
+75. As a desktop visitor, I want the Milestones tile as full as the Plan tile beside it, so that
+    the first section doesn't look half-finished.
+76. As a phone visitor, I want the Milestones tile kept to its header and strip, so that one
+    decorative tile doesn't take a screen and a half of scrolling.
+
 ## Acceptance Criteria
 
 - [ ] Logged out, `/` renders chrome bar, hero, a grid of exactly five tiles (PLAN, TODAY, REVIEW,
@@ -1080,6 +1167,24 @@ Added by the second 2026-12-11 amendment:
 - [ ] Verified per R55 on :3010 (light and dark, 1280 and 375): no orphan cells, captions per R52,
       hover reveals play, nothing clips at 375px. Run by the orchestrator, not an issue slice.
 
+### Amendment 3, 2026-12-11
+
+- [ ] MILESTONES shows, top to bottom, the header, a list of all 14 milestones in
+      `PLAN_MILESTONES` order, and the 14-segment strip on the mock's floor.
+- [ ] Each row shows its title, an `h-1` bar (`bg-foreground/[0.08]` track, `bg-primary` fill)
+      filled to done/total, and a tabular "done/total"; closed rows' titles are muted, open rows'
+      in `text-foreground`. Tokens only.
+- [ ] The list is hidden below `md` (the tile is header and strip there); from `md`, two columns,
+      reading down the first column and then the second.
+- [ ] Beside PLAN at `md` and `lg` the list fills the space between header and strip; no large
+      empty band.
+- [ ] On reveal each open row's bar fills to full and its count cross-fades to total/total at its
+      strip segment's delay; closed rows have no reveal part; the header ends at "14 of 14
+      milestones". Transform and opacity only; no delay beyond the existing 450ms; the tile's box
+      is unchanged between start and end.
+- [ ] The mock stays `aria-hidden`, inert and free of product imports (`expectMockContract`).
+- [ ] R59's tests pass; `npm test`, `npm run lint` and a type check pass in `client/`.
+
 ## Edge States
 
 | Condition | Expected |
@@ -1120,6 +1225,11 @@ Added by the second 2026-12-11 amendment:
 | **S2 at `lg`** | Still two columns: Today and Focus mode each take half the container, My day all of it. No third column, no orphan. |
 | **Screen reader moving by heading** | Hears the `h1`, then "The whole road.", "Then just today.", "When the day's done.", then the close's `h2`. |
 | **JS off (second amendment)** | All headings, subheads, captions and tiles are present in their start state, in section order. |
+| **MILESTONES below `md`** | The list is hidden; the tile is header and strip, sized to its content as before amendment 3; nothing clips at 320px. |
+| **MILESTONES at `md`, half the section's width** | Two columns of seven; a long title truncates with an ellipsis rather than pushing its bar or count out. |
+| **MILESTONES row taller than the list** | The list's rows spread over the space between header and strip; the strip stays on the floor. |
+| **MILESTONES under reduced motion** | Static end state: every bar full, every count total/total, the header "14 of 14 milestones". |
+| **MILESTONES, pointer leaves mid-reveal** | Bars, counts and the header return to start together, as every reveal part does. |
 
 ## Out of Scope
 
@@ -1166,3 +1276,6 @@ Added by the second 2026-12-11 amendment:
 | Captions always under the label row, below the mock | Every label on one edge read as a table; the owner picked the checkerboard (D24) |
 | Choosing `captionAt` by position (odd/even) in the grid | Breaks when a tile moves or spans; fixed per tile is what the owner approved (R52) |
 | A verification issue slice | The owner wants the orchestrator to verify after the slices land (D25) |
+| Filling the empty MILESTONES middle by stretching the strip or enlarging the header | Bigger shapes, still no content; the owner asked for something inside (D27) |
+| Row-major two-column milestone list | Reads across, zig-zagging plan order; down one column then the next keeps the road in order (R57) |
+| Ticking open MILESTONES rows in a separate stagger from the strip | List and strip would disagree mid-reveal; one delay per milestone keeps them in step (R58) |
