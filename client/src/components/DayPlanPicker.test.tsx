@@ -45,7 +45,7 @@ const open = async (
         date="2026-12-09"
         addedItemIds={new Set(props.added ?? [])}
         full={props.full ?? false}
-        onAdded={onAdded}
+        beginAdd={() => onAdded}
         onClose={onClose}
       />
     </div>

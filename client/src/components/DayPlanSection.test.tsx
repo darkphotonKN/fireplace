@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import DayPlanSection from './DayPlanSection';
 import { toDateOnly } from '@/lib/itemDates';
@@ -27,6 +27,9 @@ const getCustomDayPlan = vi.fn();
 const addCustomDayPlanEntry = vi.fn();
 const removeCustomDayPlanEntry = vi.fn();
 const listDayPlanCandidates = vi.fn();
+const skipDayPlanEntry = vi.fn();
+const orderCustomDayPlan = vi.fn();
+const setFocusStyle = vi.fn();
 
 vi.mock('@/services/api', () => ({
   fetchChecklist: (...a: unknown[]) => fetchChecklist(...a),
@@ -46,6 +49,9 @@ vi.mock('@/api/insights', () => ({
   addCustomDayPlanEntry: (...a: unknown[]) => addCustomDayPlanEntry(...a),
   removeCustomDayPlanEntry: (...a: unknown[]) => removeCustomDayPlanEntry(...a),
   listDayPlanCandidates: (...a: unknown[]) => listDayPlanCandidates(...a),
+  skipDayPlanEntry: (...a: unknown[]) => skipDayPlanEntry(...a),
+  orderCustomDayPlan: (...a: unknown[]) => orderCustomDayPlan(...a),
+  setFocusStyle: (...a: unknown[]) => setFocusStyle(...a),
 }));
 
 // ---------------------------------------------------------------------------
@@ -199,6 +205,9 @@ const freezeDate = (now: Date) => {
 
 beforeEach(() => {
   window.localStorage.clear();
+  // The card opens in Focus (FS-BQ6GA R40); every test outside 'Focus mode'
+  // is about List, the card as it was, so it starts there.
+  window.localStorage.setItem('dayPlanMode', 'list');
   fetchChecklist.mockReset().mockResolvedValue(ITEMS);
   getDayPlan.mockReset().mockResolvedValue(PLAN);
   getCustomDayPlan.mockReset().mockResolvedValue(myDay());
@@ -219,6 +228,15 @@ beforeEach(() => {
       ticked: true,
     }));
   untickDayPlanEntry.mockReset().mockResolvedValue(undefined);
+  orderCustomDayPlan.mockReset();
+  // The account stores the style and answers it alone (FS-BQ6GA R69).
+  setFocusStyle.mockReset().mockImplementation(async (style: string) => style);
+  skipDayPlanEntry
+    .mockReset()
+    .mockImplementation(async (id: string) => ({
+      ...[STEP, NEW, DONE].find((e) => e.id === id),
+      skippedAt: new Date().toISOString(),
+    }));
 });
 
 afterEach(() => {
@@ -231,6 +249,801 @@ describe('DayPlanSection', () => {
     expect(getDayPlan).toHaveBeenCalledWith('plan-1', today());
     expect(fetchChecklist).toHaveBeenCalledWith('plan-1', 'longterm');
     expect(planMyDay).not.toHaveBeenCalled();
+  });
+
+  describe('Focus mode (FS-BQ6GA R40–R52)', () => {
+    beforeEach(() => window.localStorage.removeItem('dayPlanMode'));
+
+    const focus = () => screen.getByRole('region', { name: 'Focus' });
+    /** The current to-do: the step Path opens in place (R42, R61). */
+    const current = () => within(focus()).getByRole('listitem', { current: 'step' });
+    const press = (name: string) =>
+      userEvent.click(within(current()).getByRole('button', { name }));
+    const mode = (name: 'List' | 'Focus') =>
+      within(screen.getByRole('group', { name: 'Mode' })).getByRole('button', { name });
+    const renderFocus = async () => {
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+    };
+
+    it('should open in Focus beside the plan switch, and remember List on this device', async () => {
+      await renderFocus();
+      expect(mode('Focus')).toHaveAttribute('aria-pressed', 'true');
+      expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+      expect(within(current()).getByText('1 of 3')).toBeTruthy();
+      expect(within(current()).getByText('Start here')).toBeTruthy();
+
+      await userEvent.click(mode('List'));
+
+      expect(screen.queryByRole('region', { name: 'Focus' })).toBeNull();
+      expect(screen.getByRole('checkbox', { name: 'Done for today: Write the release notes' })).toBeTruthy();
+      expect(window.localStorage.getItem('dayPlanMode')).toBe('list');
+      cleanup();
+      mount();
+      await screen.findByRole('checkbox', { name: 'Done for today: Write the release notes' });
+      expect(mode('List')).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('should show no switch while the plan has no entries (R40, R64)', async () => {
+      getDayPlan.mockResolvedValue(planned([]));
+      mount();
+      expect(await screen.findByText('Nothing to plan for today.')).toBeTruthy();
+      expect(screen.queryByRole('group', { name: 'Mode' })).toBeNull();
+    });
+
+    it('should tick the current to-do on Done for today without the ask, and serve the next (R47)', async () => {
+      await renderFocus();
+
+      await press('Done for today');
+
+      expect(tickDayPlanEntry).toHaveBeenCalledWith('e-step', undefined);
+      expect(within(current()).getByText('Book a demo slot')).toBeTruthy();
+      expect(within(current()).getByText('2 of 3')).toBeTruthy();
+      expect(within(current()).getByText('Now')).toBeTruthy();
+      expect(screen.queryByText(/Also mark/)).toBeNull();
+      expect(updateChecklistItem).not.toHaveBeenCalled();
+    });
+
+    it('should tick and then mark the item done on Done for good (R48)', async () => {
+      updateChecklistItem.mockImplementation(async (id: string) => ({
+        ...ITEMS.find((i) => i.id === id),
+        done: true,
+      }));
+      await renderFocus();
+
+      await press('Done for good');
+
+      expect(tickDayPlanEntry).toHaveBeenCalledWith('e-step', undefined);
+      await waitFor(() =>
+        expect(updateChecklistItem).toHaveBeenCalledWith('S1', { done: true }, 'plan-1')
+      );
+      expect(within(focus()).getByText('done for good')).toBeTruthy();
+    });
+
+    it('should only tick on Done for good when the item is already done (R48)', async () => {
+      getDayPlan.mockResolvedValue(planned([{ label: 'Bugs', entries: [DONE] }]));
+      await renderFocus();
+
+      await press('Done for good');
+
+      expect(tickDayPlanEntry).toHaveBeenCalledWith('e-done', undefined);
+      await settle();
+      expect(updateChecklistItem).not.toHaveBeenCalled();
+    });
+
+    describe('a new step (R49)', () => {
+      beforeEach(() => {
+        getDayPlan.mockResolvedValue(planned([{ label: 'Release', entries: [NEW, STEP] }]));
+      });
+
+      it('should add the step first, then tick it bound to the new item', async () => {
+        createsDemoSlot();
+        await renderFocus();
+
+        await press('Done for today');
+
+        await waitFor(() => expect(tickDayPlanEntry).toHaveBeenCalledWith('e-new', 'S9'));
+        expect(createChecklistItem).toHaveBeenCalledWith('Book a demo slot', 'plan-1', 'longterm', {
+          type: 'task',
+          parentId: 'M1',
+        });
+        expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+      });
+
+      it('should tick nothing when the add fails, and say so as the add does', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        createChecklistItem.mockRejectedValue(new Error('down'));
+        await renderFocus();
+
+        await press('Done for good');
+
+        expect(await screen.findByText('Failed to add suggested task. Please try again.')).toBeTruthy();
+        expect(tickDayPlanEntry).not.toHaveBeenCalled();
+        expect(updateChecklistItem).not.toHaveBeenCalled();
+        expect(within(current()).getByText('Book a demo slot')).toBeTruthy();
+      });
+
+      it('should hold the actions while the add is in flight (R49)', async () => {
+        createChecklistItem.mockReturnValue(deferred<unknown>().promise);
+        await renderFocus();
+
+        await press('Done for today');
+
+        for (const name of ['Done for today', 'Done for good', 'Skip for now']) {
+          expect(within(current()).getByRole('button', { name })).toBeDisabled();
+        }
+      });
+
+      it('should tick nothing when Plan again starts while the add is in flight (R51)', async () => {
+        const create = deferred<unknown>();
+        createChecklistItem.mockReturnValue(create.promise);
+        planMyDay.mockReturnValue(deferred<unknown>().promise);
+        await renderFocus();
+
+        await press('Done for today');
+        await userEvent.click(planAgain());
+        await act(async () =>
+          create.resolve(item('S9', { parentId: 'M1', description: 'Book a demo slot' }))
+        );
+
+        expect(tickDayPlanEntry).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('Skip for now (R50)', () => {
+      it('should send the current to-do to the end at once, tagged, and persist it', async () => {
+        const call = deferred<unknown>();
+        skipDayPlanEntry.mockReturnValue(call.promise);
+        await renderFocus();
+
+        await press('Skip for now');
+
+        expect(skipDayPlanEntry).toHaveBeenCalledWith('e-step');
+        expect(within(current()).getByText('Book a demo slot')).toBeTruthy();
+        const steps = within(focus()).getAllByRole('listitem');
+        expect(steps.at(-1)).toHaveTextContent('Write the release notes');
+        expect(steps.at(-1)).toHaveTextContent('skipped');
+        await act(async () => call.resolve({ ...STEP, skippedAt: new Date().toISOString() }));
+        expect(within(current()).getByText('Book a demo slot')).toBeTruthy();
+      });
+
+      it('should send it after one the server skipped, even when this clock runs behind (R20)', async () => {
+        // The server's stamp is an hour ahead of this device's clock.
+        const ahead = new Date(Date.now() + 60 * 60_000).toISOString();
+        getDayPlan.mockResolvedValue(
+          planned([{ label: 'Release', entries: [STEP, { ...DONE, skippedAt: ahead }] }])
+        );
+        skipDayPlanEntry.mockReturnValue(deferred<unknown>().promise);
+        await renderFocus();
+        expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+
+        await press('Skip for now');
+
+        expect(within(current()).getByText('Fix the login bug')).toBeTruthy();
+        expect(within(focus()).getAllByRole('listitem').at(-1)).toHaveTextContent(
+          'Write the release notes'
+        );
+      });
+
+      it('should move it back when the skip fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        skipDayPlanEntry.mockRejectedValue(unavailable());
+        await renderFocus();
+
+        await press('Skip for now');
+
+        await waitFor(() =>
+          expect(within(current()).getByText('Write the release notes')).toBeTruthy()
+        );
+        expect(within(focus()).queryByText('skipped')).toBeNull();
+      });
+
+      it('should quietly read the day again when the entry went with a redraw, by code', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        skipDayPlanEntry.mockRejectedValue(notFound('prose that may change'));
+        await renderFocus();
+
+        await press('Skip for now');
+
+        await waitFor(() => expect(getDayPlan).toHaveBeenCalledTimes(2));
+        expect(error).not.toHaveBeenCalled();
+        expect(screen.queryByTestId('day-plan-skeleton')).toBeNull();
+      });
+    });
+
+    it('should hold the actions while Plan again is drawing (R51)', async () => {
+      planMyDay.mockReturnValue(deferred<unknown>().promise);
+      await renderFocus();
+
+      await userEvent.click(planAgain());
+
+      for (const name of ['Done for today', 'Done for good', 'Skip for now']) {
+        expect(within(current()).getByRole('button', { name })).toBeDisabled();
+      }
+    });
+
+    it("should hold the actions while the current to-do's own skip is in flight (R51)", async () => {
+      getDayPlan.mockResolvedValue(planned([{ label: 'Release', entries: [STEP] }]));
+      const call = deferred<unknown>();
+      skipDayPlanEntry.mockReturnValue(call.promise);
+      await renderFocus();
+
+      await press('Skip for now');
+
+      for (const name of ['Done for today', 'Done for good', 'Skip for now']) {
+        expect(within(current()).getByRole('button', { name })).toBeDisabled();
+      }
+      await act(async () => call.resolve({ ...STEP, skippedAt: new Date().toISOString() }));
+      expect(within(current()).getByRole('button', { name: 'Done for today' })).toBeEnabled();
+    });
+
+    it("should hold the actions while the current to-do's own tick is in flight (R51)", async () => {
+      getDayPlan.mockResolvedValue(
+        planned([{ label: 'Release', entries: [{ ...STEP, ticked: true }, NEW] }])
+      );
+      const call = deferred<undefined>();
+      untickDayPlanEntry.mockReturnValue(call.promise);
+      window.localStorage.setItem('dayPlanMode', 'list');
+      await renderSection();
+
+      // Unticked in List, it is the current to-do again while the untick is in flight.
+      await userEvent.click(
+        screen.getByRole('checkbox', { name: 'Done for today: Write the release notes' })
+      );
+      await userEvent.click(mode('Focus'));
+
+      expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+      for (const name of ['Done for today', 'Done for good', 'Skip for now']) {
+        expect(within(current()).getByRole('button', { name })).toBeDisabled();
+      }
+      await act(async () => call.resolve(undefined));
+      expect(within(current()).getByRole('button', { name: 'Done for today' })).toBeEnabled();
+    });
+
+    it('should open in Focus with storage blocked, and keep a pick of List for the visit (R40)', async () => {
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new DOMException('blocked', 'SecurityError');
+      });
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('blocked', 'SecurityError');
+      });
+      await renderFocus();
+      expect(mode('Focus')).toHaveAttribute('aria-pressed', 'true');
+
+      await userEvent.click(mode('List'));
+
+      expect(screen.queryByRole('region', { name: 'Focus' })).toBeNull();
+      expect(mode('List')).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it("should serve My day's queue with its add controls still there", async () => {
+      getDayPlan.mockResolvedValue(notPlanned());
+      getCustomDayPlan.mockResolvedValue(
+        myDay([
+          { id: 'c-1', kind: 'existing_item', itemId: 'S1', parentItemId: 'M1', text: 'Write the release notes', reason: '', ticked: false, skippedAt: '2026-12-10T09:00:00Z' },
+          { id: 'c-2', kind: 'existing_item', itemId: 'M1', text: 'Ship the beta', reason: '', ticked: false },
+        ])
+      );
+      await renderFocus();
+
+      expect(within(current()).getByText('Ship the beta')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Add to-dos' })).toBeTruthy();
+    });
+
+    it("should show That's the day once every entry is ticked (R63)", async () => {
+      getDayPlan.mockResolvedValue(
+        planned([{ label: 'Release', entries: [{ ...STEP, ticked: true }] }])
+      );
+      await renderFocus();
+
+      expect(within(focus()).getByRole('heading', { name: "That's the day" })).toBeTruthy();
+      expect(within(focus()).getByText('All 1 done.')).toBeTruthy();
+    });
+  });
+
+  describe('the focus style in the cogs (FS-BQ6GA R67–R70)', () => {
+    beforeEach(() => window.localStorage.removeItem('dayPlanMode'));
+
+    /** Path's rail: what tells Path from the other three styles (R61). */
+    const pathRail = () => screen.queryByRole('list', { name: 'Your day, step by step' });
+    const styleTrigger = () => screen.getByRole('button', { name: /^Focus style/ });
+    const openCog = () => userEvent.click(cog()!);
+    const back = () => userEvent.click(screen.getByRole('button', { name: 'Back to day plan' }));
+    const pickStyle = async (label: string) => {
+      await userEvent.click(styleTrigger());
+      await userEvent.click(screen.getByRole('option', { name: label }));
+    };
+    const withStyle = (focusStyle: string) =>
+      planned(PLAN.groups, { settings: { ...PLAN.settings, focusStyle } });
+
+    it("should show the style in both cogs, below the others, and render Focus in a new one at once while it saves", async () => {
+      getDayPlan.mockResolvedValue(withStyle('path'));
+      getCustomDayPlan.mockResolvedValue(myDay([{ ...STEP, id: 'c-step', reason: '' }]));
+      const saved = deferred<string>();
+      setFocusStyle.mockReturnValue(saved.promise);
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+      expect(pathRail()).toBeTruthy();
+
+      await openCog();
+      const blocks = [/^Hours a day$/, /^Start fresh each day$/, /^Focus style$/].map(
+        (name) => screen.getByText(name)
+      );
+      expect(blocks.map((b) => b.compareDocumentPosition(blocks[2]))).toEqual([
+        Node.DOCUMENT_POSITION_FOLLOWING,
+        Node.DOCUMENT_POSITION_FOLLOWING,
+        0,
+      ]);
+      expect(styleTrigger()).toHaveAccessibleName('Focus style Path');
+      await pickStyle('Deck');
+      expect(setFocusStyle).toHaveBeenCalledExactlyOnceWith('deck');
+      await back();
+
+      // Shown at once, before the save lands (R69).
+      expect(screen.getByRole('region', { name: 'Focus' })).toBeTruthy();
+      expect(pathRail()).toBeNull();
+      await act(async () => saved.resolve('deck'));
+      expect(pathRail()).toBeNull();
+
+      // My day's cog holds it too, under the reset, with no hours (R67).
+      await userEvent.click(
+        within(screen.getByRole('group', { name: 'Plan' })).getByRole('button', { name: 'My day' })
+      );
+      await openCog();
+      expect(screen.queryByText('Hours a day')).toBeNull();
+      expect(screen.getByText('Start fresh each day')).toBeTruthy();
+      expect(styleTrigger()).toHaveAccessibleName('Focus style Deck');
+      expect(planMyDay).not.toHaveBeenCalled();
+    });
+
+    it('should return to the saved style and say so quietly when the last save fails', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      getDayPlan.mockResolvedValue(withStyle('spotlight'));
+      setFocusStyle.mockRejectedValue(unavailable());
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+      await openCog();
+
+      await pickStyle('Path');
+
+      await screen.findByText("Couldn't save. Try again.");
+      expect(styleTrigger()).toHaveAccessibleName('Focus style Spotlight');
+      await back();
+      expect(pathRail()).toBeNull();
+      // Opening the cog again starts without the failure (FS-KK5FT R41).
+      await openCog();
+      expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
+    });
+
+    it("should keep a style saved during a re-read over the older one the read brings back", async () => {
+      // Turning the reset off while My day is not planned reads the day
+      // again (FS-KK5FT R42): that read is held while the style saves.
+      getDayPlan.mockResolvedValue(withStyle('deck'));
+      setDayPlanReset.mockImplementation(
+        async (_: string, resetEnabled: boolean, resetHour: number, resetKeepTodos: boolean) => ({
+          ...withStyle('deck').settings,
+          resetEnabled,
+          resetHour,
+          resetKeepTodos,
+        })
+      );
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+      await openCog();
+      const read = deferred<unknown>();
+      getDayPlan.mockImplementationOnce(() => read.promise);
+      await userEvent.click(screen.getByRole('switch', { name: 'Start fresh each day' }));
+      await waitFor(() => expect(getDayPlan).toHaveBeenCalledTimes(2));
+
+      await pickStyle('Path');
+      await waitFor(() => expect(setFocusStyle).toHaveBeenCalledWith('path'));
+      await settle();
+      await act(async () =>
+        read.resolve(
+          planned(PLAN.groups, {
+            settings: { ...withStyle('deck').settings, resetEnabled: false },
+          })
+        )
+      );
+
+      expect(styleTrigger()).toHaveAccessibleName('Focus style Path');
+      await back();
+      expect(pathRail()).toBeTruthy();
+    });
+
+    it('should render Path for a style this client does not know (R70)', async () => {
+      getDayPlan.mockResolvedValue(withStyle('carousel'));
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+      expect(pathRail()).toBeTruthy();
+      await openCog();
+      expect(styleTrigger()).toHaveAccessibleName('Focus style Path');
+    });
+  });
+
+  describe('Order my day (FS-BQ6GA R53–R58)', () => {
+    /** My day's own entries, in the order picked: no whys yet. */
+    const COOK = { id: 'c-cook', kind: 'existing_item', itemId: 'S1', parentItemId: 'M1', text: 'Write the release notes', reason: '', ticked: false };
+    const SHOP = { id: 'c-shop', kind: 'existing_item', itemId: 'M1', text: 'Ship the beta', reason: '', ticked: false };
+    const PICKED = myDay([COOK, SHOP], { ordersRemaining: 5 });
+    /** FireIntelligence's order of PICKED: shop first, each with a why. */
+    const ORDERED = myDay(
+      [
+        { ...SHOP, reason: 'Everything else hangs off it' },
+        { ...COOK, reason: 'Notes follow the ship' },
+      ],
+      { ordersRemaining: 4 }
+    );
+
+    const focus = () => screen.getByRole('region', { name: 'Focus' });
+    const current = () => within(focus()).getByRole('listitem', { current: 'step' });
+    const orderButton = () => screen.queryByRole('button', { name: 'Order my day' });
+    /** Text on screen, not the status line that also announces it. */
+    const VISIBLE = { ignore: '[role="status"], [role="status"] *, script, style' };
+
+    beforeEach(() => {
+      window.localStorage.removeItem('dayPlanMode');
+      getDayPlan.mockResolvedValue(notPlanned());
+      getCustomDayPlan.mockResolvedValue(PICKED);
+    });
+
+    it('should nudge in Focus before ordering, and serve FireIntelligence\'s order with its whys once pressed (R53, R55)', async () => {
+      orderCustomDayPlan.mockResolvedValue({ outcome: 'ordered', plan: ORDERED });
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+      expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+      expect(screen.getByText('Not sure where to start?')).toBeTruthy();
+      // Only the press orders, never the read (ADR-0019).
+      expect(orderCustomDayPlan).not.toHaveBeenCalled();
+
+      await userEvent.click(orderButton()!);
+
+      expect(orderCustomDayPlan).toHaveBeenCalledWith('plan-1', today());
+      expect(within(current()).getByText('Ship the beta')).toBeTruthy();
+      expect(within(current()).getByText('Everything else hangs off it')).toBeTruthy();
+      expect(screen.queryByText('Not sure where to start?')).toBeNull();
+      expect(screen.getByRole('button', { name: 'order again' })).toBeTruthy();
+    });
+
+    it("should say it is working while the order runs, holding My day's ticks and removes but not its adds (R54)", async () => {
+      const call = deferred<unknown>();
+      orderCustomDayPlan.mockReturnValue(call.promise);
+      window.localStorage.setItem('dayPlanMode', 'list');
+      mount();
+      await screen.findByRole('list', { name: 'My day' });
+
+      await userEvent.click(orderButton()!);
+
+      expect(screen.getByRole('status')).toHaveTextContent(/is working out where to start/);
+      expect(orderButton()).toBeNull();
+      const tick = screen.getByRole('checkbox', { name: 'Done for today: Write the release notes' });
+      expect(tick).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Remove Ship the beta' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Add to-dos' })).toBeEnabled();
+
+      await act(async () => call.resolve({ outcome: 'ordered', plan: ORDERED }));
+
+      // Said politely once it lands.
+      expect(screen.getByRole('status')).toHaveTextContent(/^Ordered by FireIntelligence™\.$/);
+      expect(within(screen.getByRole('list', { name: 'My day' })).getAllByRole('listitem')[0]).toHaveTextContent('Ship the beta');
+      expect(screen.getByText(/^Ordered by/, VISIBLE)).toHaveTextContent('Ordered by FireIntelligence™');
+      // The pressed button is gone: the focus comes back to order again.
+      expect(screen.getByRole('button', { name: 'order again' })).toHaveFocus();
+    });
+
+    it('should keep your order on kept, say so until the next order, and still offer one (R55)', async () => {
+      orderCustomDayPlan
+        .mockResolvedValueOnce({ outcome: 'kept', plan: PICKED })
+        .mockReturnValueOnce(deferred<unknown>().promise);
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+
+      await userEvent.click(orderButton()!);
+
+      const KEPT = "FireIntelligence™ couldn't order your day, so it kept your order.";
+      expect(screen.getByRole('status')).toHaveTextContent(KEPT);
+      expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+
+      await userEvent.click(orderButton()!);
+
+      expect(screen.getByRole('status')).not.toHaveTextContent(/kept your order/);
+      expect(screen.queryByText(/kept your order/)).toBeNull();
+    });
+
+    it('should say there are no more orders today on a 429, by code, the plan as it was (R57)', async () => {
+      orderCustomDayPlan.mockRejectedValue(
+        apiError('DAY_PLAN_ORDER_LIMIT', 429, 'prose that may change')
+      );
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+
+      await userEvent.click(orderButton()!);
+
+      expect(screen.getByText('No more orders today', VISIBLE)).toBeTruthy();
+      expect(orderButton()).toBeNull();
+      expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+      // Said politely, and the pressed button's focus goes somewhere named.
+      expect(screen.getByRole('status')).toHaveTextContent('No more orders today');
+      expect(screen.getByRole('group', { name: 'Order my day' })).toHaveFocus();
+    });
+
+    it('should keep no more orders today when a re-read taken before the refusal lands after it (R57)', async () => {
+      const reread = deferred<unknown>();
+      getCustomDayPlan.mockResolvedValueOnce(PICKED).mockReturnValueOnce(reread.promise);
+      // A refused tick re-reads both plans quietly.
+      tickDayPlanEntry.mockRejectedValue(
+        apiError('DAY_PLAN_ENTRY_NOT_TICKABLE', 400, 'prose that may change')
+      );
+      orderCustomDayPlan.mockRejectedValue(
+        apiError('DAY_PLAN_ORDER_LIMIT', 429, 'prose that may change')
+      );
+      window.localStorage.setItem('dayPlanMode', 'list');
+      mount();
+      await screen.findByRole('list', { name: 'My day' });
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Done for today: Ship the beta' }));
+      await waitFor(() => expect(getCustomDayPlan).toHaveBeenCalledTimes(2));
+
+      await userEvent.click(orderButton()!);
+      expect(screen.getByText('No more orders today', VISIBLE)).toBeTruthy();
+      // Read before the refusal, it still counts 5: the count only falls within a day.
+      await act(async () => reread.resolve(PICKED));
+
+      expect(orderButton()).toBeNull();
+      expect(screen.getByText('No more orders today', VISIBLE)).toBeTruthy();
+    });
+
+    it('should name the block the focus comes back to when the order leaves Focus nothing to offer (R56)', async () => {
+      orderCustomDayPlan.mockResolvedValue({
+        outcome: 'ordered',
+        plan: myDay(
+          [
+            { ...SHOP, reason: 'Everything else hangs off it' },
+            { ...COOK, reason: 'Notes follow the ship', ticked: true },
+          ],
+          { ordersRemaining: 4 }
+        ),
+      });
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+
+      await userEvent.click(orderButton()!);
+      await settle();
+
+      expect(screen.queryByRole('button', { name: 'order again' })).toBeNull();
+      expect(screen.getByRole('group', { name: 'Order my day' })).toHaveFocus();
+    });
+
+    it("should credit FireIntelligence in List once ordered, with no more orders at 0 left, and offer nothing on FireIntelligence's plan (R56, R58)", async () => {
+      window.localStorage.setItem('dayPlanMode', 'list');
+      getDayPlan.mockResolvedValue(PLAN);
+      getCustomDayPlan.mockResolvedValue({ ...ORDERED, ordersRemaining: 0 });
+      await renderSection();
+
+      expect(orderButton()).toBeNull();
+      expect(screen.queryByText(/^Ordered by/, VISIBLE)).toBeNull();
+
+      await userEvent.click(
+        within(screen.getByRole('group', { name: 'Plan' })).getByRole('button', { name: 'My day' })
+      );
+
+      expect(screen.getByText(/^Ordered by/, VISIBLE)).toHaveTextContent('Ordered by FireIntelligence™');
+      expect(screen.getByText('No more orders today', VISIBLE)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'order again' })).toBeNull();
+    });
+
+    it('should say the order failed and keep the button on any other failure (R57)', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      orderCustomDayPlan.mockRejectedValue(unavailable());
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+
+      await userEvent.click(orderButton()!);
+
+      expect(screen.getByRole('status')).toHaveTextContent("Couldn't order your day. Try again.");
+      expect(orderButton()).toBeEnabled();
+      expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+    });
+
+    describe('a response the server built before the order, landing after it (R55)', () => {
+      /** My day's rows by their to-do's text, in order. */
+      const rowTexts = () =>
+        within(screen.getByRole('list', { name: 'My day' }))
+          .getAllByRole('button', { name: /^Remove / })
+          .map((b) => b.getAttribute('aria-label')!.replace(/^Remove /, ''));
+      const LOGIN = { id: 'c-login', kind: 'existing_item', itemId: 'S2', parentItemId: 'M1', text: 'Fix the login bug', reason: '', ticked: false };
+      const expectOrdered = () => {
+        expect(screen.getByText('Everything else hangs off it')).toBeTruthy();
+        expect(screen.getByText(/^Ordered by/, VISIBLE)).toBeTruthy();
+        expect(screen.queryByText('Not sure where to start?')).toBeNull();
+      };
+
+      beforeEach(() => window.localStorage.setItem('dayPlanMode', 'list'));
+
+      it("should keep the order on screen when an add sent before it lands after it, the add last", async () => {
+        const add = deferred<unknown>();
+        addCustomDayPlanEntry.mockReturnValue(add.promise);
+        listDayPlanCandidates.mockResolvedValue([
+          { itemId: 'S2', text: 'Fix the login bug', parentItemId: 'M1', parentText: 'Ship the beta' },
+        ]);
+        orderCustomDayPlan.mockResolvedValue({ outcome: 'ordered', plan: ORDERED });
+        mount();
+        await screen.findByRole('list', { name: 'My day' });
+        await userEvent.click(screen.getByRole('button', { name: 'Add to-dos' }));
+        await userEvent.click(await screen.findByRole('button', { name: /^Fix the login bug/ }));
+
+        await userEvent.click(orderButton()!);
+        expect(rowTexts()).toEqual(['Ship the beta', 'Write the release notes']);
+        // Built before the order committed: the old positions, no whys.
+        await act(async () =>
+          add.resolve(myDay([COOK, SHOP, LOGIN], { ordersRemaining: 5 }))
+        );
+
+        expect(rowTexts()).toEqual(['Ship the beta', 'Write the release notes', 'Fix the login bug']);
+        expectOrdered();
+      });
+
+      it('should keep the order on screen when a re-read taken before it lands after it', async () => {
+        const reread = deferred<unknown>();
+        getCustomDayPlan.mockResolvedValueOnce(PICKED).mockReturnValueOnce(reread.promise);
+        // A refused tick re-reads both plans quietly.
+        tickDayPlanEntry.mockRejectedValue(
+          apiError('DAY_PLAN_ENTRY_NOT_TICKABLE', 400, 'prose that may change')
+        );
+        orderCustomDayPlan.mockResolvedValue({ outcome: 'ordered', plan: ORDERED });
+        mount();
+        await screen.findByRole('list', { name: 'My day' });
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Done for today: Ship the beta' }));
+        await waitFor(() => expect(getCustomDayPlan).toHaveBeenCalledTimes(2));
+
+        await userEvent.click(orderButton()!);
+        await act(async () => reread.resolve(PICKED));
+
+        expect(rowTexts()).toEqual(['Ship the beta', 'Write the release notes']);
+        expectOrdered();
+      });
+    });
+
+    it("should hold My day's Focus actions while ordering, but not a Skip on FireIntelligence's entry for a shared item (R54)", async () => {
+      getDayPlan.mockResolvedValue(PLAN);
+      orderCustomDayPlan.mockReturnValue(deferred<unknown>().promise);
+      const pickPlan = (name: string) =>
+        userEvent.click(within(screen.getByRole('group', { name: 'Plan' })).getByRole('button', { name }));
+      const action = (name: string) => within(current()).getByRole('button', { name });
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+      await pickPlan('My day');
+
+      await userEvent.click(orderButton()!);
+
+      for (const name of ['Done for today', 'Done for good', 'Skip for now']) {
+        expect(action(name)).toBeDisabled();
+      }
+      await pickPlan('FireIntelligence');
+      // STEP is S1, which My day holds too: its tick lands in My day, its skip doesn't.
+      expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+      expect(action('Done for today')).toBeDisabled();
+      expect(action('Skip for now')).toBeEnabled();
+
+      await userEvent.click(action('Skip for now'));
+      expect(skipDayPlanEntry).toHaveBeenCalledWith('e-step');
+    });
+
+    describe('an order still in flight when the card moves on', () => {
+      const WORKING = /is working out where to start/;
+      const expectFree = () => {
+        expect(screen.getByRole('status')).not.toHaveTextContent(WORKING);
+        expect(orderButton()).toBeEnabled();
+        for (const name of ['Done for today', 'Skip for now']) {
+          expect(within(current()).getByRole('button', { name })).toBeEnabled();
+        }
+      };
+
+      it("should free the new day's card, drop the old response, and leave a newer order working", async () => {
+        freezeDate(new Date(2026, 9, 25, 23, 59));
+        const first = deferred<unknown>();
+        orderCustomDayPlan.mockReturnValueOnce(first.promise).mockReturnValueOnce(deferred<unknown>().promise);
+        getCustomDayPlan.mockResolvedValue({ ...PICKED, date: '2026-10-25' });
+        mount();
+        await screen.findByRole('region', { name: 'Focus' });
+        await userEvent.click(orderButton()!);
+        expect(screen.getByRole('status')).toHaveTextContent(WORKING);
+
+        getDayPlan.mockResolvedValue(notPlanned({ date: '2026-10-26' }));
+        getCustomDayPlan.mockResolvedValue({ ...PICKED, date: '2026-10-26' });
+        vi.setSystemTime(new Date(2026, 9, 26, 0, 1));
+        await refocus();
+        await waitFor(() => expect(getCustomDayPlan).toHaveBeenLastCalledWith('plan-1', '2026-10-26'));
+        await settle();
+
+        expectFree();
+        await userEvent.click(orderButton()!);
+        expect(orderCustomDayPlan).toHaveBeenLastCalledWith('plan-1', '2026-10-26');
+        // Yesterday's order settles late: today's keeps working, its plan untouched.
+        await act(async () => first.resolve({ outcome: 'ordered', plan: { ...ORDERED, date: '2026-10-25' } }));
+
+        expect(screen.getByRole('status')).toHaveTextContent(WORKING);
+        expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+      });
+
+      it("should serve only the new day's entries when an order lands while a quiet day change reads it", async () => {
+        window.localStorage.setItem('dayPlanMode', 'list');
+        freezeDate(new Date(2026, 9, 25, 2, 0));
+        const reset = (resetHour: number) =>
+          ({ asked: true, resetEnabled: true, resetHour, resetKeepTodos: false });
+        let settings = reset(0);
+        getDayPlan.mockImplementation(async (_: string, date: string) => notPlanned({ date, settings }));
+        // The new day's My day: other to-dos than the old day's.
+        const LOGIN = { id: 'y-login', kind: 'existing_item', itemId: 'S2', parentItemId: 'M1', text: 'Fix the login bug', reason: '', ticked: false };
+        const NOTES = { id: 'y-notes', kind: 'existing_item', itemId: 'S1', parentItemId: 'M1', text: 'Write the release notes', reason: '', ticked: false };
+        const newDay = deferred<unknown>();
+        getCustomDayPlan.mockImplementation((_: string, date: string) =>
+          date === '2026-10-25'
+            ? Promise.resolve({ ...PICKED, date })
+            : newDay.promise
+        );
+        tickDayPlanEntry.mockRejectedValue(
+          apiError('DAY_PLAN_ENTRY_NOT_TICKABLE', 400, 'prose that may change')
+        );
+        orderCustomDayPlan.mockResolvedValue({
+          outcome: 'ordered',
+          plan: myDay(
+            [{ ...LOGIN, reason: 'It blocks sign-ups' }, { ...NOTES, reason: 'Notes follow the fix' }],
+            { date: '2026-10-24', ordersRemaining: 4 }
+          ),
+        });
+        const rowTexts = () =>
+          within(screen.getByRole('list', { name: 'My day' }))
+            .getAllByRole('button', { name: /^Remove / })
+            .map((b) => b.getAttribute('aria-label')!.replace(/^Remove /, ''));
+        mount();
+        await screen.findByRole('list', { name: 'My day' });
+        // Another device moved the reset to 4am: the refused tick's re-read
+        // finds the day is the 24th and reads it without the skeleton.
+        settings = reset(4);
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Done for today: Ship the beta' }));
+        await waitFor(() => expect(getCustomDayPlan).toHaveBeenLastCalledWith('plan-1', '2026-10-24'));
+
+        await userEvent.click(orderButton()!);
+
+        expect(orderCustomDayPlan).toHaveBeenCalledWith('plan-1', '2026-10-24');
+        expect(rowTexts()).toEqual(['Fix the login bug', 'Write the release notes']);
+        // The new day's read, built before the order, lands after it.
+        await act(async () =>
+          newDay.resolve(myDay([NOTES, LOGIN], { date: '2026-10-24', ordersRemaining: 5 }))
+        );
+
+        expect(rowTexts()).toEqual(['Fix the login bug', 'Write the release notes']);
+        expect(screen.getByText('It blocks sign-ups')).toBeTruthy();
+      });
+
+      it("should free the next plan's card and drop the old plan's response", async () => {
+        const call = deferred<unknown>();
+        orderCustomDayPlan.mockReturnValue(call.promise);
+        const view = mount();
+        await screen.findByRole('region', { name: 'Focus' });
+        await userEvent.click(orderButton()!);
+
+        view.rerender(<DayPlanSection planId="plan-2" />);
+        await waitFor(() => expect(getCustomDayPlan).toHaveBeenLastCalledWith('plan-2', today()));
+        await screen.findByRole('region', { name: 'Focus' });
+        await settle();
+
+        expectFree();
+        await act(async () => call.resolve({ outcome: 'ordered', plan: ORDERED }));
+        expect(within(current()).getByText('Write the release notes')).toBeTruthy();
+        expect(screen.queryByText('Everything else hangs off it')).toBeNull();
+      });
+    });
+
+    it('should render nothing when the order says the plan is not reachable, by code (R57, FS-02JBZ R70)', async () => {
+      orderCustomDayPlan.mockRejectedValue(notFound('prose that may change'));
+      mount();
+      await screen.findByRole('region', { name: 'Focus' });
+
+      await userEvent.click(orderButton()!);
+
+      expect(screen.queryByRole('region', { name: 'Day plan' })).toBeNull();
+    });
   });
 
   describe('My day (FS-QVWTD R26–R32)', () => {

@@ -16,11 +16,16 @@ import {
   SettingsView,
 } from '@/components/DayPlanSettings';
 import { DailyResetSettings } from '@/components/DayPlanReset';
+import { FocusStyleSettings } from '@/components/FocusStyleSettings';
 import { DayProgress, EntryRow, GROUP_CARD } from '@/components/DayPlanRows';
 import DayPlanPicker from '@/components/DayPlanPicker';
 import { FireIntelligence } from '@/components/FireIntelligence';
+import FocusView from '@/components/FocusView';
 import MyDay from '@/components/MyDay';
+import OrderMyDay from '@/components/OrderMyDay';
+import { PillSwitch } from '@/components/PillSwitch';
 import { useDayPlans, type PlanNotice } from '@/components/useDayPlans';
+import { useFocusMode, type DayPlanMode } from '@/components/useFocusMode';
 import { usePlanSwitch } from '@/components/usePlanSwitch';
 
 /**
@@ -47,6 +52,13 @@ import { usePlanSwitch } from '@/components/usePlanSwitch';
  * one save the first ask and the cog share, and the cog's row. The cog, its
  * view and the save queue are `DayPlanSettings`'; the Daily reset block is
  * `DayPlanReset`'. The first ask's view stays here.
+ *
+ * Either plan shows in List, the cards above, or in Focus (FS-BQ6GA R40–R45),
+ * one to-do at a time through `FocusView`, chosen by a second switch beside
+ * the plan switch (`useFocusMode`). Focus takes the body's place only; the
+ * Basic plan line, Plan again and My day's Add to-dos stay as they are.
+ * My day, in either mode, carries Order my day under its body (`OrderMyDay`,
+ * FS-BQ6GA R53–R58); FireIntelligence's plan is ordered by its draw.
  */
 
 /** The key Today's moves used, so a hidden section stays hidden (R72). */
@@ -76,6 +88,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
   const settingsOpen = settingsFrom !== null;
   const closeSettings = () => setSettingsFrom(null);
   const planSwitch = usePlanSwitch();
+  const focusMode = useFocusMode();
   const plans = useDayPlans(planId, {
     // A new day (or plan) starts from its own default view.
     onNewDay: () => {
@@ -104,6 +117,10 @@ export default function DayPlanSection({ planId }: { planId: string }) {
     setPickerOpen(false);
     planSwitch.pick(view);
   };
+  const pickMode = (mode: DayPlanMode) => {
+    plans.dropAsk();
+    focusMode.pick(mode);
+  };
 
   const toggleShown = () => {
     plans.dropAsk();
@@ -131,6 +148,14 @@ export default function DayPlanSection({ planId }: { planId: string }) {
     : null;
   // The header's extras wait for a read, and give way to the settings view.
   const extras = shown && loaded && !settingsOpen;
+  // FireIntelligence's entries on screen, dismissed ones out (FS-BQ6GA R43).
+  const drawn = plans.groups.flatMap((g) => g.entries);
+  // The view on screen has entries: List | Focus applies (FS-BQ6GA R40).
+  const hasEntries =
+    view === 'myDay'
+      ? plans.myDayEntries.length > 0
+      : view === 'fireIntelligence' && isPlanned && drawn.length > 0;
+  const inFocus = hasEntries && focusMode.mode === 'focus';
 
   // Cook up my day (FS-QVWTD R27): Plan my day, after the hours ask on a plan
   // never asked (S4).
@@ -164,25 +189,53 @@ export default function DayPlanSection({ planId }: { planId: string }) {
       />
     );
 
+  // Focus mode's view of a plan's entries (FS-BQ6GA R42): the same actions on
+  // either plan, held while a redraw or the entry's own request is in flight.
+  const focusOn = (entries: readonly ResolvedEntry[]) => (
+    <FocusView
+      entries={entries}
+      style={plans.focusStyle.readout(dayPlan?.settings)}
+      disabled={(entry) => {
+        const { adding, ticking, skipping, ordering } = plans.rowState(entry);
+        return planning || adding || ticking || skipping || ordering;
+      }}
+      // An order holds a shared item's tick, not another plan's skip (R54).
+      skipDisabled={(entry) => {
+        const { adding, ticking, skipping, orderHoldsSkip } =
+          plans.rowState(entry);
+        return planning || adding || ticking || skipping || orderHoldsSkip;
+      }}
+      itemDone={plans.itemDone}
+      onDoneForToday={plans.doneForToday}
+      onDoneForGood={plans.doneForGood}
+      onSkip={plans.skip}
+    />
+  );
+
   // One row for both plans (FS-QVWTD R30): My day's X removes, the other's
   // dismisses.
   const row = (
     entry: ResolvedEntry,
     close: { verb: 'Dismiss' | 'Remove'; onClick: () => void }
-  ) => (
-    <EntryRow
-      key={entry.id}
-      entry={entry}
-      {...plans.rowState(entry)}
-      planning={planning}
-      ask={ask?.entryId === entry.id ? ask : null}
-      close={close}
-      onAdd={() => plans.addStep(entry)}
-      onTick={() => plans.toggleTick(entry)}
-      onMarkDone={plans.markDone}
-      onRevisions={(enabled) => plans.setRevisions(entry, enabled)}
-    />
-  );
+  ) => {
+    const state = plans.rowState(entry);
+    return (
+      <EntryRow
+        key={entry.id}
+        entry={entry}
+        {...state}
+        // An order in flight holds the row's tick as a redraw does (FS-BQ6GA
+        // R54); a My day row's Remove waits on it too.
+        planning={planning || state.ordering}
+        close={{ ...close, disabled: close.verb === 'Remove' && state.ordering }}
+        ask={ask?.entryId === entry.id ? ask : null}
+        onAdd={() => plans.addStep(entry)}
+        onTick={() => plans.toggleTick(entry)}
+        onMarkDone={plans.markDone}
+        onRevisions={(enabled) => plans.setRevisions(entry, enabled)}
+      />
+    );
+  };
 
   return (
     <section aria-labelledby="day-plan-heading">
@@ -195,10 +248,24 @@ export default function DayPlanSection({ planId }: { planId: string }) {
         </div>
         {/* The header's controls. The cog sits left of Hide/Show, so the
             toggle that is always there never moves when it comes and goes. */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {/* Once either plan exists (FS-QVWTD R26). */}
           {extras && view && (isPlanned || hasMyDay) && (
-            <PlanSwitch view={view} onPick={pick} />
+            <PillSwitch
+              label="Plan"
+              options={PLAN_OPTIONS}
+              value={view}
+              onPick={pick}
+            />
+          )}
+          {/* Whenever the view has entries (FS-BQ6GA R40). */}
+          {extras && hasEntries && (
+            <PillSwitch
+              label="Mode"
+              options={MODE_OPTIONS}
+              value={focusMode.mode}
+              onPick={pickMode}
+            />
           )}
           {/* In every view (FS-KK5FT R38); what it holds depends on the
               view (R39). */}
@@ -209,6 +276,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
                 setPickerOpen(false);
                 plans.hours.clearFailed();
                 plans.dailyReset.clearFailed();
+                plans.focusStyle.clearFailed();
                 setSettingsFrom(view ?? 'fireIntelligence');
               }}
             />
@@ -237,6 +305,12 @@ export default function DayPlanSection({ planId }: { planId: string }) {
             reset={plans.dailyReset.readout(dayPlan.settings)}
             failed={plans.dailyReset.failed}
             onChange={plans.dailyReset.save}
+          />
+          {/* Both cogs, one style for the account (FS-BQ6GA R67). */}
+          <FocusStyleSettings
+            style={plans.focusStyle.readout(dayPlan.settings)}
+            failed={plans.focusStyle.failed}
+            onChange={plans.focusStyle.save}
           />
         </SettingsView>
       ) : shown && (
@@ -279,7 +353,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
                     date={plans.date}
                     addedItemIds={plans.myDayItemIds}
                     full={customPlan.entries.length >= MY_DAY_MAX}
-                    onAdded={plans.customAdded}
+                    beginAdd={plans.beginAdd}
                     onClose={() => setPickerOpen(false)}
                   />
                 )
@@ -291,6 +365,17 @@ export default function DayPlanSection({ planId }: { planId: string }) {
               // Only Build it myself gets here with no plan at all (S16).
               onBack={isPlanned || hasMyDay ? undefined : back}
               removeFailed={plans.removeFailed}
+              focus={inFocus && focusOn(plans.myDayEntries)}
+              order={
+                <OrderMyDay
+                  entries={plans.myDayEntries}
+                  mode={inFocus ? 'focus' : 'list'}
+                  ordering={plans.ordering}
+                  remaining={customPlan.ordersRemaining}
+                  notice={plans.orderNotice}
+                  onOrder={plans.orderMyDay}
+                />
+              }
             />
           ) : !isPlanned ? (
             // My day exists: Build it myself is the switch now (R29).
@@ -312,9 +397,11 @@ export default function DayPlanSection({ planId }: { planId: string }) {
                     ? 'Nothing to plan for today.'
                     : 'Start a milestone in your plan and the day plan will help you push it forward.'}
                 </p>
+              ) : inFocus ? (
+                <div className={QUIET_CARD}>{focusOn(drawn)}</div>
               ) : (
                 <>
-                <DayProgress entries={plans.groups.flatMap((g) => g.entries)} />
+                <DayProgress entries={drawn} />
                 <div className="grid grid-cols-cards items-start gap-4">
                   {plans.groups.map((group, i) => (
                     <div key={`${i}-${group.label}`} className={GROUP_CARD}>
@@ -354,45 +441,18 @@ export default function DayPlanSection({ planId }: { planId: string }) {
 
 /**
  * The plan switch (FS-QVWTD R26): FireIntelligence™ | My day, in the card's
- * header. A pill of two pressed-state buttons, like the Items card's view
- * toggle, so which plan is on screen is visible at a glance.
+ * header, so which plan is on screen is visible at a glance.
  */
-function PlanSwitch({
-  view,
-  onPick,
-}: {
-  view: DayPlanView;
-  onPick: (view: DayPlanView) => void;
-}) {
-  const options = [
-    ['fireIntelligence', <FireIntelligence key="fi" />],
-    ['myDay', 'My day'],
-  ] as const;
-  return (
-    <div
-      role="group"
-      aria-label="Plan"
-      className="flex items-center gap-0.5 rounded-full border border-foreground/10 p-0.5"
-    >
-      {options.map(([value, label]) => (
-        <button
-          key={value}
-          type="button"
-          onClick={() => onPick(value)}
-          aria-pressed={view === value}
-          className={cn(
-            'rounded-full px-2.5 py-0.5 text-sm outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-primary/40',
-            view === value
-              ? 'bg-primary/15 text-primary'
-              : 'text-foreground/50 hover:text-primary'
-          )}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
+const PLAN_OPTIONS = [
+  ['fireIntelligence', <FireIntelligence key="fi" />],
+  ['myDay', 'My day'],
+] as const;
+
+/** The List | Focus switch (FS-BQ6GA R40), beside it in the same pill. */
+const MODE_OPTIONS = [
+  ['list', 'List'],
+  ['focus', 'Focus'],
+] as const;
 
 /**
  * The "i" tooltip (R63, D11): "your daily progression". Same markup as the

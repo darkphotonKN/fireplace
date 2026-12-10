@@ -5,8 +5,14 @@ import {
   hoursInWords,
   dayPlanView,
   findAddedStep,
+  focusCounter,
+  focusQueue,
+  focusStyleOf,
+  pathSteps,
   groupCandidates,
   mergeAddedEntries,
+  adoptOrdered,
+  orderOffer,
   nextBoundary,
   parseCachedReset,
   planDate,
@@ -311,6 +317,37 @@ describe('mergeAddedEntries', () => {
   });
 });
 
+// An order's response against what this tab added meanwhile (FS-BQ6GA R7, R55).
+describe('adoptOrdered', () => {
+  const e = (id: string, reason = '') => ({ id, reason });
+
+  it("takes the server's order and copies, keeps an entry it doesn't know of at the end, and never brings back a removed one", () => {
+    const onScreen = [e('a'), e('b'), e('c'), e('gone')];
+    const served = [e('b', 'first'), e('gone', 'x'), e('a', 'then')];
+
+    expect(adoptOrdered(onScreen, served, new Set(['gone']))).toEqual([
+      e('b', 'first'),
+      e('a', 'then'),
+      e('c'),
+    ]);
+  });
+});
+
+// What My day offers about Order my day (FS-BQ6GA R53, R56).
+describe('orderOffer', () => {
+  const e = (ticked: boolean, reason = '') => ({ ticked, reason });
+
+  it.each([
+    ['nothing', [], { ordered: false, canOrder: false }],
+    ['one unticked', [e(false), e(true)], { ordered: false, canOrder: false }],
+    ['two unticked, no whys', [e(false), e(false)], { ordered: false, canOrder: true }],
+    ['a why, two unticked', [e(false, 'why'), e(false)], { ordered: true, canOrder: true }],
+    ['a why, one unticked', [e(true, 'why'), e(false)], { ordered: true, canOrder: false }],
+  ])('%s', (_, entries, want) => {
+    expect(orderOffer(entries)).toEqual(want);
+  });
+});
+
 // A failed Remove's row comes back where it stood (FS-QVWTD R31).
 describe('restoreEntry', () => {
   const e = (id: string) => ({ id });
@@ -465,5 +502,91 @@ describe('resetOf', () => {
     expect(
       resetOf({ resetEnabled: false, resetHour: 6, resetKeepTodos: true })
     ).toEqual({ enabled: false, hour: 6, keep: true });
+  });
+});
+
+// The focus queue (FS-BQ6GA R20): what Focus mode serves, computed from a read.
+describe('focusQueue', () => {
+  const entry = (id: string, extra: { ticked?: boolean; skippedAt?: string } = {}) => ({
+    id,
+    ticked: false,
+    ...extra,
+  });
+
+  it('should serve unticked entries by position, then skipped ones by skip time, oldest first', () => {
+    const queue = focusQueue([
+      entry('a', { skippedAt: '2026-12-10T09:30:00Z' }),
+      entry('b', { ticked: true }),
+      entry('c'),
+      entry('d', { skippedAt: '2026-12-10T09:00:00Z' }),
+      entry('e'),
+    ]);
+    expect(queue.map((e) => e.id)).toEqual(['c', 'e', 'd', 'a']);
+  });
+
+  it('should put an unticked entry back in its place, its skip kept', () => {
+    const entries = [entry('a'), entry('b', { skippedAt: '2026-12-10T09:00:00Z' }), entry('c')];
+    expect(focusQueue(entries).map((e) => e.id)).toEqual(['a', 'c', 'b']);
+  });
+
+  it('should be empty when every entry is ticked', () => {
+    expect(focusQueue([entry('a', { ticked: true })])).toEqual([]);
+  });
+});
+
+// The counter and eyebrow over the current to-do (FS-BQ6GA R43).
+describe('focusCounter', () => {
+  const entries = (ticked: number, open: number) => [
+    ...Array.from({ length: ticked }, (_, i) => ({ id: `t${i}`, ticked: true })),
+    ...Array.from({ length: open }, (_, i) => ({ id: `o${i}`, ticked: false })),
+  ];
+
+  it.each([
+    ['nothing ticked: Start here', entries(0, 3), 'path', { count: '1 of 3', eyebrow: 'Start here' }],
+    ['one ticked: Now', entries(1, 2), 'path', { count: '2 of 3', eyebrow: 'Now' }],
+    ['Spotlight says Next up', entries(1, 2), 'spotlight', { count: '2 of 3', eyebrow: 'Next up' }],
+    ['Spotlight starts at Start here too', entries(0, 2), 'spotlight', { count: '1 of 2', eyebrow: 'Start here' }],
+  ] as const)('%s', (_, list, style, want) => {
+    expect(focusCounter(list, style)).toEqual(want);
+  });
+});
+
+// The focus style the card renders in (FS-BQ6GA R70): one it doesn't know is Path.
+describe('focusStyleOf', () => {
+  it.each([
+    ['spotlight', 'spotlight'],
+    ['up_next', 'up_next'],
+    ['deck', 'deck'],
+    ['path', 'path'],
+    ['carousel', 'path'],
+    [undefined, 'path'],
+  ] as const)('%s → %s', (value, want) => {
+    expect(focusStyleOf(value)).toBe(want);
+  });
+});
+
+// Path's steps (FS-BQ6GA R61, S9): the ticked ones, then the queue, the links from the whys.
+describe('pathSteps', () => {
+  const entry = (id: string, extra: { ticked?: boolean; skippedAt?: string; reason?: string } = {}) => ({
+    id,
+    ticked: false,
+    reason: `why ${id}`,
+    ...extra,
+  });
+
+  it('should put the ticked steps first, then the queue, the first of it current', () => {
+    const steps = pathSteps([
+      entry('a', { skippedAt: '2026-12-10T09:00:00Z' }),
+      entry('b'),
+      entry('c', { ticked: true }),
+      entry('d', { reason: '' }),
+    ]);
+    expect(steps.map((s) => [s.entry.id, s.state, s.link])).toEqual([
+      ['c', 'done', undefined],
+      ['b', 'current', undefined],
+      // Each later step's why is the link from the step before; none without one.
+      ['d', 'later', undefined],
+      ['a', 'later', 'why a'],
+    ]);
   });
 });
