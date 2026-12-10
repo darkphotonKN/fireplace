@@ -51,10 +51,17 @@
 - [x] AI-written note summary on request → FS-PGG2N
 - [x] Comments on a note from plan members → FS-65B3N
 
+## Drawings
+
+- [x] Personal drawing board → FS-KP5R3
+- [x] Save a drawing from the board into a plan → FS-KP5R3
+- [x] Drawings among a plan's items → FS-KP5R3
+
 ## Navigation
 
 - [x] Plans sidebar → FS-none
 - [x] Docked sidebar that remembers open or hidden → FS-S6WVY
+- [x] The account's places on top, plans and their places in the sidebar → FS-3YT0H
 
 ## Layout
 
