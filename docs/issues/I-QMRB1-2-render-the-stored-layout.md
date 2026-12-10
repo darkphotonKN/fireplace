@@ -1,6 +1,6 @@
 ---
 id: I-QMRB1-2
-status: open
+status: done
 implements: FS-QMRB1
 blocked_by: [I-QMRB1-1, I-7VZMC-1]
 labels: [feature]

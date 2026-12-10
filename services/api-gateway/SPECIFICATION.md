@@ -48,11 +48,11 @@ The api-gateway is the **only HTTP surface** in the Fireplace platform — the e
 
 ## Preferences
 
-- [ ] Plan page layout stored per account → FS-QMRB1
+- [x] Plan page layout stored per account → FS-QMRB1
 
 ## Plan widgets
 
-- [ ] Shared scratchpad per plan → FS-7VZMC
+- [x] Shared scratchpad per plan → FS-7VZMC
 
 <!--
 LEGACY BELOW: every section from here down predates the thin format and still carries
