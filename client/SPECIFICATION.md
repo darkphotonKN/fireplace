@@ -59,6 +59,11 @@
 ## Layout
 
 - [ ] Responsive layout on phone, tablet and desktop → FS-49CQ2
+- [x] Rearrangeable plan page with optional sections → FS-QMRB1
+
+## Widgets
+
+- [x] Small widgets on the plan page → FS-7VZMC
 
 ## Suggestions
 

@@ -39,6 +39,7 @@ import {
   type ResolvedEntry,
 } from '@/lib/dayPlan';
 import { announcePlanItemsChanged } from '@/lib/planItemsChanged';
+import { dayTally, tickedKeys } from '@/lib/dayTally';
 import {
   saveHours,
   useHoursSaver,
@@ -489,6 +490,18 @@ export function useDayPlans(
     () => resolveMyDay(customPlan?.entries ?? [], items),
     [customPlan, items]
   );
+
+  // The Today tally's ticked figure (FS-7VZMC R35–R38): both plans' ticks as
+  // the card shows them, optimistic ones included, published for the plan so
+  // the tally needs no read of its own. Gone reads as failed: "–" either way.
+  useEffect(() => {
+    dayTally.publish(planId, {
+      status: status === 'gone' ? 'failed' : status,
+      date: dayRef.current,
+      ticked: tickedKeys([...groups.flatMap((g) => g.entries), ...myDayEntries]),
+    });
+  }, [planId, status, groups, myDayEntries]);
+  useEffect(() => () => dayTally.clear(planId), [planId]);
 
   const dropAsk = () => setAsk(null);
 

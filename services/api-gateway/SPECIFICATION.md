@@ -46,6 +46,14 @@ The api-gateway is the **only HTTP surface** in the Fireplace platform — the e
 - [x] Daily reset setting endpoint → FS-KK5FT
 - [x] Day plan ordering, skip and focus style endpoints → FS-BQ6GA
 
+## Preferences
+
+- [x] Plan page layout stored per account → FS-QMRB1
+
+## Plan widgets
+
+- [x] Shared scratchpad per plan → FS-7VZMC
+
 <!--
 LEGACY BELOW: every section from here down predates the thin format and still carries
 FS-level detail inline. Per migrate-only-what-you-touch, they are left as found rather

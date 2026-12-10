@@ -163,6 +163,20 @@ func Refusal(op string, code errcode.Code, detail string) *Problem {
 	}
 }
 
+// Conflict is the 409 counterpart of Refusal: a well-formed write the domain
+// refused because it named state that is no longer current, carrying the code
+// the operation chose itself (FS-7VZMC R26).
+func Conflict(op string, code errcode.Code, detail string) *Problem {
+	return &Problem{
+		Type:   "about:blank",
+		Title:  http.StatusText(http.StatusConflict),
+		Status: http.StatusConflict,
+		Detail: op + ": " + detail,
+		Code:   code,
+		Errors: []*huma.ErrorDetail{},
+	}
+}
+
 func containsFold(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		match := true

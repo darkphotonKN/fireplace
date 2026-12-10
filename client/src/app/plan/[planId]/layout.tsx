@@ -4,17 +4,27 @@ import { Card } from "@/components/ui/card";
 import DayPlanSection from "@/components/DayPlanSection";
 import { CalendarCard } from "@/components/calendar/CalendarCard";
 import RecommendedVideos from "@/components/RecommendedVideos";
-import { useEffect, useState, type ReactNode } from "react";
-import { useParams } from "next/navigation";
+import PlanLayoutView from "@/components/planLayout/PlanLayoutView";
+import { callOnHidden, hiddenBlocks, usePlanLayout } from "@/components/planLayout/usePlanLayout";
+import { useLayoutSave } from "@/components/planLayout/useLayoutSave";
+import EditBar, { SAVE_MESSAGES } from "@/components/planLayout/EditBar";
+import LayoutDragArea from "@/components/planLayout/LayoutDragArea";
+import { toast } from "@/components/ui/use-toast";
+import { DEFAULT_LAYOUT, newlyHidden, show } from "@/lib/planLayout";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { PlanDetailData } from "@/services/api";
 import { getPlan } from "@/api/plans";
 import { ApiError } from "@/api/client";
+import { recordLastOpenedPlan } from "@/lib/lastOpenedPlan";
 import Link from "next/link";
 
 /**
- * Everything on a plan's page but its middle card (FS-043WP R2, G1): the title
- * card and the Day plan above, the Calendar and Recommended videos below. The middle
- * card holds the route: the long-term Items at `/plan/<id>`, a milestone's
+ * Everything on a plan's page but its middle card (FS-043WP R2, G1, as
+ * amended by FS-QMRB1): the title card on top, then the sections in the
+ * account's layout. By default that is the Day plan, the middle card, the
+ * Schedule (Calendar) and Recommended videos. The middle card (the `items`
+ * section) holds the route: the long-term Items at `/plan/<id>`, a milestone's
  * page at `/plan/<id>/m/<milestoneId>`, a note's page at
  * `/plan/<id>/n/<noteId>` (FS-PGG2N R16). A layout persists across its routes,
  * so moving between them swaps only the middle; nothing here refetches or
@@ -25,16 +35,97 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
   const [plan, setPlan] = useState<PlanDetailData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [notHere, setNotHere] = useState(false);
+  const { status: layoutStatus, layout, setCached } = usePlanLayout();
+  // Edit mode is this layout's state, so it lasts across the plan's routes
+  // and ends when the user leaves the plan, which changes `planId` (FS-QMRB1
+  // R32). Every change is shown at once and saved behind it (R30).
+  const [editing, setEditing] = useState(false);
+  const [editingPlanId, setEditingPlanId] = useState(planId);
+  if (editingPlanId !== planId) {
+    setEditingPlanId(planId);
+    setEditing(false);
+  }
+
+  // `?edit=1` (FS-QMRB1 R36, from /myplans' Customize layout, R34): once the
+  // layout read settles, a ready layout opens edit mode and a failed one
+  // doesn't; either way the param goes, replaced so no history entry keeps
+  // it. This runs after commit, so arriving from another plan the reset
+  // above (during render) comes first and this opens edit mode after it.
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const editRequested = searchParams.get("edit") === "1";
+  useEffect(() => {
+    if (!editRequested || layoutStatus === "loading") return;
+    if (layoutStatus === "ready") setEditing(true);
+    const rest = new URLSearchParams(searchParams.toString());
+    rest.delete("edit");
+    const query = rest.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }, [editRequested, layoutStatus, searchParams, pathname, router]);
+
+  const save = useLayoutSave(setCached);
+  const { state: saveState, retry: retrySave } = save;
+
+  // Every change (a move, a hide, a show, Reset to default) is saved the
+  // same way (R30), and a widget it hides that was showing gets its
+  // on-hidden action (R22, R28, R29).
+  const changeLayout = (next: typeof layout) => {
+    callOnHidden(newlyHidden(layout, next));
+    save.change(next);
+  };
+  const resetLayout = () => changeLayout(DEFAULT_LAYOUT);
+  // The toast's Reset outlives the render that made it, so it calls the
+  // latest, kept after each commit rather than during render.
+  const latestReset = useRef(resetLayout);
+  useLayoutEffect(() => {
+    latestReset.current = resetLayout;
+  });
+
+  // Outside edit mode (a save flushed by Done), the edit bar isn't there to
+  // say a save failed, so a toast does, with the same way out (R31).
+  useEffect(() => {
+    if (editing) return;
+    if (saveState === "failed") {
+      toast({
+        title: SAVE_MESSAGES.failed,
+        action: (
+          <button type="button" onClick={retrySave} className="text-sm underline underline-offset-4">
+            Retry
+          </button>
+        ),
+      });
+    } else if (saveState === "invalid") {
+      toast({
+        title: SAVE_MESSAGES.invalid,
+        action: (
+          <button
+            type="button"
+            onClick={() => latestReset.current()}
+            className="text-sm underline underline-offset-4"
+          >
+            Reset to default
+          </button>
+        ),
+      });
+    }
+  }, [editing, saveState, retrySave]);
   // The plan page used to also fetch daily + longterm checklists here in
   // parallel and stash the merged result in a `checklistItems` state — but
   // that state was never read, and the two extra fetches piled onto the
   // gateway alongside the per-Todo fetches, causing the request storm seen
   // in the network panel. Stripped: each <Todo> owns its own data, the page
   // just owns the plan metadata.
+  // An answer for a plan the user has already left is dropped: on a fast
+  // A→B, A's late answer must neither show A nor record it as last-opened.
   useEffect(() => {
+    let cancelled = false;
     async function loadPlanData() {
       if (!planId) return;
 
+      // The last plan's metadata goes with it, so a failed load of this one
+      // shows the fallback heading rather than the plan the user just left.
+      setPlan(null);
       setIsLoading(true);
       setNotHere(false);
 
@@ -42,8 +133,14 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
         // Bare resource, not planResponse.result — serialized (FS-0004).
         // A failure now throws rather than returning a body with a message,
         // so the catch below is the only error path.
-        setPlan(await getPlan(planId));
+        const loaded = await getPlan(planId);
+        if (cancelled) return;
+        setPlan(loaded);
+        // The plan the plans page's Customize layout opens (FS-QMRB1 R35);
+        // only one that loaded, never a 404.
+        recordLastOpenedPlan(planId);
       } catch (error) {
+        if (cancelled) return;
         // 404 is how the gateway answers a stranger, a removed member and a
         // deleted plan alike (FS-12ZMF R32), so all three land here.
         if (error instanceof ApiError && error.status === 404) {
@@ -52,11 +149,14 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
           console.error("Error loading plan:", error);
         }
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }
 
     loadPlanData();
+    return () => {
+      cancelled = true;
+    };
   }, [planId]);
 
   if (notHere) return <PlanNotHere />;
@@ -78,6 +178,26 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
               ? "..."
               : plan?.description || "Let's continue your development journey."}
           </p>
+
+          {/* Customize layout (FS-QMRB1 R23): the edit bar below replaces it
+              in edit mode. Disabled until the layout reads, and for good
+              after a failed read (R17); the wrapper carries the tooltip,
+              which a disabled button can't. */}
+          {!editing && (
+            <span
+              className="mt-4 inline-block"
+              title={layoutStatus === "failed" ? "Your layout couldn't load." : undefined}
+            >
+              <button
+                type="button"
+                disabled={layoutStatus !== "ready"}
+                onClick={() => setEditing(true)}
+                className="rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+              >
+                Customize layout
+              </button>
+            </span>
+          )}
 
           <div className="absolute bottom-[20px] right-[20px] z-10">
             <div className="relative group">
@@ -112,37 +232,66 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        {/* Main Grid - Flexible Layout */}
-        <div className="grid grid-cols-1 gap-6">
-          {/* Day plan (FS-02JBZ R62), where the Daily card was. The same
-              neutral card as the Items card below, so the page reads as one
-              set of sections; the section itself carries the ember accents.
-              Stacking: backdrop-blur makes this card a stacking context, as it
-              does the later-in-DOM middle card. `relative z-[5]` lifts it above
-              the middle card so the section's "i" tooltip, which opens
-              downward, can spill past a short card; 5 stays under the title
-              card's z-10 so the focus tooltip still paints over this card.
-              The card doesn't clip, which would cut the tooltip off. */}
-          <Card className="relative z-[5] backdrop-blur-sm border-0">
-            <div className="p-6">
-              <DayPlanSection planId={planId} />
-            </div>
-          </Card>
+        {/* One drag area over the edit bar's hidden list and the view's
+            grips (R33). It is always here, so turning edit mode on or off
+            remounts nothing, and it adds no element to this column: its
+            drag chip and dnd-kit's (silenced) screen-reader nodes render in
+            document.body. A drop changes the layout as an arrow does. */}
+        <LayoutDragArea layout={layout} onChange={changeLayout}>
+          {editing && (
+            <EditBar
+              state={save.state}
+              onReset={resetLayout}
+              onRetry={save.retry}
+              hidden={hiddenBlocks(layout)}
+              onShow={(id) => changeLayout(show(layout, id))}
+              onDone={() => {
+                save.flush();
+                setEditing(false);
+              }}
+            />
+          )}
 
-          {/* PRIMARY — the middle card, full width: the plan's long-term Items,
-              one milestone's page, or one note's. Only what is inside it changes with the
-              route; the card itself stays put. */}
-          <Card className="backdrop-blur-sm border-0">
-            <div className="p-6">{children}</div>
-          </Card>
-
-          {/* Core blocks — Calendar (full width) */}
-          <CalendarCard planId={planId} />
-
-          {/* Recommended Videos: read on load, generated only on the
-              user's Refresh videos press (ADR-0019). */}
-          <RecommendedVideos planId={planId} />
-        </div>
+          {/* The sections, in the account's layout (FS-QMRB1 R16–R22). Nothing
+              mounts until the layout read settles; a hidden Recommended videos
+              never mounts, so it never fetches. */}
+          <PlanLayoutView
+            layout={layoutStatus === "loading" ? null : layout}
+            planId={planId}
+            editing={editing}
+            onChange={changeLayout}
+            sections={{
+              // Day plan (FS-02JBZ R62), where the Daily card was. The same
+              // neutral card as the Items card, so the page reads as one set of
+              // sections; the section itself carries the ember accents.
+              // Stacking: backdrop-blur makes this card a stacking context, as it
+              // does the middle card. `relative z-[5]` lifts it above the other
+              // sections so the section's "i" tooltip, which opens downward, can
+              // spill past a short card; 5 stays under the title card's z-10 so
+              // the focus tooltip still paints over this card. The card doesn't
+              // clip, which would cut the tooltip off. The layout's grid cells
+              // create no stacking context, so this holds wherever the layout
+              // puts the Day plan.
+              day_plan: (
+                <Card className="relative z-[5] backdrop-blur-sm border-0">
+                  <div className="p-6">
+                    <DayPlanSection planId={planId} />
+                  </div>
+                </Card>
+              ),
+              // PRIMARY — the middle card: the plan's long-term Items, one
+              // milestone's page, or one note's. Only what is inside it changes
+              // with the route; the card itself stays put.
+              items: (
+                <Card className="backdrop-blur-sm border-0">
+                  <div className="p-6">{children}</div>
+                </Card>
+              ),
+              schedule: <CalendarCard planId={planId} />,
+              videos: <RecommendedVideos planId={planId} />,
+            }}
+          />
+        </LayoutDragArea>
       </div>
     </main>
   );

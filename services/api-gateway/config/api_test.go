@@ -476,3 +476,55 @@ func TestMount_SetDayPlanSettingsShapeFailuresAreValidationFailed(t *testing.T) 
 		})
 	}
 }
+
+// FS-QMRB1 and FS-7VZMC §API surface: the layout and scratchpad operations are
+// Secured behind the real auth middleware (no token → 401 UNAUTHENTICATED),
+// and a shape failure from the mounted gateway carries VALIDATION_FAILED (each
+// package's own table proves each kind is 422).
+func TestMount_PlanLayoutAndScratchpadAuthAndShape(t *testing.T) {
+	t.Setenv("JWT_SECRET", testSecret)
+	const layout = "/api/preferences/plan-layout"
+	pad := "/api/plans/" + uuid.NewString() + "/scratchpad"
+
+	cases := []struct {
+		name       string
+		method     string
+		path       string
+		bearer     string
+		body       string
+		wantStatus int
+		wantCode   errcode.Code
+	}{
+		{"layout get, no token", http.MethodGet, layout, "", "", http.StatusUnauthorized, errcode.Unauthenticated},
+		{"layout put, no token", http.MethodPut, layout, "", `{"rows":[],"hidden":[]}`, http.StatusUnauthorized, errcode.Unauthenticated},
+		{"layout put, a user id in the body", http.MethodPut, layout, token(t), `{"rows":[],"hidden":[],"userId":"x"}`, http.StatusUnprocessableEntity, errcode.ValidationFailed},
+		{"scratchpad get, no token", http.MethodGet, pad, "", "", http.StatusUnauthorized, errcode.Unauthenticated},
+		{"scratchpad put, no token", http.MethodPut, pad, "", `{"text":"","version":0}`, http.StatusUnauthorized, errcode.Unauthenticated},
+		{"scratchpad put, a negative version", http.MethodPut, pad, token(t), `{"text":"","version":-1}`, http.StatusUnprocessableEntity, errcode.ValidationFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			if tc.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.bearer)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			buildEngine(fakeProfileClient{user: sampleUser()}).ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/problem+json") {
+				t.Errorf("content-type = %q, want application/problem+json", ct)
+			}
+			var p problemBody
+			if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+				t.Fatalf("decode problem: %v — %s", err, rec.Body.String())
+			}
+			if p.Code != string(tc.wantCode) {
+				t.Errorf("code = %q, want %s", p.Code, tc.wantCode)
+			}
+		})
+	}
+}

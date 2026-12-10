@@ -92,6 +92,20 @@ top-level ancestor as its **milestone**, where the API says item / parent item (
 | **Order my day** | My day's button that asks FireIntelligence™ to put the day's unticked entries in the order to do them, each with a one-line why, stored so every device shows it (FS-BQ6GA). Offered under My day once it has two or more unticked entries and no whys ("Not sure where to start?"); after that, "order again", at most five times a day per plan ("No more orders today"). If FireIntelligence can't be reached or answers badly, the card says it kept your order. | Not Plan my day: it never adds or drops an entry and never spends a redraw. Not on FireIntelligence's plan, whose draw already comes in order. Not automatic: never on load, add or a new day. Not a drag-to-reorder. |
 | **Skip for now** | Focus mode's third action: the current to-do goes to the end of the queue, stored on the entry so it stays at the end on every device. Skipping it again when it comes back sends it to the end again; a skipped to-do is marked ("You skipped this earlier.", "skipped"). Ticking takes it out; unticking puts it back among the skipped. A new day's copy, a redraw or an Order my day starts it unskipped. | Not **Dismiss** (FireIntelligence's row X, which hides an entry for the session) and not **Remove** (My day's X, which deletes it). Not a tick: nothing is done. Not a snooze to a later day. |
 
+### Plan page layout (FS-QMRB1, FS-7VZMC)
+
+The plan page below its title card is made of **sections** and **widgets**, arranged by the
+user's **layout**. The title card isn't part of the layout and stays on top. Two older, informal
+names map onto sections: **Schedule** is the calendar block (`CalendarCard`), and **the middle
+card** is the **Items** section, whose slot holds Items, a milestone page or a note page by route
+(FS-043WP R2).
+
+| Term | Means | Does NOT mean |
+| --- | --- | --- |
+| **section** | One of the large blocks of the plan page: **Day plan**, **Items** (the middle card), **Schedule** and **Recommended videos**. Day plan, Items and Schedule are always on: they can move but not hide. Recommended videos is optional, and hidden means not fetched. | Not a widget. Not home's dashboard *block*, a separate layout word on another surface. Not "card" as a name, even where a section is drawn as one. Not "Calendar" in prose: the section is **Schedule**. |
+| **widget** | A small optional block (FS-7VZMC): **Pomodoro**, **Scratchpad**, **Today tally** or **Break reminder**. It sits beside a section, or shares a widget row with at most one other widget. Every widget can hide; none shows by default. | Not a section, and never full width on its own merit: a widget alone in a row is still a widget. Not "card" or "panel". |
+| **layout** | The user's arrangement of sections and widgets on the plan page: the order of rows, which widgets show and which side they sit on. One per account, the same on every plan and every device, stored by api-gateway (ADR-0021). The default is today's page: Day plan, Items, Schedule, Recommended videos, each alone, no widgets. Changed in edit mode, opened by **Customize layout**. **The row rule:** a row is a section alone, a section with up to two widgets beside it (stacked in a side column, left or right), or up to two widgets; **two sections never share a row**. | Not per plan and not per device. Not a free grid: left and right exist only where a widget is involved. Not the plan's **checklist reading** / **milestone reading**, which change how Items draws a plan, not where blocks sit. |
+
 ## Boundaries
 
 The client owns **presentation vocabulary only** — the terms above name screens, blocks and
@@ -121,7 +135,9 @@ and **match wash**, and **Focus mode**, its **List | Focus** switch and the styl
 (FS-BQ6GA); **Focus style**, **Order my day** and **Skip for now** are the same words on both sides
 (the wire says `focusStyle`, `orderCustomDayPlan`, `skippedAt`). **Daily reset** is the
 same name on both sides (the wire says `resetEnabled` / `resetHour`); **carry over** is the
-client's word for the server's *carry forward*. The client renders and
+client's word for the server's *carry forward*. **Section**, **widget** and **layout**
+(FS-QMRB1) are client terms: api-gateway stores the layout per user (ADR-0021), but no backend service
+acts on it, so the vocabulary and the row rule are defined here. The client renders and
 re-labels them; it does not redefine them. Where a screen needs a word the server does not have — "recently updated", "due
 today" — that word is a client term, derived from server fields (`updatedAt`, `dueDate`) and
 defined here.

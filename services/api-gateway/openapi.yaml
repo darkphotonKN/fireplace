@@ -712,6 +712,73 @@ components:
         - outcome
         - plan
       type: object
+    PlanLayout:
+      additionalProperties: false
+      properties:
+        hidden:
+          description: Hidden ids, in no order; empty when nothing is hidden. Only videos and widgets can be hidden
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 16
+          type: array
+        rows:
+          description: The rows below the title card, top to bottom
+          items:
+            $ref: "#/components/schemas/PlanLayoutRow"
+          maxItems: 16
+          type: array
+      required:
+        - rows
+        - hidden
+      type: object
+    PlanLayoutRow:
+      additionalProperties: false
+      properties:
+        section:
+          description: The row's section id (day_plan, items, schedule or videos); absent on a widget row
+          maxLength: 64
+          type: string
+        side:
+          description: The side of the section the widget column sits on. Always right on a row that isn't a section with widgets
+          enum:
+            - left
+            - right
+          type: string
+        widgets:
+          description: "Widget ids in order: top to bottom beside a section, left to right in a widget row; empty for a section alone"
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 16
+          type: array
+      required:
+        - widgets
+        - side
+      type: object
+    PlanLayoutRowRequest:
+      additionalProperties: false
+      properties:
+        section:
+          description: The row's section id (day_plan, items, schedule or videos); omitted on a widget row
+          maxLength: 64
+          type: string
+        side:
+          description: The side of the section the widget column sits on. Right when omitted; stored as right on a row that isn't a section with widgets, whatever is sent
+          enum:
+            - left
+            - right
+          type: string
+        widgets:
+          description: "Widget ids in order: top to bottom beside a section, left to right in a widget row; empty for a section alone"
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 16
+          type: array
+      required:
+        - widgets
+      type: object
     PlanMemberResp:
       additionalProperties: false
       properties:
@@ -913,6 +980,43 @@ components:
         - parentId
         - ids
       type: object
+    ScratchpadReq:
+      additionalProperties: false
+      properties:
+        text:
+          description: The whole text, 0 to 10,000 characters (Unicode code points), stored as sent. Empty clears the scratchpad
+          type: string
+        version:
+          description: "The version the edit started from: the version last read or saved, 0 when there was none"
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - text
+        - version
+      type: object
+    ScratchpadResp:
+      additionalProperties: false
+      properties:
+        text:
+          description: The text as stored, untrimmed; empty when the plan has no scratchpad yet
+          type: string
+        updatedAt:
+          description: When the text last changed; null when the plan has no scratchpad yet
+          format: date-time
+          type:
+            - string
+            - "null"
+        version:
+          description: The version to send with the next save; 0 when the plan has no scratchpad yet, +1 per write
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - text
+        - version
+        - updatedAt
+      type: object
     SearchResult:
       additionalProperties: false
       properties:
@@ -1005,6 +1109,26 @@ components:
       required:
         - planId
         - enabled
+      type: object
+    SetPlanLayoutRequest:
+      additionalProperties: false
+      properties:
+        hidden:
+          description: Hidden ids, in no order; empty when nothing is hidden. Only videos and widgets can be hidden
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 16
+          type: array
+        rows:
+          description: The rows below the title card, top to bottom
+          items:
+            $ref: "#/components/schemas/PlanLayoutRowRequest"
+          maxItems: 16
+          type: array
+      required:
+        - rows
+        - hidden
       type: object
     SigninRequest:
       additionalProperties: false
@@ -4630,6 +4754,196 @@ paths:
       security:
         - bearerAuth: []
       summary: Update a note
+  /api/plans/{id}/scratchpad:
+    get:
+      description: Returns the plan's shared scratchpad, the same for its owner and every member. With none saved yet it returns empty text, version 0 and a null updatedAt, and writes nothing. A caller with no relation to the plan, or no such plan, gets 404.
+      operationId: getPlanScratchpad
+      parameters:
+        - description: Plan id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Plan id
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScratchpadResp"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Get a plan's scratchpad
+    put:
+      description: "Saves the whole text over the version the edit started from and returns the new state. When version equals the stored one (0 when none is saved) the text is written and the version goes up by one; the same text at the current version changes nothing. Any other version is stale: 409 VERSION_CONFLICT and nothing is written, so read again and retry. Text over 10,000 characters (Unicode code points), or holding a NUL, is refused with 400 VALIDATION_FAILED."
+      operationId: putPlanScratchpad
+      parameters:
+        - description: Plan id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Plan id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScratchpadReq"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScratchpadResp"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Save a plan's scratchpad
+  /api/preferences/plan-layout:
+    get:
+      description: "Returns the caller's plan page layout, the same on every plan: the rows below the title card and the hidden ids. With none stored it returns the default (day_plan, items, schedule and videos each alone, every widget hidden). A read never writes."
+      operationId: getPlanLayout
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanLayout"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - bearerAuth: []
+      summary: Get the plan page layout
+    put:
+      description: "Replaces the caller's plan page layout with a whole layout and returns it as stored: side is kept on a section with widgets (right when omitted) and is right on every other row. The last write wins. A layout that breaks the row rule is refused with 400 VALIDATION_FAILED and nothing is written: every row is a section alone, a section with one or two widgets beside it, or one or two widgets; each id appears once across rows and hidden; day_plan, items and schedule each appear in a row and are never hidden; and every id is a known section (day_plan, items, schedule, videos) or widget (pomodoro, scratchpad, today_tally, break_reminder). Videos or a widget left out entirely is allowed. Reset to default is a PUT of the default layout."
+      operationId: setPlanLayout
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetPlanLayoutRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanLayout"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - bearerAuth: []
+      summary: Replace the plan page layout
   /api/users:
     get:
       description: Returns every user. UNBOUNDED — there is no pagination today, and this is transcribed as-is (ADR-0006 §2). Adding pagination later is a breaking change to a shape that arguably should not have been published unbounded.

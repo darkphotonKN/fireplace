@@ -60,7 +60,8 @@ export type ErrorCode =
   | "MEMBER_IS_OWNER"
   | "ITEM_NOT_A_NOTE"
   | "NOTE_HAS_COMMENTS"
-  | "DAY_PLAN_ORDER_LIMIT";
+  | "DAY_PLAN_ORDER_LIMIT"
+  | "VERSION_CONFLICT";
 
 /**
  * Why a note with comments stays a note when asked to become a task
@@ -98,6 +99,9 @@ const MESSAGES: Record<ErrorCode, string> = {
   NOTE_HAS_COMMENTS: NOTE_HAS_COMMENTS_MESSAGE,
   // Order my day's cap (FS-BQ6GA R13, R37): 5 orders per plan and date.
   DAY_PLAN_ORDER_LIMIT: "No more orders today.",
+  // An optimistic write that started from an older version (FS-7VZMC R26).
+  // Nothing was lost: the caller reads again and decides.
+  VERSION_CONFLICT: "Someone else changed this in the meantime.",
 };
 
 export function messageFor(problem: Problem | undefined): string {

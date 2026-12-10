@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import DayPlanSection from './DayPlanSection';
+import WidgetFrame from './widgets/WidgetFrame';
 import { toDateOnly } from '@/lib/itemDates';
 import { ApiError } from '@/api/client';
 import { deferred, settle } from '@/test/async';
@@ -1886,6 +1887,85 @@ describe('DayPlanSection', () => {
       expect(tickDayPlanEntry).toHaveBeenCalledWith('e-new', 'S9');
       expect(await screen.findByText("Also mark 'Book a demo slot' done?")).toBeTruthy();
       await waitFor(() => expect(dayTick('Book a demo slot')).toBeChecked());
+    });
+  });
+
+  describe('the ticked set the Today tally reads (FS-7VZMC R35–R39)', () => {
+    /** My day's entries: S1 (also FireIntelligence's STEP) and the milestone M1. */
+    const MINE = { ...STEP, id: 'c-1', reason: '', minutes: undefined };
+    const MILESTONE = { ...MINE, id: 'c-2', itemId: 'M1', parentItemId: undefined, text: 'Ship the beta' };
+    const mountWithTally = () =>
+      render(
+        <>
+          <DayPlanSection planId="plan-1" />
+          <WidgetFrame id="today_tally" planId="plan-1" />
+        </>
+      );
+    const ticked = () => within(screen.getByRole('region', { name: 'Today' })).getByText('ticked').parentElement;
+    const dayTick = () =>
+      screen.getByRole('checkbox', { name: 'Done for today: Write the release notes' });
+
+    it('should count an item ticked on both plans once, "–" until the day plans are read', async () => {
+      const read = deferred<unknown>();
+      getDayPlan.mockReturnValue(read.promise);
+      getCustomDayPlan.mockResolvedValue(
+        myDay([{ ...MINE, ticked: true }, { ...MILESTONE, ticked: true }])
+      );
+      mountWithTally();
+      expect(ticked()).toHaveTextContent('– ticked');
+
+      await act(async () =>
+        read.resolve(
+          planned([
+            { label: 'Release', entries: [{ ...STEP, ticked: true }, NEW] },
+            { label: 'Bugs', entries: [{ ...DONE, ticked: true }] },
+          ])
+        )
+      );
+
+      expect(ticked()).toHaveTextContent('3 ticked');
+    });
+
+    it('should follow ticks, unticks and a failed tick in the section, with no read of its own', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      getCustomDayPlan.mockResolvedValue(myDay([MINE, { ...MILESTONE, ticked: true }]));
+      mountWithTally();
+      await screen.findByText('Write the release notes');
+      expect(ticked()).toHaveTextContent('1 ticked');
+
+      fireEvent.click(dayTick());
+      expect(ticked()).toHaveTextContent('2 ticked'); // optimistic, both rows of S1 count once
+      await waitFor(() => expect(dayTick()).not.toBeDisabled());
+
+      fireEvent.click(dayTick());
+      expect(ticked()).toHaveTextContent('1 ticked');
+      await waitFor(() => expect(dayTick()).not.toBeDisabled());
+
+      tickDayPlanEntry.mockRejectedValueOnce(new Error('down'));
+      fireEvent.click(dayTick());
+      expect(ticked()).toHaveTextContent('2 ticked');
+      await waitFor(() => expect(ticked()).toHaveTextContent('1 ticked'));
+
+      // The section's one read of each, and nothing from the tally.
+      expect(getDayPlan).toHaveBeenCalledTimes(1);
+      expect(getCustomDayPlan).toHaveBeenCalledTimes(1);
+      expect(fetchChecklist).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('should show "–" when the day plans fail to load, and "0 ticked" on an empty day', async () => {
+      getDayPlan.mockRejectedValueOnce(unavailable());
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      mountWithTally();
+      expect(await screen.findByText(/Couldn.t load the day plan/)).toBeTruthy();
+      expect(ticked()).toHaveTextContent('– ticked');
+
+      cleanup();
+      getDayPlan.mockResolvedValue(notPlanned());
+      mountWithTally();
+      await cookUp();
+      expect(ticked()).toHaveTextContent('0 ticked');
     });
   });
 
