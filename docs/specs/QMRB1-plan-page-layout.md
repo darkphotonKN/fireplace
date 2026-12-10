@@ -154,7 +154,9 @@ Every requirement carries its source:
     - a visible widget with no registry entry (R22) goes to `hidden`.
     *Charter default D7. Reason: a layout saved by an older or newer build never breaks the page,
     and adding a widget later never breaks old layouts.* The last bullet is a derived default
-    from R22.
+    from R22. *Coordinator decision (charter), review of I-QMRB1-2: a widget with no registry
+    entry is hidden before the two-widget cap applies, so a row `[unbuilt, a, b]` keeps `[a, b]`.
+    Reason: an unbuilt widget takes no space (R22), so it shouldn't cost a built one its place.*
 15. **R15. Fetched once, shared.** The client reads the layout once per app load through
     `client/src/api/planLayout.ts` (the generated client, ADR-0002), keeps it in memory, and
     reuses it on every plan and route. A successful save updates the kept copy. *Derived

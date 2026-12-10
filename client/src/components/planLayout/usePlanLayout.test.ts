@@ -10,6 +10,7 @@ import type { PlanLayout } from '@/api/planLayout';
 
 const getPlanLayout = vi.fn();
 const pausePomodoro = vi.fn();
+const stopBreakReminder = vi.fn();
 
 vi.mock('@/api/planLayout', () => ({ getPlanLayout: () => getPlanLayout() }));
 vi.mock('@/components/widgets/registry', () => {
@@ -17,6 +18,7 @@ vi.mock('@/components/widgets/registry', () => {
   const entries: Record<string, object> = {
     pomodoro: { title: 'Pomodoro', component: () => null, onHidden: () => pausePomodoro() },
     today_tally: { title: 'Today tally', component: () => null },
+    break_reminder: { title: 'Break reminder', component: () => null, onHidden: () => stopBreakReminder() },
   };
   return {
     WIDGET_IDS: ids,
@@ -41,6 +43,7 @@ beforeEach(() => {
   forgetPlanLayout();
   getPlanLayout.mockReset().mockResolvedValue(stored);
   pausePomodoro.mockReset();
+  stopBreakReminder.mockReset();
 });
 
 describe('usePlanLayout', () => {
@@ -77,6 +80,19 @@ describe('usePlanLayout', () => {
     renderHook(() => usePlanLayout());
 
     expect(pausePomodoro).toHaveBeenCalledTimes(1);
+  });
+
+  it('should still call the other on-hidden actions when one throws', async () => {
+    pausePomodoro.mockImplementation(() => {
+      throw new Error('timer gone');
+    });
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const { result } = renderHook(() => usePlanLayout());
+
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(stopBreakReminder).toHaveBeenCalledTimes(1);
+    quiet.mockRestore();
   });
 
   it('should give the default layout after a failed read, and call no on-hidden action (R17)', async () => {

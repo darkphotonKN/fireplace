@@ -54,15 +54,28 @@ function read() {
     (stored) => {
       const layout = normalize(stored, builtWidgets());
       publish({ status: 'ready', layout });
-      for (const id of layout.hidden) {
-        if (isWidgetId(id)) getWidget(id)?.onHidden?.();
-      }
+      callOnHidden(layout.hidden);
     },
     (error: unknown) => {
       console.error('Error loading the plan layout:', error);
       publish({ status: 'failed', layout: DEFAULT_LAYOUT });
     },
   );
+}
+
+/**
+ * Calls the on-hidden action of each of `ids` that is a widget with one
+ * (FS-7VZMC R4). One that throws is logged and the rest still run.
+ */
+export function callOnHidden(ids: readonly string[]) {
+  for (const id of ids) {
+    if (!isWidgetId(id)) continue;
+    try {
+      getWidget(id)?.onHidden?.();
+    } catch (error) {
+      console.error(`Error stopping the ${id} widget:`, error);
+    }
+  }
 }
 
 /** Replaces the kept layout, for every mount: what a successful save stored (R15). */

@@ -3,7 +3,13 @@ import { WIDGET_IDS as REGISTRY_WIDGET_IDS } from '@/components/widgets/registry
 import {
   DEFAULT_LAYOUT,
   WIDGETS,
+  canMoveSection,
+  canMoveWidget,
   isValid,
+  moveSection,
+  moveWidget,
+  newlyHidden,
+  SECTIONS,
   normalize,
   placeLayout,
   type PlanLayout,
@@ -283,5 +289,156 @@ describe('placeLayout', () => {
       { kind: 'widgets', key: 'widget:scratchpad', ids: ['scratchpad'], row: 1, column: '3 / 5' },
       { kind: 'widgets', key: 'widget:today_tally', ids: ['today_tally'], row: 2, column: '1 / 3' },
     ]);
+  });
+});
+
+/** A layout of `rows`, everything not in them hidden (so it is valid). */
+const layoutOf = (...rows: ReturnType<typeof row>[]): PlanLayout => {
+  const placed = new Set(rows.flatMap((r) => [...('section' in r ? [r.section] : []), ...r.widgets]));
+  return { rows, hidden: [...['videos', ...WIDGETS].filter((id) => !placed.has(id))] };
+};
+
+const ALWAYS = [row('day_plan'), row('items')];
+
+describe('moveWidget (R27)', () => {
+  it('should swap within a two-widget stack first: up on the lower widget, down on the upper', () => {
+    const before = layoutOf(...ALWAYS, row('schedule', ['pomodoro', 'scratchpad'], 'left'));
+    const swapped = layoutOf(...ALWAYS, row('schedule', ['scratchpad', 'pomodoro'], 'left'));
+
+    expect(moveWidget(before, 'scratchpad', 'up')).toEqual(swapped);
+    expect(moveWidget(before, 'pomodoro', 'down')).toEqual(swapped);
+  });
+
+  it('should join the next row up or down when it has room, at the end nearest the move', () => {
+    // Up: the bottom of a stack, the right of a widget row.
+    expect(
+      moveWidget(layoutOf(row('day_plan', ['pomodoro']), row('items', ['scratchpad'])), 'scratchpad', 'up'),
+    ).toEqual(layoutOf(row('day_plan', ['pomodoro', 'scratchpad']), row('items')));
+    expect(moveWidget(layoutOf(row(undefined, ['pomodoro']), ...ALWAYS, row(undefined, ['today_tally'])), 'today_tally', 'up'))
+      .toEqual(layoutOf(row(undefined, ['pomodoro']), row('day_plan'), row('items', ['today_tally'])));
+    expect(moveWidget(layoutOf(row(undefined, ['pomodoro']), row('day_plan', ['scratchpad', 'today_tally']), row('items')), 'scratchpad', 'up'))
+      .toEqual(layoutOf(row(undefined, ['pomodoro', 'scratchpad']), row('day_plan', ['today_tally']), row('items')));
+
+    // Down: the top of a stack, the left of a widget row. A section alone keeps side right.
+    expect(
+      moveWidget(layoutOf(row('day_plan', ['pomodoro'], 'left'), row('items', ['scratchpad'], 'left')), 'pomodoro', 'down'),
+    ).toEqual(layoutOf(row('day_plan'), row('items', ['pomodoro', 'scratchpad'], 'left')));
+    expect(moveWidget(layoutOf(row('day_plan', ['pomodoro']), row(undefined, ['scratchpad']), row('items')), 'pomodoro', 'down'))
+      .toEqual(layoutOf(row('day_plan'), row(undefined, ['pomodoro', 'scratchpad']), row('items')));
+    expect(moveWidget(layoutOf(row('day_plan', ['pomodoro'], 'left'), row('items')), 'pomodoro', 'down'))
+      .toEqual(layoutOf(row('day_plan'), row('items', ['pomodoro'], 'right')));
+  });
+
+  it('should give the widget a new row just past a full row, or at that end of the page', () => {
+    const full = row(undefined, ['pomodoro', 'scratchpad']);
+    expect(moveWidget(layoutOf(full, row('day_plan', ['today_tally']), row('items')), 'today_tally', 'up'))
+      .toEqual(layoutOf(row(undefined, ['today_tally']), full, row('day_plan'), row('items')));
+    expect(moveWidget(layoutOf(row('day_plan', ['today_tally']), full, row('items')), 'today_tally', 'down'))
+      .toEqual(layoutOf(row('day_plan'), full, row(undefined, ['today_tally']), row('items')));
+
+    // No row that way: the top or bottom of the page.
+    expect(moveWidget(layoutOf(row('day_plan', ['pomodoro']), row('items')), 'pomodoro', 'up'))
+      .toEqual(layoutOf(row(undefined, ['pomodoro']), row('day_plan'), row('items')));
+    expect(moveWidget(layoutOf(...ALWAYS, full), 'scratchpad', 'down'))
+      .toEqual(layoutOf(...ALWAYS, row(undefined, ['pomodoro']), row(undefined, ['scratchpad'])));
+  });
+
+  it('should drop a row the widget leaves empty', () => {
+    const full = row('day_plan', ['pomodoro', 'scratchpad']);
+    expect(moveWidget(layoutOf(full, row(undefined, ['today_tally']), row('items')), 'today_tally', 'up'))
+      .toEqual(layoutOf(row(undefined, ['today_tally']), full, row('items')));
+  });
+
+  it('should disable up for a widget alone in the first row, and down alone in the last', () => {
+    const layout = layoutOf(row(undefined, ['pomodoro']), ...ALWAYS, row(undefined, ['scratchpad']));
+
+    expect(canMoveWidget(layout, 'pomodoro', 'up')).toBe(false);
+    expect(moveWidget(layout, 'pomodoro', 'up')).toBe(layout);
+    expect(canMoveWidget(layout, 'pomodoro', 'down')).toBe(true);
+    expect(canMoveWidget(layout, 'scratchpad', 'down')).toBe(false);
+    expect(canMoveWidget(layout, 'scratchpad', 'up')).toBe(true);
+  });
+
+  it('should put the widget column on the side pressed, beside a section, and disable the side it is on', () => {
+    const right = layoutOf(...ALWAYS, row('schedule', ['pomodoro', 'scratchpad'], 'right'));
+    const left = layoutOf(...ALWAYS, row('schedule', ['pomodoro', 'scratchpad'], 'left'));
+
+    expect(moveWidget(right, 'scratchpad', 'left')).toEqual(left);
+    expect(moveWidget(left, 'pomodoro', 'right')).toEqual(right);
+    expect(canMoveWidget(right, 'pomodoro', 'right')).toBe(false);
+    expect(canMoveWidget(left, 'scratchpad', 'left')).toBe(false);
+  });
+
+  it('should swap a widget pair with left on the right one and right on the left one, and never move a lone widget', () => {
+    const pair = layoutOf(...ALWAYS, row(undefined, ['pomodoro', 'scratchpad']));
+    const swappedPair = layoutOf(...ALWAYS, row(undefined, ['scratchpad', 'pomodoro']));
+
+    expect(moveWidget(pair, 'scratchpad', 'left')).toEqual(swappedPair);
+    expect(moveWidget(pair, 'pomodoro', 'right')).toEqual(swappedPair);
+    expect(canMoveWidget(pair, 'pomodoro', 'left')).toBe(false);
+    expect(canMoveWidget(pair, 'scratchpad', 'right')).toBe(false);
+
+    const lone = layoutOf(...ALWAYS, row(undefined, ['pomodoro']));
+    expect(canMoveWidget(lone, 'pomodoro', 'left')).toBe(false);
+    expect(canMoveWidget(lone, 'pomodoro', 'right')).toBe(false);
+  });
+});
+
+describe('moveSection (R26)', () => {
+  it('should move the section\'s whole row up or down, widgets and side with it, and disable it at the ends', () => {
+    const layout = layoutOf(row('day_plan'), row('schedule', ['pomodoro'], 'left'), row('items'));
+
+    expect(moveSection(layout, 'schedule', 'up')).toEqual(
+      layoutOf(row('schedule', ['pomodoro'], 'left'), row('day_plan'), row('items')),
+    );
+    expect(moveSection(layout, 'schedule', 'down')).toEqual(
+      layoutOf(row('day_plan'), row('items'), row('schedule', ['pomodoro'], 'left')),
+    );
+    expect(canMoveSection(layout, 'day_plan', 'up')).toBe(false);
+    expect(moveSection(layout, 'items', 'down')).toBe(layout);
+  });
+
+  it('should move the section to the side pressed, its widgets to the other, and disable it with no widgets or on that side', () => {
+    const widgetsRight = layoutOf(...ALWAYS, row('schedule', ['pomodoro'], 'right'));
+    const widgetsLeft = layoutOf(...ALWAYS, row('schedule', ['pomodoro'], 'left'));
+
+    expect(moveSection(widgetsRight, 'schedule', 'right')).toEqual(widgetsLeft);
+    expect(moveSection(widgetsLeft, 'schedule', 'left')).toEqual(widgetsRight);
+    expect(canMoveSection(widgetsRight, 'schedule', 'left')).toBe(false);
+    expect(canMoveSection(widgetsLeft, 'schedule', 'right')).toBe(false);
+    expect(canMoveSection(widgetsLeft, 'day_plan', 'left')).toBe(false);
+    expect(canMoveSection(widgetsLeft, 'day_plan', 'right')).toBe(false);
+  });
+});
+
+describe('moves', () => {
+  it('should always give a valid layout, every arrow on every block', () => {
+    const start = layoutOf(
+      row(undefined, ['pomodoro']),
+      row('day_plan', ['scratchpad', 'today_tally'], 'left'),
+      row('items'),
+      row('schedule', ['break_reminder']),
+    );
+    const directions = ['up', 'down', 'left', 'right'] as const;
+    // Three presses deep from the start: enough to reach every row shape.
+    let frontier = [start];
+    for (let depth = 0; depth < 3; depth++) {
+      frontier = frontier.flatMap((layout) =>
+        directions.flatMap((d) => [
+          ...SECTIONS.map((id) => moveSection(layout, id, d)),
+          ...WIDGETS.map((id) => moveWidget(layout, id, d)),
+        ]),
+      );
+      for (const layout of frontier) expect(isValid(layout)).toBe(true);
+    }
+  });
+});
+
+describe('newlyHidden', () => {
+  it('should give the widgets showing before and hidden after (R22, R29)', () => {
+    const before = layoutOf(...ALWAYS, row('schedule', ['pomodoro']), row(undefined, ['scratchpad']));
+
+    expect(newlyHidden(before, DEFAULT_LAYOUT)).toEqual(['pomodoro', 'scratchpad']);
+    expect(newlyHidden(DEFAULT_LAYOUT, DEFAULT_LAYOUT)).toEqual([]);
   });
 });

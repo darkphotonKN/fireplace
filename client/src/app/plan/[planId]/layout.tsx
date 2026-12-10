@@ -5,7 +5,11 @@ import DayPlanSection from "@/components/DayPlanSection";
 import { CalendarCard } from "@/components/calendar/CalendarCard";
 import RecommendedVideos from "@/components/RecommendedVideos";
 import PlanLayoutView from "@/components/planLayout/PlanLayoutView";
-import { usePlanLayout } from "@/components/planLayout/usePlanLayout";
+import { callOnHidden, usePlanLayout } from "@/components/planLayout/usePlanLayout";
+import { useLayoutSave } from "@/components/planLayout/useLayoutSave";
+import EditBar, { SAVE_MESSAGES } from "@/components/planLayout/EditBar";
+import { toast } from "@/components/ui/use-toast";
+import { DEFAULT_LAYOUT, newlyHidden } from "@/lib/planLayout";
 import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { PlanDetailData } from "@/services/api";
@@ -29,7 +33,38 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
   const [plan, setPlan] = useState<PlanDetailData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [notHere, setNotHere] = useState(false);
-  const { status: layoutStatus, layout } = usePlanLayout();
+  const { status: layoutStatus, layout, setCached } = usePlanLayout();
+  // Edit mode is this layout's state, so it lasts across the plan's routes
+  // and ends when the user leaves the plan (FS-QMRB1 R32). Every change is
+  // shown at once and saved behind it (R30).
+  const [editing, setEditing] = useState(false);
+  const save = useLayoutSave(setCached);
+  const { state: saveState, retry: retrySave } = save;
+
+  // Reset to default (R29): saved like any other change, and a widget it
+  // hides that was showing gets its on-hidden action (R22).
+  const resetLayout = () => {
+    callOnHidden(newlyHidden(layout, DEFAULT_LAYOUT));
+    save.change(DEFAULT_LAYOUT);
+  };
+
+  // Outside edit mode (a save flushed by Done), the edit bar isn't there to
+  // say a save failed, so a toast does (R31).
+  useEffect(() => {
+    if (editing) return;
+    if (saveState === "failed") {
+      toast({
+        title: SAVE_MESSAGES.failed,
+        action: (
+          <button type="button" onClick={retrySave} className="text-sm underline underline-offset-4">
+            Retry
+          </button>
+        ),
+      });
+    } else if (saveState === "invalid") {
+      toast({ title: SAVE_MESSAGES.invalid });
+    }
+  }, [editing, saveState, retrySave]);
   // The plan page used to also fetch daily + longterm checklists here in
   // parallel and stash the merged result in a `checklistItems` state — but
   // that state was never read, and the two extra fetches piled onto the
@@ -84,6 +119,26 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
               : plan?.description || "Let's continue your development journey."}
           </p>
 
+          {/* Customize layout (FS-QMRB1 R23): the edit bar below replaces it
+              in edit mode. Disabled until the layout reads, and for good
+              after a failed read (R17); the wrapper carries the tooltip,
+              which a disabled button can't. */}
+          {!editing && (
+            <span
+              className="mt-4 inline-block"
+              title={layoutStatus === "failed" ? "Your layout couldn't load." : undefined}
+            >
+              <button
+                type="button"
+                disabled={layoutStatus !== "ready"}
+                onClick={() => setEditing(true)}
+                className="rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+              >
+                Customize layout
+              </button>
+            </span>
+          )}
+
           <div className="absolute bottom-[20px] right-[20px] z-10">
             <div className="relative group">
               <button
@@ -117,12 +172,26 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
+        {editing && (
+          <EditBar
+            state={save.state}
+            onReset={resetLayout}
+            onRetry={save.retry}
+            onDone={() => {
+              save.flush();
+              setEditing(false);
+            }}
+          />
+        )}
+
         {/* The sections, in the account's layout (FS-QMRB1 R16–R22). Nothing
             mounts until the layout read settles; a hidden Recommended videos
             never mounts, so it never fetches. */}
         <PlanLayoutView
           layout={layoutStatus === "loading" ? null : layout}
           planId={planId}
+          editing={editing}
+          onChange={save.change}
           sections={{
             // Day plan (FS-02JBZ R62), where the Daily card was. The same
             // neutral card as the Items card, so the page reads as one set of

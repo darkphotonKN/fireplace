@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useEffect } from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 /**
  * The plan's surrounding blocks (FS-043WP R2, R3, as amended by FS-QMRB1):
@@ -18,6 +19,9 @@ const planMyDay = vi.fn();
 const getCustomDayPlan = vi.fn();
 const fetchChecklist = vi.fn();
 const getPlanLayout = vi.fn();
+const setPlanLayout = vi.fn();
+const pausePomodoro = vi.fn();
+const toast = vi.fn();
 const mounts = { todo: 0, calendar: 0 };
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ planId: 'plan-1' }) }));
@@ -28,7 +32,25 @@ vi.mock('@/api/insights', () => ({
   planMyDay: (...a: unknown[]) => planMyDay(...a),
   getCustomDayPlan: (...a: unknown[]) => getCustomDayPlan(...a),
 }));
-vi.mock('@/api/planLayout', () => ({ getPlanLayout: () => getPlanLayout() }));
+vi.mock('@/api/planLayout', () => ({
+  getPlanLayout: () => getPlanLayout(),
+  setPlanLayout: (body: unknown) => setPlanLayout(body),
+}));
+// The real registry, with the Pomodoro's on-hidden action counted.
+vi.mock('@/components/widgets/registry', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/components/widgets/registry')>();
+  return {
+    ...real,
+    getWidget: (id: Parameters<typeof real.getWidget>[0]) => {
+      const widget = real.getWidget(id);
+      return id === 'pomodoro' && widget ? { ...widget, onHidden: () => pausePomodoro() } : widget;
+    },
+  };
+});
+vi.mock('@/components/ui/use-toast', () => ({
+  toast: (t: unknown) => toast(t),
+  useToast: () => ({ toasts: [], toast: (t: unknown) => toast(t), dismiss: vi.fn() }),
+}));
 vi.mock('@/services/api', () => ({
   fetchChecklist: (...a: unknown[]) => fetchChecklist(...a),
   createChecklistItem: vi.fn(),
@@ -54,43 +76,46 @@ vi.mock('@/components/calendar/CalendarCard', () => ({
 import PlanLayout from './layout';
 import { ApiError } from '@/api/client';
 import { forgetPlanLayout } from '@/components/planLayout/usePlanLayout';
-import { DEFAULT_LAYOUT } from '@/lib/planLayout';
+import { DEFAULT_LAYOUT, moveSection } from '@/lib/planLayout';
 
 const section = (id: string) => ({ section: id, widgets: [], side: 'right' as const });
 
-describe('PlanLayout', () => {
-  beforeEach(() => {
-    getPlan.mockReset().mockResolvedValue({
-      id: 'plan-1',
-      name: 'Ship the thing',
-      description: 'get it out',
-      focus: 'momentum',
-    });
-    getSuggestedVideos.mockReset().mockResolvedValue([]);
-    getDayPlan.mockReset().mockResolvedValue({
-      planId: 'plan-1',
-      date: '2026-10-25',
-      status: 'not_planned',
-      refreshesRemaining: 3,
-      groups: [],
-      // Asked already (R108).
-      settings: { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false },
-    });
-    planMyDay.mockReset();
-    // No My day either: the unplanned card (FS-QVWTD R25).
-    getCustomDayPlan.mockReset().mockResolvedValue({
-      planId: 'plan-1',
-      date: '2026-10-25',
-      status: 'not_planned',
-      entries: [],
-    });
-    fetchChecklist.mockReset().mockResolvedValue([]);
-    forgetPlanLayout();
-    getPlanLayout.mockReset().mockResolvedValue(DEFAULT_LAYOUT);
-    mounts.todo = 0;
-    mounts.calendar = 0;
+beforeEach(() => {
+  getPlan.mockReset().mockResolvedValue({
+    id: 'plan-1',
+    name: 'Ship the thing',
+    description: 'get it out',
+    focus: 'momentum',
   });
+  getSuggestedVideos.mockReset().mockResolvedValue([]);
+  getDayPlan.mockReset().mockResolvedValue({
+    planId: 'plan-1',
+    date: '2026-10-25',
+    status: 'not_planned',
+    refreshesRemaining: 3,
+    groups: [],
+    // Asked already (R108).
+    settings: { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false },
+  });
+  planMyDay.mockReset();
+  // No My day either: the unplanned card (FS-QVWTD R25).
+  getCustomDayPlan.mockReset().mockResolvedValue({
+    planId: 'plan-1',
+    date: '2026-10-25',
+    status: 'not_planned',
+    entries: [],
+  });
+  fetchChecklist.mockReset().mockResolvedValue([]);
+  forgetPlanLayout();
+  getPlanLayout.mockReset().mockResolvedValue(DEFAULT_LAYOUT);
+  setPlanLayout.mockReset().mockImplementation((body: unknown) => Promise.resolve(body));
+  pausePomodoro.mockReset();
+  toast.mockReset();
+  mounts.todo = 0;
+  mounts.calendar = 0;
+});
 
+describe('PlanLayout', () => {
   it('should never plan the day on load (R63, D7)', async () => {
     render(
       <PlanLayout>
@@ -261,5 +286,141 @@ describe('PlanLayout', () => {
     expect(await screen.findByRole('heading', { name: 'Plan Details' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: "This plan isn't here" })).toBeNull();
     expect(screen.getByTestId('slot')).toBeInTheDocument();
+  });
+});
+
+describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
+  const scheduleUp = moveSection(DEFAULT_LAYOUT, 'schedule', 'up');
+
+  const page = (slot = 'items') => (
+    <PlanLayout>
+      <div data-testid={slot} />
+    </PlanLayout>
+  );
+
+  /** Whether the Schedule now sits above the middle card. */
+  const scheduleFirst = () =>
+    Boolean(
+      screen.getByTestId('calendar').compareDocumentPosition(screen.getByTestId('items')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+
+  /** Renders the page and opens edit mode once the layout has loaded. */
+  async function openEditor() {
+    const user = userEvent.setup();
+    const view = render(page());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Customize layout' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Customize layout' }));
+    return { user, ...view };
+  }
+
+  it('should disable Customize layout while the layout loads and after a failed read (R17, R23)', async () => {
+    getPlanLayout.mockReturnValue(new Promise(() => {}));
+    const loading = render(page());
+    expect(screen.getByRole('button', { name: 'Customize layout' })).toBeDisabled();
+    loading.unmount();
+
+    forgetPlanLayout();
+    getPlanLayout.mockRejectedValue(new ApiError(undefined, 500));
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(page());
+    await screen.findByTestId('calendar');
+    const customize = screen.getByRole('button', { name: 'Customize layout' });
+    expect(customize).toBeDisabled();
+    expect(customize.closest('[title]')).toHaveAttribute('title', "Your layout couldn't load.");
+    quiet.mockRestore();
+  });
+
+  it("should open edit mode with arrows and the edit bar, and keep it across the plan's routes (R23–R25, R32)", async () => {
+    const { rerender } = await openEditor();
+
+    expect(screen.queryByRole('button', { name: 'Customize layout' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reset to default' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move Schedule up' })).toBeEnabled();
+
+    rerender(page('milestone'));
+
+    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move Schedule up' })).toBeInTheDocument();
+  });
+
+  it('should show a move at once, then on Done send it straight away and leave edit mode (R29, R30)', async () => {
+    const { user } = await openEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Move Schedule up' }));
+    expect(scheduleFirst()).toBe(true);
+    expect(setPlanLayout).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+
+    expect(setPlanLayout).toHaveBeenCalledTimes(1);
+    expect(setPlanLayout).toHaveBeenCalledWith(scheduleUp);
+    expect(screen.queryByRole('button', { name: /^Move / })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Customize layout' })).toBeInTheDocument();
+  });
+
+  it('should reset to the default with one PUT, stopping a widget it hides, and stay in edit mode (R22, R29)', async () => {
+    getPlanLayout.mockResolvedValue({
+      rows: [
+        { section: 'day_plan', widgets: ['pomodoro'], side: 'right' },
+        { section: 'items', widgets: [], side: 'right' },
+        { section: 'schedule', widgets: [], side: 'right' },
+        { section: 'videos', widgets: [], side: 'right' },
+      ],
+      hidden: ['scratchpad', 'today_tally', 'break_reminder'],
+    });
+    const { user } = await openEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Reset to default' }));
+
+    expect(pausePomodoro).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('region', { name: 'Pomodoro' })).toBeNull();
+    await waitFor(() => expect(setPlanLayout).toHaveBeenCalledWith(DEFAULT_LAYOUT), { timeout: 2000 });
+    expect(setPlanLayout).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
+  });
+
+  it('should keep the arrangement when a save fails and send it again on Retry (R31)', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setPlanLayout.mockRejectedValueOnce(new ApiError(undefined, 500));
+    const { user } = await openEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Move Schedule up' }));
+    expect(await screen.findByText("Couldn't save your layout.", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(scheduleFirst()).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(setPlanLayout).toHaveBeenCalledTimes(2);
+    expect(setPlanLayout).toHaveBeenLastCalledWith(scheduleUp);
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    quiet.mockRestore();
+  });
+
+  it("should say a refused layout couldn't be saved, offering Reset rather than Retry (R31)", async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setPlanLayout.mockRejectedValueOnce(new ApiError({ code: 'VALIDATION_FAILED' } as never, 400));
+    const { user } = await openEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Move Schedule up' }));
+
+    expect(await screen.findByText("This layout couldn't be saved.", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reset to default' })).toBeInTheDocument();
+    quiet.mockRestore();
+  });
+
+  it('should say so in a toast when the save sent on Done fails (R31)', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setPlanLayout.mockRejectedValueOnce(new ApiError(undefined, 500));
+    const { user } = await openEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Move Schedule up' }));
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Couldn't save your layout." })),
+    );
+    quiet.mockRestore();
   });
 });

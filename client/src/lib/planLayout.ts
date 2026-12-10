@@ -13,6 +13,14 @@ export type { PlanLayout, PlanLayoutRow };
 export const SECTIONS = ['day_plan', 'items', 'schedule', 'videos'] as const;
 export type SectionId = (typeof SECTIONS)[number];
 
+/** Each section's name on screen (client/CONTEXT.md), as edit mode's labels use it (R25). */
+export const SECTION_NAMES: Record<SectionId, string> = {
+  day_plan: 'Day plan',
+  items: 'Items',
+  schedule: 'Schedule',
+  videos: 'Recommended videos',
+};
+
 /** Widget ids (R1). The same list as the widget registry's `WIDGET_IDS`. */
 export const WIDGETS = ['pomodoro', 'scratchpad', 'today_tally', 'break_reminder'] as const;
 export type LayoutWidgetId = (typeof WIDGETS)[number];
@@ -172,4 +180,118 @@ export function placeLayout(layout: PlanLayout): LayoutItem[] {
       { kind: 'widgets', key: `beside:${section}`, ids, row, column: left ? COLUMN.leftSide : COLUMN.rightSide },
     ];
   });
+}
+
+/**
+ * The widgets showing in `before` that `after` hides: the ones whose
+ * on-hidden action a change such as Reset to default owes (R22, R29).
+ */
+export function newlyHidden(before: PlanLayout, after: PlanLayout): LayoutWidgetId[] {
+  const showing = new Set(before.rows.flatMap((r) => r.widgets));
+  return after.hidden.filter((id): id is LayoutWidgetId => isLayoutWidgetId(id) && showing.has(id));
+}
+
+/** An arrow on a section's or widget's handle in edit mode (R25). */
+export type MoveDirection = 'up' | 'down' | 'left' | 'right';
+
+/** Where an id sits: its row's index, and its index among the row's widgets (-1 for the section). */
+function locate(layout: PlanLayout, id: string): { row: number; at: number } | undefined {
+  for (let row = 0; row < layout.rows.length; row++) {
+    const { section, widgets } = layout.rows[row];
+    if (section === id) return { row, at: -1 };
+    const at = widgets.indexOf(id);
+    if (at !== -1) return { row, at };
+  }
+  return undefined;
+}
+
+function withRows(layout: PlanLayout, rows: PlanLayoutRow[]): PlanLayout {
+  return { rows, hidden: layout.hidden };
+}
+
+function swapped<T>(items: readonly T[], a: number, b: number): T[] {
+  const next = [...items];
+  [next[a], next[b]] = [next[b], next[a]];
+  return next;
+}
+
+const OPPOSITE = { left: 'right', right: 'left' } as const;
+
+/**
+ * Moves a visible section one step (R26): ↑ / ↓ move its whole row, widgets
+ * and all; ← / → put the section on that side of its row, so its widget
+ * column goes to the other. Returns `layout` itself when the arrow is disabled
+ * (`canMoveSection`). Never changes `layout`.
+ */
+export function moveSection(layout: PlanLayout, id: string, direction: MoveDirection): PlanLayout {
+  const at = locate(layout, id);
+  if (!at || at.at !== -1) return layout;
+  const current = layout.rows[at.row];
+
+  if (direction === 'up' || direction === 'down') {
+    const target = at.row + (direction === 'up' ? -1 : 1);
+    if (target < 0 || target >= layout.rows.length) return layout;
+    return withRows(layout, swapped(layout.rows, at.row, target));
+  }
+  const side = OPPOSITE[direction];
+  if (current.widgets.length === 0 || current.side === side) return layout;
+  const rows = [...layout.rows];
+  rows[at.row] = { ...current, side };
+  return withRows(layout, rows);
+}
+
+/** Whether a section's arrow would change anything (R25, R26). */
+export function canMoveSection(layout: PlanLayout, id: string, direction: MoveDirection): boolean {
+  return moveSection(layout, id, direction) !== layout;
+}
+
+/**
+ * Moves a visible widget one step (R27). Returns `layout` itself when the
+ * arrow is disabled (`canMoveWidget`). Never changes `layout`.
+ */
+export function moveWidget(layout: PlanLayout, id: string, direction: MoveDirection): PlanLayout {
+  const at = locate(layout, id);
+  if (!at || at.at === -1) return layout;
+  const current = layout.rows[at.row];
+  const rows = [...layout.rows];
+
+  if (current.section !== undefined && current.widgets.length === 2) {
+    if ((direction === 'up' && at.at === 1) || (direction === 'down' && at.at === 0)) {
+      rows[at.row] = { ...current, widgets: swapped(current.widgets, 0, 1) };
+      return withRows(layout, rows);
+    }
+  }
+
+  if (direction === 'up' || direction === 'down') {
+    const up = direction === 'up';
+    const target = at.row + (up ? -1 : 1);
+    const into = layout.rows[target];
+    const alone = current.section === undefined && current.widgets.length === 1;
+    if (alone && !into) return layout;
+
+    rows[at.row] = makeRow(current.section, current.widgets.filter((w) => w !== id), current.side);
+    if (into && into.widgets.length < MAX_WIDGETS) {
+      rows[target] = makeRow(into.section, up ? [...into.widgets, id] : [id, ...into.widgets], into.side);
+    } else {
+      // Just past the full row (or at that end of the page): before it going
+      // up, after it going down.
+      rows.splice(up ? Math.max(target, 0) : Math.min(target + 1, rows.length), 0, makeRow(undefined, [id], 'right'));
+    }
+    return withRows(layout, rows.filter((r) => r.section !== undefined || r.widgets.length > 0));
+  }
+
+  if (current.section !== undefined) {
+    if (current.side === direction) return layout;
+    rows[at.row] = { ...current, side: direction };
+    return withRows(layout, rows);
+  }
+  // A widget row: ← on the right widget and → on the left swap the pair.
+  if (current.widgets.length < 2 || at.at !== (direction === 'left' ? 1 : 0)) return layout;
+  rows[at.row] = { ...current, widgets: swapped(current.widgets, 0, 1) };
+  return withRows(layout, rows);
+}
+
+/** Whether a widget's arrow would change anything (R25, R27). */
+export function canMoveWidget(layout: PlanLayout, id: string, direction: MoveDirection): boolean {
+  return moveWidget(layout, id, direction) !== layout;
 }

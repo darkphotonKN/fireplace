@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { PlanLayout } from '@/api/planLayout';
 
 /**
@@ -90,7 +91,7 @@ describe('PlanLayoutView', () => {
     // the column takes the first track, before the section (placeLayout).
     expect(drawn()).toEqual(['day_plan', 'items', 'Pomodoro', 'schedule']);
     expect(screen.getByText('timer for plan-1')).toBeInTheDocument();
-    const cell = screen.getByRole('region', { name: 'Pomodoro' }).parentElement!;
+    const cell = screen.getByRole('region', { name: 'Pomodoro' }).closest<HTMLElement>('[style]')!;
     expect(cell.style.getPropertyValue('--layout-column')).toBe('1 / 2');
   });
 
@@ -115,5 +116,63 @@ describe('PlanLayoutView', () => {
 
     expect(drawn()).toEqual(['videos', 'Pomodoro', 'items', 'day_plan', 'schedule']);
     expect(mounts).toEqual({ day_plan: 1, items: 1, schedule: 1, videos: 1 });
+  });
+});
+
+/** The view in edit mode over its own layout state, as the plan page holds it. */
+function Editable({ initial }: { initial: PlanLayout }) {
+  const [layout, setLayout] = useState(initial);
+  return <PlanLayoutView layout={layout} planId="plan-1" sections={sections} editing onChange={setLayout} />;
+}
+
+const withPomodoro: PlanLayout = {
+  rows: [
+    { section: 'day_plan', widgets: ['pomodoro'], side: 'right' },
+    { section: 'items', widgets: [], side: 'right' },
+    { section: 'schedule', widgets: [], side: 'right' },
+  ],
+  hidden: ['videos', 'scratchpad', 'today_tally', 'break_reminder'],
+};
+
+describe('PlanLayoutView in edit mode', () => {
+  it('should give each visible section and widget arrows named for it, disabled where they would do nothing (R25)', () => {
+    render(<Editable initial={withPomodoro} />);
+
+    const arrow = (name: string) => screen.getByRole('button', { name });
+    expect(arrow('Move Day plan up')).toBeDisabled();
+    expect(arrow('Move Day plan down')).toBeEnabled();
+    expect(arrow('Move Day plan left')).toBeDisabled();
+    expect(arrow('Move Day plan right')).toBeEnabled();
+    expect(arrow('Move Pomodoro left')).toBeEnabled();
+    expect(arrow('Move Pomodoro right')).toBeDisabled();
+    expect(arrow('Move Schedule down')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /^Move Recommended videos/ })).toBeNull();
+  });
+
+  it('should draw no arrows outside edit mode', () => {
+    render(<PlanLayoutView layout={withPomodoro} planId="plan-1" sections={sections} />);
+
+    expect(screen.queryByRole('button', { name: /^Move / })).toBeNull();
+  });
+
+  it('should move a section by its arrow without remounting it, focus staying on the arrow (R20, R25)', async () => {
+    const user = userEvent.setup();
+    render(<Editable initial={withPomodoro} />);
+
+    await user.click(screen.getByRole('button', { name: 'Move Schedule up' }));
+
+    expect(drawn()).toEqual(['day_plan', 'Pomodoro', 'schedule', 'items']);
+    expect(mounts).toEqual({ day_plan: 1, items: 1, schedule: 1 });
+    expect(screen.getByRole('button', { name: 'Move Schedule up' })).toHaveFocus();
+  });
+
+  it('should keep focus in the handle when the arrow pressed becomes disabled', async () => {
+    const user = userEvent.setup();
+    render(<Editable initial={withPomodoro} />);
+
+    await user.click(screen.getByRole('button', { name: 'Move Pomodoro left' }));
+
+    expect(screen.getByRole('button', { name: 'Move Pomodoro left' })).toBeDisabled();
+    expect(screen.getByRole('group', { name: 'Arrange Pomodoro' })).toHaveFocus();
   });
 });
