@@ -159,6 +159,25 @@ describe('the Drawings filter', () => {
     expect(screen.queryByText('item D1')).toBeNull();
     expect(api.getPlanDrawingThumbnail).not.toHaveBeenCalled();
   });
+
+  it.each(['grid', 'list'] as const)(
+    'should trade the %s add bar for a way to the board, and give it back on leaving the filter',
+    async (view) => {
+      await renderTodo(sample(), { view });
+      const addBar = () =>
+        document.querySelector('[data-milestone-composer]') ??
+        screen.queryByRole('button', { name: /^(Add|Adding…)$/ });
+      expect(addBar()).not.toBeNull();
+
+      fireEvent.click(typeFilter('Drawings 3'));
+      expect(screen.getByRole('link', { name: 'Create drawing' })).toHaveAttribute('href', '/board');
+      expect(addBar()).toBeNull();
+
+      fireEvent.click(typeFilter('All'));
+      expect(screen.queryByRole('link', { name: 'Create drawing' })).toBeNull();
+      expect(addBar()).not.toBeNull();
+    }
+  );
 });
 
 describe('searching with drawings', () => {

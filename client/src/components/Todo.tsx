@@ -114,6 +114,8 @@ import {
   ChevronsUpDown,
   LayoutGrid,
   List,
+  Shapes,
+  ArrowUpRight,
 } from 'lucide-react';
 
 interface Plan {
@@ -821,6 +823,10 @@ export default function Todo({
   // are read like any item (FS-KP5R3 R59): All shows them beside the item
   // they follow, Drawings shows only them, Notes and Checklist none.
   const isAll = !enableTypeFilter || taskType !== 'longterm' || listTypeFilter === 'all';
+  // Under Drawings nothing here makes an item: drawings are made on the board,
+  // so the add bar becomes the way there instead of a milestone composer.
+  const drawingsOnly =
+    enableTypeFilter && taskType === 'longterm' && listTypeFilter === 'drawing';
   const filteredTodos = useMemo(() => {
     if (isAll) return todos ?? [];
     return (todos ?? []).filter((t) => (t.type ?? 'task') === listTypeFilter);
@@ -936,7 +942,8 @@ export default function Todo({
   const invitesFirstMilestone =
     isGrid &&
     !todos.length &&
-    !(enableTypeFilter && listTypeFilter === 'note');
+    !(enableTypeFilter && listTypeFilter === 'note') &&
+    !drawingsOnly;
   const pageSize = isGrid ? GRID_PAGE_SIZE : PAGE_SIZE;
 
   // Cut from the searched rows, so what is paged is what is shown (FS-MKX8V
@@ -1628,7 +1635,7 @@ export default function Todo({
               <ItemSearchBox value={query} onChange={setQuery} />
             )}
             {enableTypeFilter && taskType === 'longterm' && (
-              <div className="flex items-center gap-1 text-sm">
+              <div className="flex items-center gap-0.5 text-xs">
                 {(
                   [
                     ['all', 'All'],
@@ -1649,7 +1656,7 @@ export default function Todo({
                         setNewTodoType(value);
                       setListTypeFilter(value);
                     }}
-                    className={`px-2.5 py-1 rounded-control transition-colors ${
+                    className={`px-2 py-1 rounded-control transition-colors ${
                       listTypeFilter === value
                         ? 'bg-muted font-medium text-foreground dark:bg-amber-500/20 dark:font-normal dark:text-amber-400'
                         : 'opacity-60 hover:opacity-100 hover:bg-muted dark:hover:bg-white/5'
@@ -1659,7 +1666,7 @@ export default function Todo({
                     {label}
                     {/* How many drawings the plan has (FS-KP5R3 R70). */}
                     {value === 'drawing' && (
-                      <span className="text-xs tabular-nums opacity-70"> {drawingCount}</span>
+                      <span className="tabular-nums opacity-70"> {drawingCount}</span>
                     )}
                   </button>
                 ))}
@@ -1702,20 +1709,24 @@ export default function Todo({
               </div>
             )}
             {/* One quiet toggle for every parent on screen (R7). It rests
-                while searching: every group draws open then (FS-MKX8V R13). */}
+                while searching: every group draws open then (FS-MKX8V R13).
+                Just the glyph, its words in the tooltip and for readers, so
+                it sits with the view pill instead of reading as a label. */}
             {!isSearching && collapsibleIds.length > 0 && (
               <button
+                type="button"
                 onClick={() =>
                   setParentsCollapsed(collapsibleIds, !anyCollapsed)
                 }
-                className="flex items-center gap-1.5 text-sm text-foreground/50 transition-colors hover:text-primary"
+                title={anyCollapsed ? 'Expand all' : 'Collapse all'}
+                className="-ml-1.5 grid h-7 w-7 place-items-center rounded-full text-foreground/40 outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {anyCollapsed ? (
-                  <ChevronsUpDown strokeWidth={1.75} className="h-3.5 w-3.5" />
+                  <ChevronsUpDown aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5" />
                 ) : (
-                  <ChevronsDownUp strokeWidth={1.75} className="h-3.5 w-3.5" />
+                  <ChevronsDownUp aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5" />
                 )}
-                {anyCollapsed ? 'Expand all' : 'Collapse all'}
+                <span className="sr-only">{anyCollapsed ? 'Expand all' : 'Collapse all'}</span>
               </button>
             )}
             <button
@@ -2342,7 +2353,25 @@ export default function Todo({
               {/* List view: one hairline runs under the whole row (icon, text, button) so
                   everything sits on the same line with py-3 of air above it.
                   On focus an ember underline draws in from the left over it. */}
-              {isGrid ? (
+              {drawingsOnly ? (
+                // Drawings are made on the board, not here: no milestone or
+                // checklist composer under this filter, just the way there,
+                // drawn on the add bar's hairline so the list keeps its foot.
+                <Link
+                  href="/board"
+                  className="group/draw flex items-center gap-2 border-b border-foreground/15 py-3 text-sm text-foreground/60 outline-none transition-colors hover:text-primary focus-visible:text-primary"
+                >
+                  <span className="-ml-2 grid h-8 w-8 shrink-0 place-items-center">
+                    <Shapes aria-hidden strokeWidth={1.5} className="h-[18px] w-[18px]" />
+                  </span>
+                  Create drawing
+                  <ArrowUpRight
+                    aria-hidden
+                    strokeWidth={1.75}
+                    className="h-3.5 w-3.5 transition-transform group-hover/draw:-translate-y-px group-hover/draw:translate-x-px"
+                  />
+                </Link>
+              ) : isGrid ? (
                 // The type and the typed text are the list bar's own, so the
                 // filter sets both bars' type (R39) and text survives a
                 // switch of view either way (R41).
