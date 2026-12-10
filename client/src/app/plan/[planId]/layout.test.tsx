@@ -12,6 +12,7 @@ import { render, screen } from '@testing-library/react';
 
 const getPlan = vi.fn();
 const getSuggestedVideos = vi.fn();
+const refreshSuggestedVideos = vi.fn();
 const getDayPlan = vi.fn();
 const planMyDay = vi.fn();
 const getCustomDayPlan = vi.fn();
@@ -22,6 +23,7 @@ vi.mock('next/navigation', () => ({ useParams: () => ({ planId: 'plan-1' }) }));
 vi.mock('@/api/plans', () => ({ getPlan: (...a: unknown[]) => getPlan(...a) }));
 vi.mock('@/api/insights', () => ({
   getSuggestedVideos: (...a: unknown[]) => getSuggestedVideos(...a),
+  refreshSuggestedVideos: (...a: unknown[]) => refreshSuggestedVideos(...a),
   getDayPlan: (...a: unknown[]) => getDayPlan(...a),
   planMyDay: (...a: unknown[]) => planMyDay(...a),
   getCustomDayPlan: (...a: unknown[]) => getCustomDayPlan(...a),
@@ -60,6 +62,7 @@ describe('PlanLayout', () => {
       focus: 'momentum',
     });
     getSuggestedVideos.mockReset().mockResolvedValue([]);
+    refreshSuggestedVideos.mockReset();
     getDayPlan.mockReset().mockResolvedValue({
       planId: 'plan-1',
       date: '2026-10-25',
@@ -93,6 +96,18 @@ describe('PlanLayout', () => {
       await screen.findByRole('button', { name: /^Cook up my day/ })
     ).toBeInTheDocument();
     expect(planMyDay).not.toHaveBeenCalled();
+  });
+
+  it('should read the stored videos on load and never refresh them (ADR-0019)', async () => {
+    render(
+      <PlanLayout>
+        <div data-testid="slot" />
+      </PlanLayout>
+    );
+
+    expect(await screen.findByRole('button', { name: 'Refresh videos' })).toBeInTheDocument();
+    expect(getSuggestedVideos).toHaveBeenCalledWith('plan-1');
+    expect(refreshSuggestedVideos).not.toHaveBeenCalled();
   });
 
   it('should swap only the slot: plan, Day plan, Calendar and videos load once (R3; FS-PGG2N R16)', async () => {

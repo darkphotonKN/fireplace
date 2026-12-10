@@ -19,8 +19,17 @@ service InsightsService {
   // plan, derived from its focus + current checklist.
   rpc GenerateSuggestion(GenerateSuggestionRequest) returns (GenerateSuggestionResponse);
 
-  // SuggestVideos returns recommended learning videos for the plan.
-  rpc SuggestVideos(SuggestVideosRequest) returns (SuggestVideosResponse);
+  // GetSuggestedVideos returns the plan's stored recommended videos, the ones
+  // the last RefreshSuggestedVideos found. A read: it never calls the model or
+  // the video finder (ADR-0019 clause 2). Nothing stored is an empty list.
+  rpc GetSuggestedVideos(GetSuggestedVideosRequest) returns (GetSuggestedVideosResponse);
+
+  // RefreshSuggestedVideos runs on the user's press only (ADR-0019 clause 1):
+  // it asks the model for search terms from the plan's focus and checklist,
+  // turns them into videos, stores them for the plan in place of the last set
+  // and returns them. Over the token budget it is ResourceExhausted with
+  // ErrorInfo reason LLM_BUDGET_EXHAUSTED and the stored videos are untouched.
+  rpc RefreshSuggestedVideos(RefreshSuggestedVideosRequest) returns (RefreshSuggestedVideosResponse);
 
   // GetDayPlan returns the stored day plan for (plan, user, date), or status
   // "not_planned" with no groups when none is stored (FS-02JBZ R14). It never
@@ -184,7 +193,12 @@ message GenerateSuggestionResponse {
   string suggestion = 1;
 }
 
-message SuggestVideosRequest {
+message GetSuggestedVideosRequest {
+  string plan_id = 1;
+  string user_id = 2;
+}
+
+message RefreshSuggestedVideosRequest {
   string plan_id = 1;
   string user_id = 2;
 }
@@ -198,7 +212,11 @@ message Video {
   string description = 5;
 }
 
-message SuggestVideosResponse {
+message GetSuggestedVideosResponse {
+  repeated Video videos = 1;
+}
+
+message RefreshSuggestedVideosResponse {
   repeated Video videos = 1;
 }
 

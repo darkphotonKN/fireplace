@@ -53,7 +53,8 @@ func SetupServices(db *sqlx.DB, _ *amqp.Channel, registry discovery.Registry, re
 	videoFinder := insights.NewDiscoveryVideoFinder(youtubeFinder)
 
 	repo := insights.NewRepository(db)
-	service := insights.NewService(planClient, checklistGen, searchTermGen, videoFinder, redisClient, repo, db)
+	videoStore := insights.NewVideoStore(db)
+	service := insights.NewService(planClient, checklistGen, searchTermGen, videoFinder, videoStore, redisClient, repo, db)
 
 	// The day plan (FS-02JBZ) has its own structured generator and config
 	// (R6). Its redraws are capped by the per (plan, user, date) refresh

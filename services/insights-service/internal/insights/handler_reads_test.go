@@ -21,12 +21,15 @@ const (
 // TestHandler_ReadRPCsNeverReachAGenerator.
 var rpcClasses = map[string]string{
 	"GenerateSuggestion": rpcGenerate,
-	"SuggestVideos":      rpcGenerate,
-	"PlanMyDay":          rpcGenerate,
-	"GetDayPlan":         rpcRead,
-	"TickDayPlanEntry":   rpcWrite,
-	"UntickDayPlanEntry": rpcWrite,
-	"SetItemRevisions":   rpcWrite,
+	// ADR-0019 clause 2: the plan page reads its stored videos on load;
+	// only the user's Refresh videos press generates.
+	"GetSuggestedVideos":     rpcRead,
+	"RefreshSuggestedVideos": rpcGenerate,
+	"PlanMyDay":              rpcGenerate,
+	"GetDayPlan":             rpcRead,
+	"TickDayPlanEntry":       rpcWrite,
+	"UntickDayPlanEntry":     rpcWrite,
+	"SetItemRevisions":       rpcWrite,
 	// FS-02JBZ R103: saving the day plan setting never draws.
 	"SetDayPlanSettings": rpcWrite,
 	// FS-KK5FT R5: saving the daily reset never draws and never carries.
@@ -60,7 +63,8 @@ func TestInsightsService_EveryRPCIsClassifiedAndTheBriefIsGone(t *testing.T) {
 			t.Errorf("classified RPC %s is not served", name)
 		}
 	}
-	for _, gone := range []string{"GetDailyBrief", "RefreshDailyBrief"} {
+	// SuggestVideos generated on every plan page load (ADR-0019 clause 2).
+	for _, gone := range []string{"GetDailyBrief", "RefreshDailyBrief", "SuggestVideos"} {
 		if served[gone] {
 			t.Errorf("RPC %s is still served (FS-02JBZ R92)", gone)
 		}
@@ -76,8 +80,15 @@ func (g *generatorTrap) GenerateSuggestion(context.Context, uuid.UUID, uuid.UUID
 	return "", nil
 }
 
-func (g *generatorTrap) SuggestVideos(context.Context, uuid.UUID, uuid.UUID) ([]Video, error) {
+func (g *generatorTrap) RefreshSuggestedVideos(context.Context, uuid.UUID, uuid.UUID) ([]Video, error) {
 	g.calls++
+	return nil, nil
+}
+
+// GetSuggestedVideos is the trap's one read: it counts nothing, so a read RPC
+// passes only by reaching it. That the service's read never generates is
+// TestService_GetSuggestedVideosNeverGenerates.
+func (g *generatorTrap) GetSuggestedVideos(context.Context, uuid.UUID, uuid.UUID) ([]Video, error) {
 	return nil, nil
 }
 
@@ -86,6 +97,12 @@ func (g *generatorTrap) SuggestVideos(context.Context, uuid.UUID, uuid.UUID) ([]
 // never generates (dayplan's TestGetDayPlan_NothingStored_IsNotPlannedAndNeverGenerates).
 func TestHandler_ReadRPCsNeverReachAGenerator(t *testing.T) {
 	reads := map[string]func(h *Handler) error{
+		"GetSuggestedVideos": func(h *Handler) error {
+			_, err := h.GetSuggestedVideos(context.Background(), &pb.GetSuggestedVideosRequest{
+				PlanId: uuid.NewString(), UserId: uuid.NewString(),
+			})
+			return err
+		},
 		"GetDayPlan": func(h *Handler) error {
 			_, err := h.GetDayPlan(context.Background(), &pb.GetDayPlanRequest{
 				PlanId: uuid.NewString(), UserId: uuid.NewString(), Date: "2026-10-25",

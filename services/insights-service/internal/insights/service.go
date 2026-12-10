@@ -32,6 +32,13 @@ type VideoFinder interface {
 	FindVideos(ctx context.Context, searchTerms []string) ([]Video, error)
 }
 
+// VideoStore keeps the videos the last refresh found, one set per plan. A plan
+// with nothing stored has no videos (nil). The concrete is NewVideoStore.
+type VideoStore interface {
+	GetVideos(ctx context.Context, planID uuid.UUID) ([]Video, error)
+	SaveVideos(ctx context.Context, planID uuid.UUID, videos []Video) error
+}
+
 // PlanGateway is the slice of plan-service this package depends on. Tests can
 // substitute a fake.
 type PlanGateway interface {
@@ -53,18 +60,20 @@ type Service struct {
 	checklistGen  ContentGenerator
 	searchTermGen ContentGenerator
 	videos        VideoFinder
+	videoStore    VideoStore
 	inboxService  InboxService
 	cache         Cache
 	repo          Repository
 	db            *sqlx.DB
 }
 
-func NewService(plans PlanGateway, checklistGen, searchTermGen ContentGenerator, videos VideoFinder, cache Cache, repo Repository, db *sqlx.DB) *Service {
+func NewService(plans PlanGateway, checklistGen, searchTermGen ContentGenerator, videos VideoFinder, videoStore VideoStore, cache Cache, repo Repository, db *sqlx.DB) *Service {
 	return &Service{
 		plans:         plans,
 		checklistGen:  checklistGen,
 		searchTermGen: searchTermGen,
 		videos:        videos,
+		videoStore:    videoStore,
 		cache:         cache,
 		repo:          repo,
 		db:            db,
@@ -193,22 +202,36 @@ func (s *Service) GenerateSuggestion(ctx context.Context, planID, userID uuid.UU
 	return res, nil
 }
 
-// SuggestVideos uses the plan focus + checklist to ask the LLM for search terms,
-// which (once migrated) feed a video finder.
-//
-// TODO: the video-finder that turns these search terms into concrete results
-// still lives in the api-gateway (internal/discovery). Until it is migrated this
-// returns an empty list after the search-term generation step.
-func (s *Service) SuggestVideos(ctx context.Context, planID, userID uuid.UUID) ([]Video, error) {
+// GetSuggestedVideos returns the plan's stored videos: the set the last
+// RefreshSuggestedVideos found, or an empty list. It is the plan page's read,
+// so it never builds a prompt, calls the model or asks the finder (ADR-0019
+// clause 2). The caller's access is checked by the gateway before it asks.
+func (s *Service) GetSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]Video, error) {
+	videos, err := s.videoStore.GetVideos(ctx, planID)
+	if err != nil {
+		return nil, fmt.Errorf("insights: get suggested videos: %w", err)
+	}
+	if videos == nil {
+		return []Video{}, nil
+	}
+	return videos, nil
+}
+
+// RefreshSuggestedVideos is the user's Refresh videos press (ADR-0019 clause
+// 1): it asks the model for search terms from the plan's focus and checklist,
+// turns them into videos, and stores them as the plan's set in place of the
+// last one. A refused or failed generation stores nothing, so the last set
+// stays.
+func (s *Service) RefreshSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]Video, error) {
 	pc, err := s.plans.GetPlanContext(ctx, planID, userID)
 	if err != nil {
-		return nil, fmt.Errorf("insights: suggest videos: %w", err)
+		return nil, fmt.Errorf("insights: refresh suggested videos: %w", err)
 	}
 
 	call := ai.Call{Kind: ai.KindVideoTerms, PlanID: planID, UserID: userID}
 	raw, err := s.searchTermGen.Generate(ctx, call, buildVideoSearchPrompt(pc))
 	if err != nil {
-		return nil, fmt.Errorf("insights: suggest videos: generate search terms: %w", err)
+		return nil, fmt.Errorf("insights: refresh suggested videos: generate search terms: %w", err)
 	}
 
 	// The prompt asks for one search term per line. Blank lines are dropped: a
@@ -221,15 +244,20 @@ func (s *Service) SuggestVideos(ctx context.Context, planID, userID uuid.UUID) (
 		}
 	}
 
-	if len(searchTerms) == 0 {
-		return []Video{}, nil
+	videos := []Video{}
+	if len(searchTerms) > 0 {
+		videos, err = s.videos.FindVideos(ctx, searchTerms)
+		if err != nil {
+			return nil, fmt.Errorf("insights: refresh suggested videos: find videos: %w", err)
+		}
+		if videos == nil {
+			videos = []Video{}
+		}
 	}
 
-	videos, err := s.videos.FindVideos(ctx, searchTerms)
-	if err != nil {
-		return nil, fmt.Errorf("insights: suggest videos: find videos: %w", err)
+	if err := s.videoStore.SaveVideos(ctx, planID, videos); err != nil {
+		return nil, fmt.Errorf("insights: refresh suggested videos: %w", err)
 	}
-
 	return videos, nil
 }
 
