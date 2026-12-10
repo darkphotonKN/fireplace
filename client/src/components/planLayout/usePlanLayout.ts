@@ -1,7 +1,14 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { getPlanLayout } from '@/api/planLayout';
 import { getWidget, isWidgetId, WIDGET_IDS } from '@/components/widgets/registry';
-import { DEFAULT_LAYOUT, normalize, type PlanLayout } from '@/lib/planLayout';
+import {
+  DEFAULT_LAYOUT,
+  SECTION_NAMES,
+  isSectionId,
+  normalize,
+  showable,
+  type PlanLayout,
+} from '@/lib/planLayout';
 
 /**
  * The account's plan page layout (FS-QMRB1 R15–R17, R22): read once per app
@@ -76,6 +83,17 @@ export function callOnHidden(ids: readonly string[]) {
       console.error(`Error stopping the ${id} widget:`, error);
     }
   }
+}
+
+/**
+ * Edit mode's hidden list (R28): the hidden blocks that can be shown, with
+ * their names on screen. Only widgets with a registry entry appear (R22).
+ */
+export function hiddenBlocks(layout: PlanLayout): { id: string; name: string }[] {
+  return showable(layout, builtWidgets()).map((id) => ({
+    id,
+    name: isSectionId(id) ? SECTION_NAMES[id] : (isWidgetId(id) && getWidget(id)?.title) || id,
+  }));
 }
 
 /** Replaces the kept layout, for every mount: what a successful save stored (R15). */

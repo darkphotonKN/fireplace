@@ -11,13 +11,15 @@ const ARROWS: { direction: MoveDirection; glyph: string }[] = [
  * A section's or widget's handle in edit mode (FS-QMRB1 R25): ↑ ↓ ← → buttons,
  * each named for its effect and target ("Move Schedule up") and disabled where
  * it would change nothing. The arrows are the keyboard and touch path (D5).
- * The group takes focus when the arrow just pressed turns disabled.
+ * The group takes focus when the arrow just pressed turns disabled. A
+ * hideable block (R2) also gets **Hide** ("Hide Recommended videos", R28).
  */
 export default function BlockHandle({
   id,
   name,
   canMove,
   onMove,
+  onHide,
 }: {
   /** The section or widget id, for finding the handle again after a move. */
   id: string;
@@ -25,6 +27,8 @@ export default function BlockHandle({
   name: string;
   canMove: (direction: MoveDirection) => boolean;
   onMove: (direction: MoveDirection) => void;
+  /** Present only for a hideable block: Day plan, Items and Schedule are always on. */
+  onHide?: () => void;
 }) {
   return (
     <div
@@ -32,7 +36,7 @@ export default function BlockHandle({
       aria-label={`Arrange ${name}`}
       data-handle={id}
       tabIndex={-1}
-      className="mb-2 flex items-center gap-1 rounded-lg bg-card/80 p-1 text-sm focus:outline-none"
+      className="mb-2 flex items-center gap-1 rounded-lg bg-card/80 p-1 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {ARROWS.map(({ direction, glyph }) => (
         <button
@@ -42,12 +46,20 @@ export default function BlockHandle({
           data-direction={direction}
           disabled={!canMove(direction)}
           onClick={() => onMove(direction)}
-          className="h-7 w-7 rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-30"
+          className={`h-7 w-7 ${BUTTON} disabled:pointer-events-none disabled:opacity-30`}
         >
           <span aria-hidden="true">{glyph}</span>
         </button>
       ))}
-      {/* Slice 4 puts Hide here, slice 5 the drag grip. */}
+      {onHide && (
+        <button type="button" aria-label={`Hide ${name}`} onClick={onHide} className={`ml-1 h-7 px-2 ${BUTTON}`}>
+          Hide
+        </button>
+      )}
+      {/* Slice 5 puts the drag grip here. */}
     </div>
   );
 }
+
+const BUTTON =
+  'rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';

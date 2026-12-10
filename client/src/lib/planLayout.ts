@@ -295,3 +295,52 @@ export function moveWidget(layout: PlanLayout, id: string, direction: MoveDirect
 export function canMoveWidget(layout: PlanLayout, id: string, direction: MoveDirection): boolean {
   return moveWidget(layout, id, direction) !== layout;
 }
+
+/** Whether an id can hide (R2): Recommended videos and every widget. */
+export function isHideable(id: string): boolean {
+  return id === 'videos' || isLayoutWidgetId(id);
+}
+
+/**
+ * Hides a visible, hideable block (R28). A hidden section's widgets stay in
+ * its place as a widget row; a row a widget leaves empty disappears. Returns
+ * `layout` itself for an always-on or already hidden id. Never changes
+ * `layout`.
+ */
+export function hide(layout: PlanLayout, id: string): PlanLayout {
+  const at = locate(layout, id);
+  if (!at || !isHideable(id)) return layout;
+  const { section, widgets, side } = layout.rows[at.row];
+  const rows = [...layout.rows];
+  rows[at.row] =
+    at.at === -1 ? makeRow(undefined, widgets, side) : makeRow(section, widgets.filter((w) => w !== id), side);
+  return {
+    rows: rows.filter((r) => r.section !== undefined || r.widgets.length > 0),
+    hidden: [...layout.hidden, id],
+  };
+}
+
+/**
+ * Shows a hidden block at the bottom of the page (R28): a section in a row of
+ * its own, a widget in a widget row of its own, the one place that never
+ * breaks the row rule. Returns `layout` itself for an id that isn't hidden.
+ * Never changes `layout`.
+ */
+export function show(layout: PlanLayout, id: string): PlanLayout {
+  if (!layout.hidden.includes(id)) return layout;
+  const row = isSectionId(id) ? makeRow(id, [], 'right') : makeRow(undefined, [id], 'right');
+  return { rows: [...layout.rows, row], hidden: layout.hidden.filter((h) => h !== id) };
+}
+
+/**
+ * The hidden blocks edit mode offers to show (R22, R28): Recommended videos if
+ * hidden, then the hidden widgets this build has a registry entry for, in R1's
+ * order. An unbuilt widget is never listed.
+ */
+export function showable(layout: PlanLayout, builtWidgets: ReadonlySet<string>): string[] {
+  const hidden = new Set(layout.hidden);
+  return [
+    ...SECTIONS.filter((id) => hidden.has(id)),
+    ...WIDGETS.filter((id) => hidden.has(id) && builtWidgets.has(id)),
+  ];
+}

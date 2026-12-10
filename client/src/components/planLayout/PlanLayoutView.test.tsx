@@ -175,4 +175,14 @@ describe('PlanLayoutView in edit mode', () => {
     expect(screen.getByRole('button', { name: 'Move Pomodoro left' })).toBeDisabled();
     expect(screen.getByRole('group', { name: 'Arrange Pomodoro' })).toHaveFocus();
   });
+
+  it("should send focus to the next block's handle on Hide when no hidden list is drawn (R28)", async () => {
+    const user = userEvent.setup();
+    render(<Editable initial={withPomodoro} />);
+
+    await user.click(screen.getByRole('button', { name: 'Hide Pomodoro' }));
+
+    expect(screen.queryByRole('region', { name: 'Pomodoro' })).toBeNull();
+    expect(screen.getByRole('group', { name: 'Arrange Items' })).toHaveFocus();
+  });
 });

@@ -5,12 +5,12 @@ import DayPlanSection from "@/components/DayPlanSection";
 import { CalendarCard } from "@/components/calendar/CalendarCard";
 import RecommendedVideos from "@/components/RecommendedVideos";
 import PlanLayoutView from "@/components/planLayout/PlanLayoutView";
-import { callOnHidden, usePlanLayout } from "@/components/planLayout/usePlanLayout";
+import { callOnHidden, hiddenBlocks, usePlanLayout } from "@/components/planLayout/usePlanLayout";
 import { useLayoutSave } from "@/components/planLayout/useLayoutSave";
 import EditBar, { SAVE_MESSAGES } from "@/components/planLayout/EditBar";
 import { toast } from "@/components/ui/use-toast";
-import { DEFAULT_LAYOUT, newlyHidden } from "@/lib/planLayout";
-import { useEffect, useState, type ReactNode } from "react";
+import { DEFAULT_LAYOUT, newlyHidden, show } from "@/lib/planLayout";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { PlanDetailData } from "@/services/api";
 import { getPlan } from "@/api/plans";
@@ -35,21 +35,34 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
   const [notHere, setNotHere] = useState(false);
   const { status: layoutStatus, layout, setCached } = usePlanLayout();
   // Edit mode is this layout's state, so it lasts across the plan's routes
-  // and ends when the user leaves the plan (FS-QMRB1 R32). Every change is
-  // shown at once and saved behind it (R30).
+  // and ends when the user leaves the plan, which changes `planId` (FS-QMRB1
+  // R32). Every change is shown at once and saved behind it (R30).
   const [editing, setEditing] = useState(false);
+  const [editingPlanId, setEditingPlanId] = useState(planId);
+  if (editingPlanId !== planId) {
+    setEditingPlanId(planId);
+    setEditing(false);
+  }
   const save = useLayoutSave(setCached);
   const { state: saveState, retry: retrySave } = save;
 
-  // Reset to default (R29): saved like any other change, and a widget it
-  // hides that was showing gets its on-hidden action (R22).
-  const resetLayout = () => {
-    callOnHidden(newlyHidden(layout, DEFAULT_LAYOUT));
-    save.change(DEFAULT_LAYOUT);
+  // Every change (a move, a hide, a show, Reset to default) is saved the
+  // same way (R30), and a widget it hides that was showing gets its
+  // on-hidden action (R22, R28, R29).
+  const changeLayout = (next: typeof layout) => {
+    callOnHidden(newlyHidden(layout, next));
+    save.change(next);
   };
+  const resetLayout = () => changeLayout(DEFAULT_LAYOUT);
+  // The toast's Reset outlives the render that made it, so it calls the
+  // latest, kept after each commit rather than during render.
+  const latestReset = useRef(resetLayout);
+  useLayoutEffect(() => {
+    latestReset.current = resetLayout;
+  });
 
   // Outside edit mode (a save flushed by Done), the edit bar isn't there to
-  // say a save failed, so a toast does (R31).
+  // say a save failed, so a toast does, with the same way out (R31).
   useEffect(() => {
     if (editing) return;
     if (saveState === "failed") {
@@ -62,7 +75,18 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
         ),
       });
     } else if (saveState === "invalid") {
-      toast({ title: SAVE_MESSAGES.invalid });
+      toast({
+        title: SAVE_MESSAGES.invalid,
+        action: (
+          <button
+            type="button"
+            onClick={() => latestReset.current()}
+            className="text-sm underline underline-offset-4"
+          >
+            Reset to default
+          </button>
+        ),
+      });
     }
   }, [editing, saveState, retrySave]);
   // The plan page used to also fetch daily + longterm checklists here in
@@ -177,6 +201,8 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
             state={save.state}
             onReset={resetLayout}
             onRetry={save.retry}
+            hidden={hiddenBlocks(layout)}
+            onShow={(id) => changeLayout(show(layout, id))}
             onDone={() => {
               save.flush();
               setEditing(false);
@@ -191,7 +217,7 @@ export default function PlanLayout({ children }: { children: ReactNode }) {
           layout={layoutStatus === "loading" ? null : layout}
           planId={planId}
           editing={editing}
-          onChange={save.change}
+          onChange={changeLayout}
           sections={{
             // Day plan (FS-02JBZ R62), where the Daily card was. The same
             // neutral card as the Items card, so the page reads as one set of

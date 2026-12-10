@@ -5,6 +5,10 @@ import {
   WIDGETS,
   canMoveSection,
   canMoveWidget,
+  hide,
+  isHideable,
+  show,
+  showable,
   isValid,
   moveSection,
   moveWidget,
@@ -440,5 +444,71 @@ describe('newlyHidden', () => {
 
     expect(newlyHidden(before, DEFAULT_LAYOUT)).toEqual(['pomodoro', 'scratchpad']);
     expect(newlyHidden(DEFAULT_LAYOUT, DEFAULT_LAYOUT)).toEqual([]);
+  });
+});
+
+describe('hide (R28)', () => {
+  it('should leave the widgets of a hidden section in its place as a widget row', () => {
+    const before = layoutOf(...ALWAYS, row('videos', ['pomodoro', 'scratchpad'], 'left'), row('schedule'));
+
+    const after = hide(before, 'videos');
+
+    expect(after.rows).toEqual([...ALWAYS, row(undefined, ['pomodoro', 'scratchpad']), row('schedule')]);
+    expect(after.hidden).toContain('videos');
+  });
+
+  it('should take a hidden widget out of its row, dropping a row it leaves empty', () => {
+    const before = layoutOf(...ALWAYS, row('schedule', ['pomodoro'], 'left'), row(undefined, ['scratchpad']));
+
+    const after = hide(hide(before, 'pomodoro'), 'scratchpad');
+
+    expect(after.rows).toEqual([...ALWAYS, row('schedule')]);
+    expect(after.hidden).toEqual(expect.arrayContaining(['pomodoro', 'scratchpad']));
+  });
+
+  it('should never hide an always-on section, nor hide twice', () => {
+    for (const id of ['day_plan', 'items', 'schedule']) {
+      expect(isHideable(id)).toBe(false);
+      expect(hide(DEFAULT_LAYOUT, id)).toBe(DEFAULT_LAYOUT);
+    }
+    expect(hide(DEFAULT_LAYOUT, 'pomodoro')).toBe(DEFAULT_LAYOUT);
+    expect(['videos', ...WIDGETS].every(isHideable)).toBe(true);
+  });
+});
+
+describe('show (R28)', () => {
+  it('should give a section a row of its own at the bottom, and a widget a widget row of its own', () => {
+    const before = layoutOf(...ALWAYS, row('schedule', ['pomodoro']));
+
+    const after = show(show(before, 'videos'), 'scratchpad');
+
+    expect(after.rows).toEqual([...ALWAYS, row('schedule', ['pomodoro']), row('videos'), row(undefined, ['scratchpad'])]);
+    expect(after.hidden).not.toContain('videos');
+    expect(after.hidden).not.toContain('scratchpad');
+  });
+
+  it('should leave the layout as it is for an id that is not hidden', () => {
+    expect(show(DEFAULT_LAYOUT, 'videos')).toBe(DEFAULT_LAYOUT);
+    expect(show(DEFAULT_LAYOUT, 'items')).toBe(DEFAULT_LAYOUT);
+  });
+});
+
+describe('showable (R22, R28)', () => {
+  it('should list a hidden videos and only the hidden widgets with a registry entry', () => {
+    const layout = layoutOf(...ALWAYS, row('schedule', ['pomodoro']));
+
+    expect(showable(layout, new Set(['pomodoro', 'today_tally']))).toEqual(['videos', 'today_tally']);
+    expect(showable(DEFAULT_LAYOUT, NONE_BUILT)).toEqual([]);
+  });
+});
+
+describe('hide and show', () => {
+  it('should always give a valid layout', () => {
+    const ids = ['videos', ...WIDGETS];
+    let frontier = [DEFAULT_LAYOUT, layoutOf(row('videos', ['pomodoro', 'scratchpad']), ...ALWAYS, row('schedule'))];
+    for (let depth = 0; depth < 3; depth++) {
+      frontier = frontier.flatMap((layout) => ids.flatMap((id) => [hide(layout, id), show(layout, id)]));
+      for (const layout of frontier) expect(isValid(layout)).toBe(true);
+    }
   });
 });

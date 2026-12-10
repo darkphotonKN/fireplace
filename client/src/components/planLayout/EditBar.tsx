@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import type { LayoutSaveState } from './useLayoutSave';
 
 /** What the bar says about saving (R30, R31); nothing before the first change. */
@@ -10,22 +11,38 @@ export const SAVE_MESSAGES: Record<LayoutSaveState, string> = {
 };
 
 /**
- * The bar under the title card in edit mode (FS-QMRB1 R24, R29–R31): Reset to
- * default, Done and how saving stands. A failed save offers Retry; a refused
- * one offers only Reset to default, which always gives a valid layout.
+ * The bar under the title card in edit mode (FS-QMRB1 R24, R28–R31): Reset to
+ * default, Done, how saving stands and the hidden list. A failed save offers
+ * Retry; a refused one offers only Reset to default, which always gives a
+ * valid layout. Each hidden block that can be shown has Show, which is also
+ * how a widget first gets onto the page (every widget starts hidden).
  */
 export default function EditBar({
   state,
   onReset,
   onDone,
   onRetry,
+  hidden,
+  onShow,
 }: {
   state: LayoutSaveState;
   onReset: () => void;
   onDone: () => void;
   onRetry: () => void;
+  /** The hidden blocks that can be shown (`showable`), with their names on screen. */
+  hidden: readonly { id: string; name: string }[];
+  onShow: (id: string) => void;
 }) {
   const failed = state === 'failed' || state === 'invalid';
+  const shown = useRef<string | null>(null);
+
+  // Show removes its own entry, so focus goes to the block just shown: its
+  // handle (`data-handle`), at the bottom of the page (R25, R28).
+  useLayoutEffect(() => {
+    const id = shown.current;
+    shown.current = null;
+    if (id) document.querySelector<HTMLElement>(`[data-handle="${id}"]`)?.focus();
+  }, [hidden]);
 
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-card p-4 shadow-tile dark:bg-gray-900/10 dark:shadow-lg">
@@ -38,7 +55,27 @@ export default function EditBar({
           Retry
         </button>
       )}
-      {/* Slice 4 puts the hidden list here. */}
+      {hidden.length > 0 && (
+        <ul aria-label="Hidden" className="flex flex-wrap items-center gap-2">
+          {hidden.map(({ id, name }) => (
+            <li key={id} className="flex items-center gap-1 rounded-md bg-foreground/5 py-0.5 pl-3 text-sm">
+              {name}
+              <button
+                type="button"
+                aria-label={`Show ${name}`}
+                data-show={id}
+                onClick={() => {
+                  shown.current = id;
+                  onShow(id);
+                }}
+                className={BUTTON}
+              >
+                Show
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="ml-auto flex items-center gap-2">
         <button type="button" onClick={onReset} className={BUTTON}>
           Reset to default

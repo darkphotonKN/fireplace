@@ -5,6 +5,8 @@ import {
   SECTION_NAMES,
   canMoveSection,
   canMoveWidget,
+  hide,
+  isHideable,
   moveSection,
   moveWidget,
   placeLayout,
@@ -28,9 +30,9 @@ import BlockHandle from './BlockHandle';
  * slot, so the route swaps what is inside it, never where it sits.
  *
  * In edit mode each visible section and widget gets a dashed outline and a
- * handle with the arrows (R25–R27); a move goes to `onChange`. The handle is
- * an extra child beside the block, never a wrapper around it, so turning edit
- * mode on or off remounts nothing.
+ * handle with the arrows (R25–R27) and, on a hideable one, Hide (R28); a move
+ * or a hide goes to `onChange`. The handle is an extra child beside the block,
+ * never a wrapper around it, so turning edit mode on or off remounts nothing.
  */
 export default function PlanLayoutView({
   layout,
@@ -44,20 +46,28 @@ export default function PlanLayoutView({
   planId: string;
   sections: Record<SectionId, ReactNode>;
   editing?: boolean;
-  /** Takes the layout after a move in edit mode. */
+  /** Takes the layout after a move or a hide in edit mode. */
   onChange?: (layout: PlanLayout) => void;
 }) {
   const grid = useRef<HTMLDivElement>(null);
-  const pressed = useRef<{ id: string; direction: MoveDirection } | null>(null);
+  const pressed = useRef<Pressed | null>(null);
 
   // Focus stays on the arrow pressed (R25). A move can re-create its handle
   // (a widget changing rows) or disable the arrow (at an end); then the
   // handle itself takes focus, so the keyboard user stays where they were.
+  // Hide unmounts its own handle, so focus goes to that block's Show in the
+  // edit bar's hidden list (`data-show`), or, with no list drawn, to the
+  // handle of the block that followed it.
   useLayoutEffect(() => {
     const target = pressed.current;
     pressed.current = null;
     if (!target || !grid.current) return;
-    const handle = grid.current.querySelector<HTMLElement>(`[data-handle="${target.id}"]`);
+    if (target.action === 'hide') {
+      const show = grid.current.ownerDocument.querySelector<HTMLElement>(`[data-show="${target.id}"]`);
+      (show ?? handleOf(grid.current, target.next))?.focus();
+      return;
+    }
+    const handle = handleOf(grid.current, target.id);
     const arrow = handle?.querySelector<HTMLButtonElement>(`[data-direction="${target.direction}"]`);
     (arrow && !arrow.disabled ? arrow : handle)?.focus();
   }, [layout]);
@@ -78,9 +88,17 @@ export default function PlanLayoutView({
         name={name}
         canMove={(direction) => canMove(layout, id, direction)}
         onMove={(direction) => {
-          pressed.current = { id, direction };
+          pressed.current = { action: 'move', id, direction };
           onChange?.(move(layout, id, direction));
         }}
+        onHide={
+          isHideable(id)
+            ? () => {
+                pressed.current = { action: 'hide', id, next: neighbourOf(grid.current, id) };
+                onChange?.(hide(layout, id));
+              }
+            : undefined
+        }
       />
     );
   const outline = editing ? ` ${OUTLINE}` : '';
@@ -116,6 +134,22 @@ const CELL = 'min-w-0 md:[grid-row:var(--layout-row)] md:[grid-column:var(--layo
 
 // An outline, not a border, so edit mode shifts nothing on the page.
 const OUTLINE = 'rounded-2xl outline-dashed outline-2 outline-offset-4 outline-foreground/30';
+
+/** The control just pressed on a handle, for putting focus back after the change. */
+type Pressed =
+  | { action: 'move'; id: string; direction: MoveDirection }
+  | { action: 'hide'; id: string; next: string | null };
+
+function handleOf(grid: HTMLElement, id: string | null): HTMLElement | null {
+  return id === null ? null : grid.querySelector<HTMLElement>(`[data-handle="${id}"]`);
+}
+
+/** The handle after `id`'s in page order, or before it for the last one. */
+function neighbourOf(grid: HTMLElement | null, id: string): string | null {
+  const ids = Array.from(grid?.querySelectorAll<HTMLElement>('[data-handle]') ?? [], (el) => el.dataset.handle!);
+  const at = ids.indexOf(id);
+  return ids[at + 1] ?? ids[at - 1] ?? null;
+}
 
 function place(item: LayoutItem): CSSProperties {
   return { '--layout-row': item.row, '--layout-column': item.column } as CSSProperties;

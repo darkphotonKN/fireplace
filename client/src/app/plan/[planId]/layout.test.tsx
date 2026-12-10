@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useEffect } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 /**
@@ -23,8 +23,9 @@ const setPlanLayout = vi.fn();
 const pausePomodoro = vi.fn();
 const toast = vi.fn();
 const mounts = { todo: 0, calendar: 0 };
+const params = { planId: 'plan-1' };
 
-vi.mock('next/navigation', () => ({ useParams: () => ({ planId: 'plan-1' }) }));
+vi.mock('next/navigation', () => ({ useParams: () => params }));
 vi.mock('@/api/plans', () => ({ getPlan: (...a: unknown[]) => getPlan(...a) }));
 vi.mock('@/api/insights', () => ({
   getSuggestedVideos: (...a: unknown[]) => getSuggestedVideos(...a),
@@ -111,6 +112,7 @@ beforeEach(() => {
   setPlanLayout.mockReset().mockImplementation((body: unknown) => Promise.resolve(body));
   pausePomodoro.mockReset();
   toast.mockReset();
+  params.planId = 'plan-1';
   mounts.todo = 0;
   mounts.calendar = 0;
 });
@@ -422,5 +424,107 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
       expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Couldn't save your layout." })),
     );
     quiet.mockRestore();
+  });
+
+  it('should end edit mode when the user leaves for another plan (R32)', async () => {
+    const { rerender } = await openEditor();
+
+    params.planId = 'plan-2';
+    rerender(page());
+
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Customize layout' })).toBeInTheDocument();
+  });
+
+  it('should offer Reset to default in the toast when the save sent on Done is refused (R31)', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setPlanLayout.mockRejectedValueOnce(new ApiError({ code: 'VALIDATION_FAILED' } as never, 400));
+    const { user } = await openEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Move Schedule up' }));
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "This layout couldn't be saved." })),
+    );
+    render(toast.mock.calls.at(-1)![0].action);
+    await user.click(screen.getByRole('button', { name: 'Reset to default' }));
+
+    await waitFor(() => expect(setPlanLayout).toHaveBeenLastCalledWith(DEFAULT_LAYOUT), { timeout: 2000 });
+    expect(scheduleFirst()).toBe(false);
+    quiet.mockRestore();
+  });
+
+  it('should hide Recommended videos, unmounting it, and fetch them once when shown again, saving once (R21, R28)', async () => {
+    const { user } = await openEditor();
+    await screen.findByRole('heading', { name: 'Recommended Videos' });
+    getSuggestedVideos.mockClear();
+
+    for (const name of ['Day plan', 'Items', 'Schedule']) {
+      expect(screen.queryByRole('button', { name: `Hide ${name}` })).toBeNull();
+    }
+    await user.click(screen.getByRole('button', { name: 'Hide Recommended videos' }));
+
+    expect(screen.queryByRole('heading', { name: 'Recommended Videos' })).toBeNull();
+    expect(getSuggestedVideos).not.toHaveBeenCalled();
+    const dayPlan = screen.getByRole('region', { name: 'Day plan' });
+
+    await user.click(screen.getByRole('button', { name: 'Show Recommended videos' }));
+
+    expect(await screen.findByRole('heading', { name: 'Recommended Videos' })).toBeInTheDocument();
+    expect(getSuggestedVideos).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Show Recommended videos' })).toBeNull();
+    // The other blocks stayed put across the hide and the show (R20).
+    expect(mounts).toEqual({ todo: 0, calendar: 1 });
+    expect(screen.getByRole('region', { name: 'Day plan' })).toBe(dayPlan);
+    // Both changes inside the debounce window: one PUT of where they ended.
+    await waitFor(() => expect(setPlanLayout).toHaveBeenCalledWith(DEFAULT_LAYOUT), { timeout: 2000 });
+    expect(setPlanLayout).toHaveBeenCalledTimes(1);
+  });
+
+  it("should send focus to Show after a hide, and to the shown block's handle after Show (R25, R28)", async () => {
+    const { user } = await openEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Hide Recommended videos' }));
+    expect(screen.getByRole('button', { name: 'Show Recommended videos' })).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: 'Show Recommended videos' }));
+    expect(screen.getByRole('group', { name: 'Arrange Recommended videos' })).toHaveFocus();
+  });
+
+  it('should render nothing from a videos answer that lands after they were hidden (R21, R28)', async () => {
+    let answer!: (videos: unknown[]) => void;
+    getSuggestedVideos.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { user } = await openEditor();
+    await screen.findByText('Loading video suggestions...');
+
+    await user.click(screen.getByRole('button', { name: 'Hide Recommended videos' }));
+    await act(async () => answer([{ title: 'Late video', url: 'https://youtu.be/aaaaaaaaaaa' }]));
+
+    expect(screen.queryByAltText('Late video')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Recommended Videos' })).toBeNull();
+  });
+
+  it("should call a hidden widget's on-hidden action once, and nothing for a widget without one (R22, R28)", async () => {
+    getPlanLayout.mockResolvedValue({
+      rows: [
+        { section: 'day_plan', widgets: ['pomodoro'], side: 'right' },
+        { section: 'items', widgets: [], side: 'right' },
+        { section: 'schedule', widgets: [], side: 'right' },
+        { widgets: ['today_tally'], side: 'right' },
+      ],
+      hidden: ['videos', 'scratchpad', 'break_reminder'],
+    });
+    const { user } = await openEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Hide Today' }));
+    expect(pausePomodoro).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Hide Pomodoro' }));
+    expect(pausePomodoro).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('region', { name: 'Pomodoro' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Show Pomodoro' }));
+    expect(screen.getByRole('region', { name: 'Pomodoro' })).toBeInTheDocument();
+    expect(pausePomodoro).toHaveBeenCalledTimes(1);
   });
 });
