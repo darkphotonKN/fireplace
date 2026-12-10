@@ -551,15 +551,15 @@ describe('focusCounter', () => {
   });
 });
 
-// The focus style the card renders in (FS-BQ6GA R70): one it doesn't know is Path.
+// The focus style the card renders in (FS-BQ6GA R70): one it doesn't know is Up next, the default.
 describe('focusStyleOf', () => {
   it.each([
     ['spotlight', 'spotlight'],
     ['up_next', 'up_next'],
     ['deck', 'deck'],
     ['path', 'path'],
-    ['carousel', 'path'],
-    [undefined, 'path'],
+    ['carousel', 'up_next'],
+    [undefined, 'up_next'],
   ] as const)('%s → %s', (value, want) => {
     expect(focusStyleOf(value)).toBe(want);
   });

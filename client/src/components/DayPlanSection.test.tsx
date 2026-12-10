@@ -118,7 +118,8 @@ const planned = (
   generatedAt: DRAWN_AT,
   refreshesRemaining: 3,
   groups,
-  settings: { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false },
+  // These suites drive the queue through Path; the default style (Up next) has its own test.
+  settings: { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false, focusStyle: 'path' },
   ...extra,
 });
 
@@ -129,7 +130,7 @@ const notPlanned = (extra: Record<string, unknown> = {}) => ({
   refreshesRemaining: 3,
   groups: [],
   // Asked already, so the card is the plain one; the first ask overrides it.
-  settings: { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false },
+  settings: { asked: true, resetEnabled: true, resetHour: 0, resetKeepTodos: false, focusStyle: 'path' },
   ...extra,
 });
 
@@ -651,13 +652,13 @@ describe('DayPlanSection', () => {
       expect(pathRail()).toBeTruthy();
     });
 
-    it('should render Path for a style this client does not know (R70)', async () => {
+    it('should render Up next, the default, for a style this client does not know (R70)', async () => {
       getDayPlan.mockResolvedValue(withStyle('carousel'));
       mount();
       await screen.findByRole('region', { name: 'Focus' });
-      expect(pathRail()).toBeTruthy();
+      expect(pathRail()).toBeNull();
       await openCog();
-      expect(styleTrigger()).toHaveAccessibleName('Focus style Path');
+      expect(styleTrigger()).toHaveAccessibleName('Focus style Up next');
     });
   });
 

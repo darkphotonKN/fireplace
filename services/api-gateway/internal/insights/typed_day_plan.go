@@ -55,7 +55,7 @@ type DayPlanSettingsResponse struct {
 	ResetEnabled   bool   `json:"resetEnabled" doc:"The caller's daily reset for this plan, shared by the generated and the custom day plan: true, the day plans start fresh each day at resetHour; false, a day with nothing stored carries the latest stored day forward. true when the caller never saved one"`
 	ResetHour      int    `json:"resetHour" minimum:"0" maximum:"12" doc:"The local hour the new day starts at while resetEnabled is true, 0 (12am) to 12 (12pm); 0 when the caller never saved one, and kept, unused, while resetEnabled is false"`
 	ResetKeepTodos bool   `json:"resetKeepTodos" doc:"Keep to-dos, part of the caller's daily reset for this plan and shared by both day plans: true, while resetEnabled is true a new day starts with the latest stored day's to-dos, every one unticked; false, it starts fresh. false when the caller never saved one, and kept, unused, while resetEnabled is false"`
-	FocusStyle     string `json:"focusStyle" enum:"spotlight,up_next,path,deck" doc:"How Focus mode presents the caller's day plans: spotlight, up_next, path or deck. Account-level, the same on every plan of the caller; path when the caller never saved one"`
+	FocusStyle     string `json:"focusStyle" enum:"spotlight,up_next,path,deck" doc:"How Focus mode presents the caller's day plans: spotlight, up_next, path or deck. Account-level, the same on every plan of the caller; up_next when the caller never saved one"`
 }
 
 // DayPlanGroupResponse is FS-02JBZ's DayPlanGroup: a label over entries.

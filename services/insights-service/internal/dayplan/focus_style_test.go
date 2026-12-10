@@ -38,8 +38,8 @@ func TestFocusStyle_NeverSavedIsPathOnEverySettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if s.FocusStyle != FocusStylePath {
-				t.Fatalf("FocusStyle = %q, want %q", s.FocusStyle, FocusStylePath)
+			if s.FocusStyle != FocusStyleUpNext {
+				t.Fatalf("FocusStyle = %q, want %q", s.FocusStyle, FocusStyleUpNext)
 			}
 		})
 	}
@@ -66,8 +66,8 @@ func TestFocusStyle_ASaveIsServedOnEveryPlanOfTheUserAndNoOneElse(t *testing.T) 
 					t.Fatalf("%s: FocusStyle = %q, %v; want deck", who, s.FocusStyle, err)
 				}
 			}
-			if s, err := settingsOf(&stranger); err != nil || s.FocusStyle != FocusStylePath {
-				t.Fatalf("another user: FocusStyle = %q, %v; want path", s.FocusStyle, err)
+			if s, err := settingsOf(&stranger); err != nil || s.FocusStyle != FocusStyleUpNext {
+				t.Fatalf("another user: FocusStyle = %q, %v; want up_next", s.FocusStyle, err)
 			}
 		})
 	}

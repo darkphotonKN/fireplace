@@ -211,7 +211,7 @@ func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 		wantKeep    bool
 		wantStyle   string
 	}{
-		"none sent":        {nil, false, nil, true, 0, false, "path"},
+		"none sent":        {nil, false, nil, true, 0, false, "up_next"},
 		"never asked":      {&pb.DayPlanSettings{ResetEnabled: true, FocusStyle: "path"}, false, nil, true, 0, false, "path"},
 		"asked, no budget": {&pb.DayPlanSettings{Asked: true, ResetEnabled: true, FocusStyle: "path"}, true, nil, true, 0, false, "path"},
 		"asked, 2½ hours":  {&pb.DayPlanSettings{Asked: true, DailyMinutes: &minutes, ResetEnabled: true, FocusStyle: "path"}, true, ptr(150), true, 0, false, "path"},
@@ -221,7 +221,7 @@ func TestToDayPlan_CarriesTheSettings(t *testing.T) {
 		"deck saved":       {&pb.DayPlanSettings{ResetEnabled: true, FocusStyle: "deck"}, false, nil, true, 0, false, "deck"},
 		// An insights-service from before FS-BQ6GA sends no style: the
 		// default, never an empty string outside the enum.
-		"style not sent": {&pb.DayPlanSettings{ResetEnabled: true}, false, nil, true, 0, false, "path"},
+		"style not sent": {&pb.DayPlanSettings{ResetEnabled: true}, false, nil, true, 0, false, "up_next"},
 	} {
 		got, err := toDayPlan(&pb.DayPlan{PlanId: uuid.NewString(), Status: "not_planned", Settings: tc.in})
 		if err != nil {

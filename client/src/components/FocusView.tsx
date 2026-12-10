@@ -46,7 +46,7 @@ export default function FocusView({
 }: FocusHandlers & {
   /** The plan's entries on screen in position order, dismissed ones out. */
   entries: readonly ResolvedEntry[];
-  /** `settings.focusStyle`; one this client doesn't know renders Path (R70). */
+  /** `settings.focusStyle`; one this client doesn't know renders Up next (R70). */
   style: string | undefined;
   /** Whether an entry's actions wait (R49, R51). */
   disabled: (entry: ResolvedEntry) => boolean;
