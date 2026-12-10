@@ -3,13 +3,17 @@ import { render } from '@testing-library/react';
 import type { ComponentType } from 'react';
 import { expectMockContract } from '@/test/mockContract';
 import CalendarTileMock from './CalendarTileMock';
+import FocusTileMock from './FocusTileMock';
 import MilestonesTileMock from './MilestonesTileMock';
+import MyDayTileMock from './MyDayTileMock';
+import NotesTileMock from './NotesTileMock';
 import PlanTileMock from './PlanTileMock';
 import ReviewTileMock from './ReviewTileMock';
+import SearchTileMock from './SearchTileMock';
 import TodayTileMock from './TodayTileMock';
 
 /**
- * What every landing tile mock owes the page, checked once for all five:
+ * What every landing tile mock owes the page, checked once for all of them:
  * decorative and inert (the mock contract), drawable with no app around it,
  * and never touching the network.
  */
@@ -20,6 +24,10 @@ const MOCKS: [string, ComponentType][] = [
   ['ReviewTileMock', ReviewTileMock],
   ['MilestonesTileMock', MilestonesTileMock],
   ['CalendarTileMock', CalendarTileMock],
+  ['FocusTileMock', FocusTileMock],
+  ['MyDayTileMock', MyDayTileMock],
+  ['SearchTileMock', SearchTileMock],
+  ['NotesTileMock', NotesTileMock],
 ];
 
 afterEach(() => {

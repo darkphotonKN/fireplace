@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { cn } from '@/lib/utils';
 import { SIGN_UP_HREF } from '../CtaLink';
 import { useNoHover, usePrefersReducedMotion } from '../motion/useMediaQuery';
@@ -94,6 +94,11 @@ const SPAN_CLASSES: Record<TileSpan, string> = {
 interface BentoTileProps {
   /** Footer name, title case ("Plan"): the tile link's accessible name with "Try it". */
   label: string;
+  /**
+   * One plain line on what the feature does (R32, R35), under the label row.
+   * The link's accessible description; never part of its name.
+   */
+  caption?: string;
   /** The decorative mock, already wrapped in `Mock`. */
   mock: ReactNode;
   /**
@@ -109,12 +114,19 @@ interface BentoTileProps {
 
 /**
  * The one shell every bento tile uses (FS-XCTMG R11): a single link to sign-up
- * covering the whole tile, the mock on top, label and "Try it →" in the footer.
+ * covering the whole tile, the mock on top, label and "Try it →" in the footer,
+ * and an optional caption on its own line under them (R32).
  * Owns the reveal contract, so a tile slice only supplies a mock and a span.
  */
-export default function BentoTile({ label, mock, inverted, span, id, className }: BentoTileProps) {
+export default function BentoTile({ label, caption, mock, inverted, span, id, className }: BentoTileProps) {
   const ref = useRef<HTMLAnchorElement>(null);
   const state = useRevealState(ref);
+  const ids = useId();
+  // With a caption in the link, its name would be taken from the caption too:
+  // name it from the label and "Try it" alone, and describe it with the caption.
+  const labelId = caption ? `${ids}-label` : undefined;
+  const tryId = caption ? `${ids}-try` : undefined;
+  const captionId = caption ? `${ids}-caption` : undefined;
 
   return (
     <Link
@@ -122,6 +134,8 @@ export default function BentoTile({ label, mock, inverted, span, id, className }
       id={id}
       href={SIGN_UP_HREF}
       data-reveal={state}
+      aria-labelledby={caption ? `${labelId} ${tryId}` : undefined}
+      aria-describedby={captionId}
       className={cn(
         styles.tile,
         // overflow-hidden: nothing a reveal moves can leave the tile's box.
@@ -137,6 +151,7 @@ export default function BentoTile({ label, mock, inverted, span, id, className }
       {/* The literal space keeps the accessible name "Plan Try it", not "PlanTry it". */}
       <div className="mt-6 flex items-center justify-between gap-4 text-sm">
         <span
+          id={labelId}
           className={cn(
             'font-medium uppercase tracking-wide',
             inverted ? 'text-secondary-foreground/70' : 'text-muted-foreground'
@@ -144,13 +159,23 @@ export default function BentoTile({ label, mock, inverted, span, id, className }
         >
           {label}
         </span>{' '}
-        <span className={cn('font-medium', inverted ? 'text-secondary-foreground' : 'text-foreground')}>
+        <span id={tryId} className={cn('font-medium', inverted ? 'text-secondary-foreground' : 'text-foreground')}>
           Try it{' '}
           <span aria-hidden="true" className={styles.arrow}>
             →
           </span>
         </span>
       </div>
+
+      {/* Its own line under the label row, so "Try it →" never squeezes it. Static: no reveal touches it. */}
+      {caption && (
+        <p
+          id={captionId}
+          className={cn('mt-2 text-sm', inverted ? 'text-secondary-foreground/70' : 'text-muted-foreground')}
+        >
+          {caption}
+        </p>
+      )}
     </Link>
   );
 }
