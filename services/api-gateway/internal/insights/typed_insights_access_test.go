@@ -26,9 +26,10 @@ func (r relations) GetPlanAccess(ctx context.Context, planID, userID uuid.UUID) 
 	return r.rel, r.err
 }
 
-var insightsPaths = []string{
-	"/api/insights/checklist-suggestion",
-	"/api/insights/suggest-videos",
+var insightsRoutes = []struct{ method, path string }{
+	{http.MethodGet, "/api/insights/checklist-suggestion"},
+	{http.MethodGet, "/api/insights/suggest-videos"},
+	{http.MethodPost, "/api/insights/suggest-videos"},
 }
 
 // R4, R7, R5, R8: the ?plan_id= routes were open to any signed-in caller.
@@ -47,15 +48,15 @@ func TestInsightsOperations_Access(t *testing.T) {
 		{"no checker", nil, http.StatusForbidden},
 	}
 	for _, tc := range cases {
-		for _, path := range insightsPaths {
-			t.Run(tc.name+path, func(t *testing.T) {
+		for _, r := range insightsRoutes {
+			t.Run(tc.name+" "+r.method+" "+r.path, func(t *testing.T) {
 				s, v := &recordingSuggestions{}, &recordingVideos{}
 				_, api := humatest.New(t, huma.DefaultConfig("test", "1"))
 				RegisterInsightsOperations(api, s, v, tc.access, func(ctx huma.Context, next func(huma.Context)) {
 					next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), uuid.New())))
 				}, nil)
 
-				resp := api.(humatest.TestAPI).Get(path + "?plan_id=" + uuid.New().String())
+				resp := api.(humatest.TestAPI).Do(r.method, r.path+"?plan_id="+uuid.New().String())
 
 				if resp.Code != tc.wantStatus {
 					t.Fatalf("status = %d, want %d: %s", resp.Code, tc.wantStatus, resp.Body.String())
@@ -74,10 +75,14 @@ func TestInsightsOperations_Declare404(t *testing.T) {
 	_, api := humatest.New(t, huma.DefaultConfig("test", "1"))
 	RegisterInsightsOperations(api, nil, nil, nil, func(ctx huma.Context, next func(huma.Context)) {}, nil)
 
-	for _, path := range insightsPaths {
-		op := api.OpenAPI().Paths[path].Get
+	for _, r := range insightsRoutes {
+		path := r.method + " " + r.path
+		op := api.OpenAPI().Paths[r.path].Get
+		if r.method == http.MethodPost {
+			op = api.OpenAPI().Paths[r.path].Post
+		}
 		if op == nil {
-			t.Fatalf("%s: no GET operation", path)
+			t.Fatalf("%s: no operation", path)
 		}
 		if _, ok := op.Responses["404"]; !ok {
 			keys := make([]string, 0, len(op.Responses))

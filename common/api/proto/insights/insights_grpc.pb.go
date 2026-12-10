@@ -20,7 +20,8 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	InsightsService_GenerateSuggestion_FullMethodName       = "/insights.InsightsService/GenerateSuggestion"
-	InsightsService_SuggestVideos_FullMethodName            = "/insights.InsightsService/SuggestVideos"
+	InsightsService_GetSuggestedVideos_FullMethodName       = "/insights.InsightsService/GetSuggestedVideos"
+	InsightsService_RefreshSuggestedVideos_FullMethodName   = "/insights.InsightsService/RefreshSuggestedVideos"
 	InsightsService_GetDayPlan_FullMethodName               = "/insights.InsightsService/GetDayPlan"
 	InsightsService_PlanMyDay_FullMethodName                = "/insights.InsightsService/PlanMyDay"
 	InsightsService_TickDayPlanEntry_FullMethodName         = "/insights.InsightsService/TickDayPlanEntry"
@@ -55,8 +56,16 @@ type InsightsServiceClient interface {
 	// GenerateSuggestion returns a single, actionable next checklist item for the
 	// plan, derived from its focus + current checklist.
 	GenerateSuggestion(ctx context.Context, in *GenerateSuggestionRequest, opts ...grpc.CallOption) (*GenerateSuggestionResponse, error)
-	// SuggestVideos returns recommended learning videos for the plan.
-	SuggestVideos(ctx context.Context, in *SuggestVideosRequest, opts ...grpc.CallOption) (*SuggestVideosResponse, error)
+	// GetSuggestedVideos returns the plan's stored recommended videos, the ones
+	// the last RefreshSuggestedVideos found. A read: it never calls the model or
+	// the video finder (ADR-0019 clause 2). Nothing stored is an empty list.
+	GetSuggestedVideos(ctx context.Context, in *GetSuggestedVideosRequest, opts ...grpc.CallOption) (*GetSuggestedVideosResponse, error)
+	// RefreshSuggestedVideos runs on the user's press only (ADR-0019 clause 1):
+	// it asks the model for search terms from the plan's focus and checklist,
+	// turns them into videos, stores them for the plan in place of the last set
+	// and returns them. Over the token budget it is ResourceExhausted with
+	// ErrorInfo reason LLM_BUDGET_EXHAUSTED and the stored videos are untouched.
+	RefreshSuggestedVideos(ctx context.Context, in *RefreshSuggestedVideosRequest, opts ...grpc.CallOption) (*RefreshSuggestedVideosResponse, error)
 	// GetDayPlan returns the stored day plan for (plan, user, date), or status
 	// "not_planned" with no groups when none is stored (FS-02JBZ R14). It never
 	// calls the model and never draws by rules. With the caller's daily reset
@@ -214,10 +223,20 @@ func (c *insightsServiceClient) GenerateSuggestion(ctx context.Context, in *Gene
 	return out, nil
 }
 
-func (c *insightsServiceClient) SuggestVideos(ctx context.Context, in *SuggestVideosRequest, opts ...grpc.CallOption) (*SuggestVideosResponse, error) {
+func (c *insightsServiceClient) GetSuggestedVideos(ctx context.Context, in *GetSuggestedVideosRequest, opts ...grpc.CallOption) (*GetSuggestedVideosResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SuggestVideosResponse)
-	err := c.cc.Invoke(ctx, InsightsService_SuggestVideos_FullMethodName, in, out, cOpts...)
+	out := new(GetSuggestedVideosResponse)
+	err := c.cc.Invoke(ctx, InsightsService_GetSuggestedVideos_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *insightsServiceClient) RefreshSuggestedVideos(ctx context.Context, in *RefreshSuggestedVideosRequest, opts ...grpc.CallOption) (*RefreshSuggestedVideosResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RefreshSuggestedVideosResponse)
+	err := c.cc.Invoke(ctx, InsightsService_RefreshSuggestedVideos_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -391,8 +410,16 @@ type InsightsServiceServer interface {
 	// GenerateSuggestion returns a single, actionable next checklist item for the
 	// plan, derived from its focus + current checklist.
 	GenerateSuggestion(context.Context, *GenerateSuggestionRequest) (*GenerateSuggestionResponse, error)
-	// SuggestVideos returns recommended learning videos for the plan.
-	SuggestVideos(context.Context, *SuggestVideosRequest) (*SuggestVideosResponse, error)
+	// GetSuggestedVideos returns the plan's stored recommended videos, the ones
+	// the last RefreshSuggestedVideos found. A read: it never calls the model or
+	// the video finder (ADR-0019 clause 2). Nothing stored is an empty list.
+	GetSuggestedVideos(context.Context, *GetSuggestedVideosRequest) (*GetSuggestedVideosResponse, error)
+	// RefreshSuggestedVideos runs on the user's press only (ADR-0019 clause 1):
+	// it asks the model for search terms from the plan's focus and checklist,
+	// turns them into videos, stores them for the plan in place of the last set
+	// and returns them. Over the token budget it is ResourceExhausted with
+	// ErrorInfo reason LLM_BUDGET_EXHAUSTED and the stored videos are untouched.
+	RefreshSuggestedVideos(context.Context, *RefreshSuggestedVideosRequest) (*RefreshSuggestedVideosResponse, error)
 	// GetDayPlan returns the stored day plan for (plan, user, date), or status
 	// "not_planned" with no groups when none is stored (FS-02JBZ R14). It never
 	// calls the model and never draws by rules. With the caller's daily reset
@@ -543,8 +570,11 @@ type UnimplementedInsightsServiceServer struct{}
 func (UnimplementedInsightsServiceServer) GenerateSuggestion(context.Context, *GenerateSuggestionRequest) (*GenerateSuggestionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GenerateSuggestion not implemented")
 }
-func (UnimplementedInsightsServiceServer) SuggestVideos(context.Context, *SuggestVideosRequest) (*SuggestVideosResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method SuggestVideos not implemented")
+func (UnimplementedInsightsServiceServer) GetSuggestedVideos(context.Context, *GetSuggestedVideosRequest) (*GetSuggestedVideosResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetSuggestedVideos not implemented")
+}
+func (UnimplementedInsightsServiceServer) RefreshSuggestedVideos(context.Context, *RefreshSuggestedVideosRequest) (*RefreshSuggestedVideosResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RefreshSuggestedVideos not implemented")
 }
 func (UnimplementedInsightsServiceServer) GetDayPlan(context.Context, *GetDayPlanRequest) (*GetDayPlanResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetDayPlan not implemented")
@@ -630,20 +660,38 @@ func _InsightsService_GenerateSuggestion_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
-func _InsightsService_SuggestVideos_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SuggestVideosRequest)
+func _InsightsService_GetSuggestedVideos_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSuggestedVideosRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(InsightsServiceServer).SuggestVideos(ctx, in)
+		return srv.(InsightsServiceServer).GetSuggestedVideos(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: InsightsService_SuggestVideos_FullMethodName,
+		FullMethod: InsightsService_GetSuggestedVideos_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(InsightsServiceServer).SuggestVideos(ctx, req.(*SuggestVideosRequest))
+		return srv.(InsightsServiceServer).GetSuggestedVideos(ctx, req.(*GetSuggestedVideosRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InsightsService_RefreshSuggestedVideos_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RefreshSuggestedVideosRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).RefreshSuggestedVideos(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_RefreshSuggestedVideos_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).RefreshSuggestedVideos(ctx, req.(*RefreshSuggestedVideosRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -930,8 +978,12 @@ var InsightsService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _InsightsService_GenerateSuggestion_Handler,
 		},
 		{
-			MethodName: "SuggestVideos",
-			Handler:    _InsightsService_SuggestVideos_Handler,
+			MethodName: "GetSuggestedVideos",
+			Handler:    _InsightsService_GetSuggestedVideos_Handler,
+		},
+		{
+			MethodName: "RefreshSuggestedVideos",
+			Handler:    _InsightsService_RefreshSuggestedVideos_Handler,
 		},
 		{
 			MethodName: "GetDayPlan",

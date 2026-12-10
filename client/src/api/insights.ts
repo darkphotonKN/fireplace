@@ -387,10 +387,33 @@ export const summarizeNote = async (
   return data!.summary;
 };
 
+/**
+ * The plan's recommended videos: the set its last refresh found, or none. A
+ * read: it never generates, so it is safe on page load (ADR-0019).
+ */
 export const getSuggestedVideos = async (
   planId: string,
 ): Promise<VideoSuggestion[]> => {
   const { data, error, response } = await api.GET(
+    "/api/insights/suggest-videos",
+    { params: { query: { plan_id: planId } } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+  return data ?? [];
+};
+
+/**
+ * Refresh videos: asks insights for new videos from the plan's focus and
+ * checklist, which replace the stored set, and resolves to them. A model call:
+ * call it only on the user's press (ADR-0019).
+ *
+ * THROWS an `ApiError`. `LLM_BUDGET_EXHAUSTED` (429) means AI is paused until
+ * the next UTC day and the stored videos are unchanged.
+ */
+export const refreshSuggestedVideos = async (
+  planId: string,
+): Promise<VideoSuggestion[]> => {
+  const { data, error, response } = await api.POST(
     "/api/insights/suggest-videos",
     { params: { query: { plan_id: planId } } },
   );

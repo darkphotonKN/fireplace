@@ -34,8 +34,11 @@ type SuggestionsService interface {
 	GenerateSuggestions(ctx context.Context, planID, userID uuid.UUID) (string, error)
 }
 
+// VideoSuggestionsService reads a plan's stored videos and refreshes them.
+// Only the refresh generates (ADR-0019).
 type VideoSuggestionsService interface {
-	SuggestVideos(ctx context.Context, planID, userID uuid.UUID) ([]VideoSuggestionResponse, error)
+	GetSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]VideoSuggestionResponse, error)
+	RefreshSuggestedVideos(ctx context.Context, planID, userID uuid.UUID) ([]VideoSuggestionResponse, error)
 }
 
 // PlanAccess is the gateway's one plan-access seam (plangw.Access, ADR-0015),
@@ -99,8 +102,8 @@ func RegisterInsightsOperations(api huma.API, s SuggestionsService, v VideoSugge
 	protect func(huma.Context, func(huma.Context)), secured []map[string][]string,
 ) {
 	mw := huma.Middlewares{protect}
-	// Both operations generate, so both also answer 429 · LLM_BUDGET_EXHAUSTED
-	// when the global daily token budget is spent (FS-02JBZ R33, R60).
+	// The generating operations also answer 429 · LLM_BUDGET_EXHAUSTED when the
+	// global daily token budget is spent (FS-02JBZ R33, R60).
 	errs := []int{
 		http.StatusUnauthorized, http.StatusNotFound, http.StatusUnprocessableEntity,
 		http.StatusServiceUnavailable, http.StatusTooManyRequests,
@@ -129,27 +132,58 @@ func RegisterInsightsOperations(api huma.API, s SuggestionsService, v VideoSugge
 		return &SuggestionOutput{Body: res}, nil
 	})
 
+	// The plan page reads its videos on load, so the GET never generates and
+	// never answers 429 (ADR-0019 clause 2); only the POST, the user's Refresh
+	// videos press, does (clause 1).
+	readErrs := []int{
+		http.StatusUnauthorized, http.StatusNotFound, http.StatusUnprocessableEntity,
+		http.StatusServiceUnavailable,
+	}
 	huma.Register(api, huma.Operation{
 		OperationID: "getSuggestedVideos", Method: http.MethodGet,
 		Path:        "/api/insights/suggest-videos",
 		Middlewares: mw, Security: secured,
-		Summary: "Suggest learning videos for a plan",
-		Description: "Generates search terms from the plan's focus and checklist, then returns " +
-			"one recommended video per term. 429 · LLM_BUDGET_EXHAUSTED: the platform's daily " +
-			"token budget is spent; retry after the next UTC midnight.",
-		Errors: errs,
+		Summary: "Get a plan's recommended videos",
+		Description: "Returns the videos the plan's last refresh found, or an empty list when it has " +
+			"none. A read never generates anything: POST to this path to refresh them.",
+		Errors: readErrs,
 	}, func(ctx context.Context, in *PlanIDQueryInput) (*VideoSuggestionsOutput, error) {
-		userID, err := authorize(ctx, "insights: suggested video links", in.PlanID)
+		const op = "insights: get suggested videos"
+		userID, err := authorize(ctx, op, in.PlanID)
 		if err != nil {
 			return nil, err
 		}
-		res, err := v.SuggestVideos(ctx, in.PlanID, userID)
-		if err != nil {
-			return nil, apierr.ProblemFor("insights: suggested video links", err)
-		}
-		if res == nil {
-			res = []VideoSuggestionResponse{}
-		}
-		return &VideoSuggestionsOutput{Body: res}, nil
+		res, err := v.GetSuggestedVideos(ctx, in.PlanID, userID)
+		return videoSuggestionsOutput(op, res, err)
 	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "refreshSuggestedVideos", Method: http.MethodPost,
+		Path:        "/api/insights/suggest-videos",
+		Middlewares: mw, Security: secured,
+		Summary: "Refresh a plan's recommended videos",
+		Description: "Generates search terms from the plan's focus and checklist, finds one video per " +
+			"term, stores them as the plan's videos in place of the last set, and returns them. Call it " +
+			"only on the user's press. 429 · LLM_BUDGET_EXHAUSTED: the platform's daily token budget is " +
+			"spent and the stored videos are unchanged; retry after the next UTC midnight.",
+		Errors: errs,
+	}, func(ctx context.Context, in *PlanIDQueryInput) (*VideoSuggestionsOutput, error) {
+		const op = "insights: refresh suggested videos"
+		userID, err := authorize(ctx, op, in.PlanID)
+		if err != nil {
+			return nil, err
+		}
+		res, err := v.RefreshSuggestedVideos(ctx, in.PlanID, userID)
+		return videoSuggestionsOutput(op, res, err)
+	})
+}
+
+func videoSuggestionsOutput(op string, res []VideoSuggestionResponse, err error) (*VideoSuggestionsOutput, error) {
+	if err != nil {
+		return nil, apierr.ProblemFor(op, err)
+	}
+	if res == nil {
+		res = []VideoSuggestionResponse{}
+	}
+	return &VideoSuggestionsOutput{Body: res}, nil
 }
