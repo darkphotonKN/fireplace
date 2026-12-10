@@ -17,6 +17,7 @@ import (
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/logger"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/notes"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/planlayout"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/scratchpad"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/useranalytics"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -101,6 +102,10 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 	// table here, no downstream call.
 	planLayoutService := planlayout.NewService(planlayout.NewRepository(db))
 
+	// The plan scratchpad is gateway-LOCAL too (FS-7VZMC R19): its own table,
+	// with access answered by planAccess at the operation (R21).
+	scratchpadService := scratchpad.NewService(scratchpad.NewRepository(db))
+
 	// --- PROTECTED ROUTES (auth middleware) ---
 
 	protected := api.Group("")
@@ -137,6 +142,7 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 		Analytics:        userAnalyticsService,
 		Calendar:         calendarGwClient,
 		PlanLayout:       planLayoutService,
+		Scratchpad:       scratchpadService,
 	})
 
 	// Plan routes are SERIALIZED (FS-0004, I-0016) and registered above via

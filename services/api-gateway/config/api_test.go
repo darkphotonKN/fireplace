@@ -477,29 +477,34 @@ func TestMount_SetDayPlanSettingsShapeFailuresAreValidationFailed(t *testing.T) 
 	}
 }
 
-// FS-QMRB1 §API surface: both layout operations are Secured behind the real
-// auth middleware (no token → 401 UNAUTHENTICATED), and a shape failure from
-// the mounted gateway carries VALIDATION_FAILED (the planlayout package's own
-// table proves each kind is 422).
-func TestMount_PlanLayoutAuthAndShape(t *testing.T) {
+// FS-QMRB1 and FS-7VZMC §API surface: the layout and scratchpad operations are
+// Secured behind the real auth middleware (no token → 401 UNAUTHENTICATED),
+// and a shape failure from the mounted gateway carries VALIDATION_FAILED (each
+// package's own table proves each kind is 422).
+func TestMount_PlanLayoutAndScratchpadAuthAndShape(t *testing.T) {
 	t.Setenv("JWT_SECRET", testSecret)
-	const path = "/api/preferences/plan-layout"
+	const layout = "/api/preferences/plan-layout"
+	pad := "/api/plans/" + uuid.NewString() + "/scratchpad"
 
 	cases := []struct {
 		name       string
 		method     string
+		path       string
 		bearer     string
 		body       string
 		wantStatus int
 		wantCode   errcode.Code
 	}{
-		{"get, no token", http.MethodGet, "", "", http.StatusUnauthorized, errcode.Unauthenticated},
-		{"put, no token", http.MethodPut, "", `{"rows":[],"hidden":[]}`, http.StatusUnauthorized, errcode.Unauthenticated},
-		{"put, a user id in the body", http.MethodPut, token(t), `{"rows":[],"hidden":[],"userId":"x"}`, http.StatusUnprocessableEntity, errcode.ValidationFailed},
+		{"layout get, no token", http.MethodGet, layout, "", "", http.StatusUnauthorized, errcode.Unauthenticated},
+		{"layout put, no token", http.MethodPut, layout, "", `{"rows":[],"hidden":[]}`, http.StatusUnauthorized, errcode.Unauthenticated},
+		{"layout put, a user id in the body", http.MethodPut, layout, token(t), `{"rows":[],"hidden":[],"userId":"x"}`, http.StatusUnprocessableEntity, errcode.ValidationFailed},
+		{"scratchpad get, no token", http.MethodGet, pad, "", "", http.StatusUnauthorized, errcode.Unauthenticated},
+		{"scratchpad put, no token", http.MethodPut, pad, "", `{"text":"","version":0}`, http.StatusUnauthorized, errcode.Unauthenticated},
+		{"scratchpad put, a negative version", http.MethodPut, pad, token(t), `{"text":"","version":-1}`, http.StatusUnprocessableEntity, errcode.ValidationFailed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(tc.method, path, strings.NewReader(tc.body))
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 			if tc.bearer != "" {
 				req.Header.Set("Authorization", "Bearer "+tc.bearer)
 			}

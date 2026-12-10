@@ -780,6 +780,30 @@ export interface paths {
         patch: operations["updateNote"];
         trace?: never;
     };
+    "/api/plans/{id}/scratchpad": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a plan's scratchpad
+         * @description Returns the plan's shared scratchpad, the same for its owner and every member. With none saved yet it returns empty text, version 0 and a null updatedAt, and writes nothing. A caller with no relation to the plan, or no such plan, gets 404.
+         */
+        get: operations["getPlanScratchpad"];
+        /**
+         * Save a plan's scratchpad
+         * @description Saves the whole text over the version the edit started from and returns the new state. When version equals the stored one (0 when none is saved) the text is written and the version goes up by one; the same text at the current version changes nothing. Any other version is stale: 409 VERSION_CONFLICT and nothing is written, so read again and retry. Text over 10,000 characters (Unicode code points), or holding a NUL, is refused with 400 VALIDATION_FAILED.
+         */
+        put: operations["putPlanScratchpad"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/preferences/plan-layout": {
         parameters: {
             query?: never;
@@ -1488,6 +1512,29 @@ export interface components {
              * @enum {string}
              */
             scope: "daily" | "longterm";
+        };
+        ScratchpadReq: {
+            /** @description The whole text, 0 to 10,000 characters (Unicode code points), stored as sent. Empty clears the scratchpad */
+            text: string;
+            /**
+             * Format: int64
+             * @description The version the edit started from: the version last read or saved, 0 when there was none
+             */
+            version: number;
+        };
+        ScratchpadResp: {
+            /** @description The text as stored, untrimmed; empty when the plan has no scratchpad yet */
+            text: string;
+            /**
+             * Format: date-time
+             * @description When the text last changed; null when the plan has no scratchpad yet
+             */
+            updatedAt: string | null;
+            /**
+             * Format: int64
+             * @description The version to send with the next save; 0 when the plan has no scratchpad yet, +1 per write
+             */
+            version: number;
         };
         SearchResult: {
             /** @description Plan description */
@@ -5742,6 +5789,164 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPlanScratchpad: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Plan id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadResp"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putPlanScratchpad: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Plan id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScratchpadReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadResp"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

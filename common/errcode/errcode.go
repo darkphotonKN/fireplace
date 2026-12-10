@@ -129,4 +129,11 @@ const (
 	// first (FS-65B3N R4). Decided by plan-service and sent as an ErrorInfo
 	// detail on FailedPrecondition.
 	NoteHasComments Code = "NOTE_HAS_COMMENTS"
+
+	// VersionConflict (409): the write named a version that is no longer
+	// current, so nothing was written; read again and retry (FS-7VZMC R22,
+	// R26). Named generically so the next optimistic write can reuse it.
+	// Decided by the gateway for the plan scratchpad, which attaches it
+	// through apierr.Conflict.
+	VersionConflict Code = "VERSION_CONFLICT"
 )
