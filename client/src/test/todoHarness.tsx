@@ -42,9 +42,11 @@ export const api = {
 
 export const toast = vi.fn();
 export const router = { push: vi.fn(), replace: vi.fn(), refresh: vi.fn() };
+/** The route's params as Todo reads them; a test switches plan by setting `planId`. */
+export const routeParams = { planId: 'plan-1' };
 
 vi.mock('next/navigation', () => ({
-  useParams: () => ({ planId: 'plan-1' }),
+  useParams: () => ({ ...routeParams }),
   useRouter: () => router,
 }));
 
@@ -89,6 +91,7 @@ beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset());
   toast.mockReset();
   Object.values(router).forEach((fn) => fn.mockReset());
+  routeParams.planId = 'plan-1';
   nextId = 0;
   window.localStorage.clear();
 });

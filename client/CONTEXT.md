@@ -38,6 +38,8 @@ a tagline, never as a name in code or specs.
 | **why it matters** | A milestone's one-line intention, ≤ 280 chars, edited and shown **only** on the milestone page; empty, it shows as a quiet "Why does this matter?" prompt. Stored as the generic item field `intention`. | Not a description, note or plan draft. Never on the card, never asked at create. Not a server word: plan-service stores `intention` on any item and never says milestone (ADR-0014). Use "why it matters" in UI and specs, `intention` only for the field. |
 | **next step** | The first live, not-done **task** step of a milestone, in stored order (`nextStep()`). Derived on every read, never stored: ticking it lets the following one through. All done → the *completion nudge* takes its slot; no task steps (none, or only notes) → an invitation to add the first. | Not a field, a pin or a user choice. Never a note. Hidden while the milestone is closed. Not "current step" or "focus" (rejected; *Focus* is a retired plan word). |
 | **shared plan** | A plan the caller is a **member** of (its `relation` is `member`), shown in the sidebar, My Plans and home alongside owned plans with a small lowercase **shared** mark (`SharedMark`). The member works its items, notes and calendar as the owner does; the plan's name, deletion and people stay the owner's (the daily-reset toggle that was also owner-only is gone, FS-02JBZ). | Not a plan the caller owns and has shared out: owned plans carry no mark in v1. Not a role or a read-only copy. Not "collaborator" or "sharee" (rejected; the person is a **member**, a plan-service term). |
+| **item search** | The search box in the long-term Items header: one phrase matched, exact then fuzzy, against each item's name (`itemName()`), narrowing the milestone and checklist readings to the top-level items that match or hold a match, each shown whole. Local, never stored, and cleared by an add (FS-MKX8V). | Not the **picker** (My day's search box), not My Plans' server-side plan search, and not a search of note bodies, the daily or archived list, or other plans. Not a third filter tab: it ANDs with the type filter. |
+| **match wash** | The low coral background on a row or card that item search matched, so a match stands out inside the whole card it is shown in (FS-MKX8V). | Not the **traced milestone** ring, not a selection or focus state, and not the note paper. A card shown only for a matching step carries no wash itself. |
 
 ### Notes (FS-PGG2N, FS-65B3N)
 
@@ -114,10 +116,10 @@ client through the generated contract. **Day plan**, **entry**, **day tick** ("d
 and **revision** are owned by **insights-service** and keep the same names on screen; its
 **rules plan** is shown as a *basic plan*, and its **custom day plan** as **My day**.
 **FireIntelligence** is the same name in both (shown as FireIntelligence™). **Cook up my day**,
-**Build it myself**, **picker** and **plan switch** are client terms, as are **Focus mode**, its
-**List | Focus** switch and the style names on screen (FS-BQ6GA); **Focus style**, **Order my day**
-and **Skip for now** are the same words on both sides (the wire says `focusStyle`,
-`orderCustomDayPlan`, `skippedAt`). **Daily reset** is the
+**Build it myself**, **picker** and **plan switch** are client terms, as are FS-MKX8V's **item search**
+and **match wash**, and **Focus mode**, its **List | Focus** switch and the style names on screen
+(FS-BQ6GA); **Focus style**, **Order my day** and **Skip for now** are the same words on both sides
+(the wire says `focusStyle`, `orderCustomDayPlan`, `skippedAt`). **Daily reset** is the
 same name on both sides (the wire says `resetEnabled` / `resetHour`); **carry over** is the
 client's word for the server's *carry forward*. The client renders and
 re-labels them; it does not redefine them. Where a screen needs a word the server does not have — "recently updated", "due

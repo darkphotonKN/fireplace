@@ -78,7 +78,9 @@ import ChecklistGrid from '@/components/ChecklistGrid';
 import MilestoneStrip from '@/components/MilestoneStrip';
 import MilestoneComposer from '@/components/MilestoneComposer';
 import { readMilestones } from '@/lib/milestones';
+import { MATCH_WASH, searchGroups } from '@/lib/itemSearch';
 import ItemActions from '@/components/ItemActions';
+import { ItemSearchBox } from '@/components/ItemSearchBox';
 import ItemDateChip from '@/components/ItemDateChip';
 import DeleteConfirm from '@/components/DeleteConfirm';
 import { loadCollapsedIds, saveCollapsedIds } from '@/lib/collapsedGroups';
@@ -148,6 +150,9 @@ const VIEW_KEY = 'checklistView';
 const pageButtonClass =
   'flex items-center transition-colors hover:text-primary focus-visible:text-primary disabled:pointer-events-none disabled:opacity-30';
 
+// Nothing collapsed: what both readings draw from while searching (FS-MKX8V R12).
+const NO_IDS: ReadonlySet<string> = new Set();
+
 interface TodoProps {
   /**
    * The list is always long-term: the daily scope is retired (FS-02JBZ R62,
@@ -202,6 +207,10 @@ export default function Todo({
 
   // Filter tab for All | Notes | Checklist (only used when enableTypeFilter).
   const [listTypeFilter, setListTypeFilter] = useState<ListTypeFilter>('all');
+
+  // The Items search (FS-MKX8V). Component state only, never stored anywhere
+  // (R21); an empty or whitespace-only query is no query (R4).
+  const [query, setQuery] = useState('');
 
   // Which page of top-level items the list is showing (FS-0008 R3). Never
   // stored: a fresh mount starts on page 1 (R9), unlike collapse state.
@@ -619,8 +628,11 @@ export default function Todo({
 
   // The one create path behind both add bars, the list's and the grid's
   // composer (FS-FSFEC R31, R39): the item is appended, followed to whatever
-  // page it landed on (FS-0008 R16, R17) and faded in there. Throws, so each
-  // bar reports a failure in its own words and keeps its text to retry.
+  // page it landed on (FS-0008 R16, R17) and faded in there. A search is
+  // cleared as it lands, so that page is the unsearched list's and the
+  // arrival is seen (FS-MKX8V R20); a failed add leaves the search alone.
+  // Throws, so each bar reports a failure in its own words and keeps its
+  // text to retry.
   const createArriving = async (
     text: string,
     type: 'task' | 'note',
@@ -633,6 +645,7 @@ export default function Todo({
       { type, parentId }
     );
     setTodos((prev) => [...prev, created]);
+    setQuery('');
     setPendingJumpId(created.id);
     markArriving(created.id);
     return created;
@@ -829,6 +842,17 @@ export default function Todo({
     [filteredTodos]
   );
 
+  // What the search leaves of the filtered groups (FS-MKX8V R9, R10, R14):
+  // whole groups, exact-tier first, and the ids that matched for the wash.
+  // Over what the type filter let through, before paging (R15). No query
+  // hands rowGroups back untouched.
+  const searchedQuery = query.trim();
+  const isSearching = searchedQuery !== '';
+  const { groups: searchedGroups, matchedIds } = useMemo(
+    () => searchGroups(rowGroups, query, itemName),
+    [rowGroups, query]
+  );
+
   // Render order: each top-level row followed by its children.
   const orderedRows = useMemo(
     () => rowGroups.flatMap((g) => [g.item, ...g.children]),
@@ -860,11 +884,13 @@ export default function Todo({
     isGrid && !todos?.length && !(enableTypeFilter && listTypeFilter === 'note');
   const pageSize = isGrid ? GRID_PAGE_SIZE : PAGE_SIZE;
 
-  const totalPages = pageCount(rowGroups.length, pageSize);
-  const currentPage = clampPage(page, rowGroups.length, pageSize);
+  // Cut from the searched groups, so what is paged is what is shown (FS-MKX8V
+  // R15); with no query they are rowGroups.
+  const totalPages = pageCount(searchedGroups.length, pageSize);
+  const currentPage = clampPage(page, searchedGroups.length, pageSize);
   const pagedGroups = useMemo(
-    () => pageSlice(rowGroups, currentPage, pageSize),
-    [rowGroups, currentPage, pageSize]
+    () => pageSlice(searchedGroups, currentPage, pageSize),
+    [searchedGroups, currentPage, pageSize]
   );
 
   // Keep the state honest once clamped, or a page the list has grown back into
@@ -874,11 +900,17 @@ export default function Todo({
   }, [currentPage, page]);
 
   // A different list, or a different slice of it, always starts again at the
-  // top (R8). The list is always long-term, so in practice only the filter
-  // and the view can move.
+  // top (R8). The list is always long-term, so in practice only the filter,
+  // the view and the search query can move (FS-MKX8V R15).
   useEffect(() => {
     setPage(1);
-  }, [taskType, listTypeFilter, isGrid]);
+  }, [taskType, listTypeFilter, isGrid, query]);
+
+  // Another plan, or leaving the list for Settings or Archived, starts the
+  // search again empty (FS-MKX8V R21).
+  useEffect(() => {
+    setQuery('');
+  }, [planId, showSettings, showArchived]);
 
   // A row lands where the list puts it, which is rarely the page being looked
   // at, so the view goes to meet it and the arrival is seen (R16, R17). Read
@@ -887,10 +919,10 @@ export default function Todo({
   // current filter hides has no page to go to, and nothing moves.
   useEffect(() => {
     if (!pendingJumpId) return;
-    const landed = pageOfItem(rowGroups, pendingJumpId, pageSize);
+    const landed = pageOfItem(searchedGroups, pendingJumpId, pageSize);
     if (landed) setPage(landed);
     setPendingJumpId(null);
-  }, [pendingJumpId, rowGroups, pageSize]);
+  }, [pendingJumpId, searchedGroups, pageSize]);
 
   // The add bar's target while nested, re-checked on every render so it drops
   // out once the parent is archived, converted, outdented or filtered out.
@@ -943,7 +975,10 @@ export default function Todo({
       setAddBarParentId(target?.id ?? null);
       // Joining a collapsed parent opens it, so what you type lands in view
       // and the parent's own rail is there for the bar's to meet (R8.9).
-      if (target) setParentCollapsed(target.id, false);
+      // Not while searching: every group draws open then, and searching
+      // saves nothing (FS-MKX8V R12). The add clears the query, then opens
+      // the parent it joins as any add does.
+      if (target && !isSearching) setParentCollapsed(target.id, false);
     }
   };
 
@@ -960,12 +995,19 @@ export default function Todo({
     return roles;
   }, [rowGroups, addBarRailParentId]);
 
+  // The parents drawn collapsed. While searching, none: a match is never
+  // found and then hidden (FS-MKX8V R12). Display only: collapsedIds keeps
+  // what the user folded, unsaved, for when the query clears.
+  const drawnCollapsedIds = isSearching ? NO_IDS : collapsedIds;
+  // A query that matches nothing: the empty state shows, the drawings hide.
+  const nothingMatched = isSearching && searchedGroups.length === 0;
+
   // What the list draws: this page's rows minus the children of collapsed
   // parents. Everything else — counts, the rail, collapse — stays over the
   // whole set (R11).
   const renderedRows = useMemo(
-    () => visibleRows(pagedGroups, collapsedIds),
-    [pagedGroups, collapsedIds]
+    () => visibleRows(pagedGroups, drawnCollapsedIds),
+    [pagedGroups, drawnCollapsedIds]
   );
 
   // Visible children of each parent that has any. Only these parents get a
@@ -981,7 +1023,7 @@ export default function Todo({
   );
 
   const isCollapsed = (id: string) =>
-    childrenOf.has(id) && collapsedIds.has(id);
+    childrenOf.has(id) && drawnCollapsedIds.has(id);
 
   // Collapse/expand all acts on the parents on screen only — this page's,
   // after the type filter — so parents on other pages, and parents the filter
@@ -1088,13 +1130,18 @@ export default function Todo({
   // The grid composer's filling step. Unlike a card's own composer, the
   // traced milestone may have been paged away from, so the view goes back to
   // meet the step, as the list bar's nested add does (FS-FSFEC R37, FS-0008
-  // R16).
+  // R16). An add from the composer, so it clears a search as the naming step
+  // does (FS-MKX8V R20); a card's own composer doesn't, its step landing in
+  // a card already on screen.
   const addMilestoneStep = async (
     parentId: string,
     text: string
   ): Promise<ChecklistItem | null> => {
     const created = await addChildTodo(parentId, text);
-    if (created) setPendingJumpId(created.id);
+    if (created) {
+      setQuery('');
+      setPendingJumpId(created.id);
+    }
     return created;
   };
 
@@ -1181,8 +1228,13 @@ export default function Todo({
     down: canMove(todos, id, 'down', visibleIds),
   });
 
-  /** The move actions one item's panel should carry (R6.1, R6.2). */
+  /**
+   * The move actions one item's panel should carry (R6.1, R6.2). None while
+   * searching: they make a drag's write, and order within a searched subset
+   * is ambiguous (FS-MKX8V R19).
+   */
   const moveProps = (id: string) => {
+    if (isSearching) return {};
     const room = roomToMove(id);
     return {
       onMoveUp: room.up ? () => moveItem(id, 'up') : undefined,
@@ -1196,10 +1248,12 @@ export default function Todo({
    * The same question the panel's two moves answer between them: an item with
    * nowhere to go in either direction is alone in its visible set, and a set
    * of one has nothing to reorder (§Edge States). The archived view is not
-   * reorderable, so nothing there is draggable either.
+   * reorderable, so nothing there is draggable either, and nor is anything
+   * while searching: search reorders by tier, so a drop's place in the plan
+   * can't be seen (FS-MKX8V R19).
    */
   const canDrag = (id: string) => {
-    if (taskType === 'archived') return false;
+    if (taskType === 'archived' || isSearching) return false;
     const room = roomToMove(id);
     return room.up || room.down;
   };
@@ -1296,14 +1350,35 @@ export default function Todo({
     }
   };
 
-  // Handle Tab / Shift+Tab on a focused row or edit input.
+  // Re-parenting, in every place it is offered: a list row's Tab / Shift+Tab
+  // and its panel's "Nest under above" / "Move out", and a grid step's
+  // "Move out". None while searching (FS-MKX8V R19): indent picks its parent
+  // from plan order, and search reorders by tier, so Tab could nest a row
+  // under one the user can't see; the panel's nest / move out make the same
+  // write, so they rest with the keys.
+  const reparent = isSearching
+    ? null
+    : { indent: indentTodo, outdent: outdentTodo };
+
+  // The panel's "Nest under above" / "Move out" for one list row.
+  const reparentProps = (id: string) =>
+    reparent
+      ? {
+          onIndent: () => reparent.indent(id),
+          onOutdent: () => reparent.outdent(id),
+        }
+      : {};
+
+  // Handle Tab / Shift+Tab on a focused row or edit input. The key is
+  // swallowed even while searching, so focus stays put (FS-MKX8V R19).
   const handleRowKeyDown = (e: React.KeyboardEvent, id: string) => {
     if (e.key !== 'Tab') return;
     e.preventDefault();
+    if (!reparent) return;
     if (e.shiftKey) {
-      outdentTodo(id);
+      reparent.outdent(id);
     } else {
-      indentTodo(id);
+      reparent.indent(id);
     }
   };
 
@@ -1421,6 +1496,11 @@ export default function Todo({
         </h2>
         {!showSettings && !showArchived && (
           <div className="flex flex-wrap items-center gap-3">
+            {/* Item search (FS-MKX8V R1, R2): the long-term list only, in
+                both readings. */}
+            {taskType === 'longterm' && (
+              <ItemSearchBox value={query} onChange={setQuery} />
+            )}
             {enableTypeFilter && taskType === 'longterm' && (
               <div className="flex items-center gap-1 text-sm">
                 {(
@@ -1489,8 +1569,9 @@ export default function Todo({
                 ))}
               </div>
             )}
-            {/* One quiet toggle for every parent on screen (R7). */}
-            {collapsibleIds.length > 0 && (
+            {/* One quiet toggle for every parent on screen (R7). It rests
+                while searching: every group draws open then (FS-MKX8V R13). */}
+            {!isSearching && collapsibleIds.length > 0 && (
               <button
                 onClick={() =>
                   setParentsCollapsed(collapsibleIds, !anyCollapsed)
@@ -1724,9 +1805,29 @@ export default function Todo({
               </p>
             </div>
           ) : (
-          // One drag context over both drawings. The drop targets are the
-          // rows or cards of this page, so a drag reorders within the page it
-          // happens on (R8.1) while the order sent is still the whole set.
+          <>
+          {nothingMatched && (
+            // Nothing matched (FS-MKX8V R17). After the empty-plan and
+            // filter-empty texts: a query has nothing to narrow there.
+            <div className="py-4 text-center">
+              <p className="text-muted-foreground text-base">
+                No items match &quot;{searchedQuery}&quot;
+              </p>
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="mt-2 text-sm text-foreground/60 underline-offset-4 transition-colors hover:text-primary hover:underline"
+              >
+                Clear search
+              </button>
+            </div>
+          )}
+          {/* One drag context over both drawings. The drop targets are the
+              rows or cards of this page, so a drag reorders within the page
+              it happens on (R8.1) while the order sent is still the whole
+              set. It stays mounted, hidden, while nothing matches, so each
+              card's Show / Hide outlives a query that briefly matches
+              nothing (FS-MKX8V R12). */}
           <DndContext
             sensors={sensors}
             collisionDetection={closestInSameSet}
@@ -1735,10 +1836,10 @@ export default function Todo({
           {isGrid ? (
             // Same groups, same page, same collapse state — only the drawing
             // differs. No pl-8 gutter: a card carries its own chevron inside.
-            <div className="mt-4">
+            <div className="mt-4" hidden={nothingMatched}>
               <ChecklistGrid
                 groups={pagedGroups}
-                collapsedIds={collapsedIds}
+                collapsedIds={drawnCollapsedIds}
                 onToggleCollapsed={toggleCollapsed}
                 onToggleDone={toggleTodo}
                 onRename={updateTodoDescription}
@@ -1747,7 +1848,7 @@ export default function Todo({
                 onToggleType={toggleTodoType}
                 onArchive={archiveTodo}
                 onSetDates={setItemDates}
-                onOutdent={outdentTodo}
+                onOutdent={reparent?.outdent}
                 moveProps={moveProps}
                 canDrag={canDrag}
                 tracedId={tracedId}
@@ -1757,6 +1858,8 @@ export default function Todo({
                 noteHref={(id) => notePageHref(planId, id)}
                 onEditNote={(id) => router.push(notePageHref(planId, id, true))}
                 onDuplicate={duplicateTodo}
+                matchedIds={matchedIds}
+                searching={isSearching}
               />
             </div>
           ) : (
@@ -1770,7 +1873,10 @@ export default function Todo({
               items={renderedRows.map((r) => r.id)}
               strategy={verticalListSortingStrategy}
             >
-            <ul className="space-y-4 divide-y divide-gray-200 dark:divide-gray-800/50 mt-4 pl-8">
+            <ul
+              hidden={nothingMatched}
+              className="space-y-4 divide-y divide-gray-200 dark:divide-gray-800/50 mt-4 pl-8"
+            >
               {renderedRows.map((todo) => (
                 <SortableItem
                   key={todo.id}
@@ -1799,7 +1905,11 @@ export default function Todo({
                       : ''
                   } ${
                     newTodoAnimations[todo.id] ? 'animate-fadeIn' : ''
-                  } ${taskType === 'archived' ? 'opacity-60' : ''}`}
+                  } ${taskType === 'archived' ? 'opacity-60' : ''} ${
+                    // The match wash (FS-MKX8V R11): the row, not its text,
+                    // clipped to the content so the pt-4 spacer above stays bare.
+                    matchedIds.has(todo.id) ? `${MATCH_WASH} bg-clip-content` : ''
+                  }`}
                 >
                   {/* Guide rail: a 1px hairline in the add bar's resting token,
                       on the checkbox column's centre (8px). The parent's piece
@@ -1824,8 +1934,9 @@ export default function Todo({
                       column so the text never moves, a 32px hit area centred
                       on the row content (below pt-4; none on the first row).
                       Keys stop here so the row's Tab handler can't swallow Tab
-                      and trap focus, and a click never reaches the done toggle. */}
-                  {childrenOf.has(todo.id) && (
+                      and trap focus, and a click never reaches the done toggle.
+                      None while searching: the group draws open (FS-MKX8V R13). */}
+                  {!isSearching && childrenOf.has(todo.id) && (
                     <button
                       type="button"
                       aria-expanded={!isCollapsed(todo.id)}
@@ -2006,8 +2117,7 @@ export default function Todo({
                                     onSetDates={(start, due) =>
                                       setItemDates(todo.id, start, due)
                                     }
-                                    onIndent={() => indentTodo(todo.id)}
-                                    onOutdent={() => outdentTodo(todo.id)}
+                                    {...reparentProps(todo.id)}
                                     onDuplicate={
                                       todo.archived
                                         ? undefined
@@ -2032,6 +2142,7 @@ export default function Todo({
             </SortableContext>
           )}
           </DndContext>
+          </>
           )}
 
           {/* end rows region — it grows so the bar sits at the window's
