@@ -38,11 +38,30 @@ var ErrResetHourInvalid = fmt.Errorf("%w: reset hour must be 0-%d",
 // included; the zero DailyMinutes and Asked are a user who never has. Reset
 // is the user's daily reset for the plan, stored apart from the rest and
 // never touching Asked (FS-KK5FT D8, R6).
+//
+// FocusStyle is the user's focus style (FS-BQ6GA R25): an account-level
+// preference, one per user for every plan, so it is the same value on every
+// plan's Settings.
 type Settings struct {
 	DailyMinutes *int
 	Asked        bool
 	Reset        Reset
+	FocusStyle   FocusStyle
 }
+
+// FocusStyle is how Focus mode presents the queue (FS-BQ6GA R23): one of the
+// four styles, chosen per user, for every plan.
+type FocusStyle string
+
+const (
+	FocusStyleSpotlight FocusStyle = "spotlight"
+	FocusStyleUpNext    FocusStyle = "up_next"
+	FocusStylePath      FocusStyle = "path"
+	FocusStyleDeck      FocusStyle = "deck"
+)
+
+// DefaultFocusStyle is the style of a user who never saved one (R23).
+const DefaultFocusStyle = FocusStylePath
 
 // Reset is one user's daily reset for one plan (FS-KK5FT R1), shared by both
 // kinds of day plan. Enabled: the day starts fresh at Hour, local. Off: a
@@ -105,7 +124,7 @@ func (s *Service) SetDayPlanSettings(ctx context.Context, planID, userID uuid.UU
 	if saved.Reset, err = s.resets.DayPlanReset(ctx, planID, userID); err != nil {
 		return Settings{}, fmt.Errorf("dayplan: reset: %w", err)
 	}
-	return saved, nil
+	return s.withFocusStyle(ctx, userID, saved)
 }
 
 // SetDayPlanReset saves the caller's daily reset for the plan (FS-KK5FT R3,
@@ -134,11 +153,12 @@ func (s *Service) SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID,
 		return Settings{}, fmt.Errorf("dayplan: settings: %w", err)
 	}
 	settings.Reset = saved
-	return settings, nil
+	return s.withFocusStyle(ctx, userID, settings)
 }
 
-// dayPlanSettings is the user's whole setting for the plan: the hours and the
-// reset, each its default when never saved (R101, FS-KK5FT R6).
+// dayPlanSettings is the user's whole setting for the plan: the hours, the
+// reset and the focus style, each its default when never saved (R101,
+// FS-KK5FT R6, FS-BQ6GA R25).
 func (s *Service) dayPlanSettings(ctx context.Context, planID, userID uuid.UUID) (Settings, error) {
 	settings, err := s.settings.DayPlanSettings(ctx, planID, userID)
 	if err != nil {
@@ -147,7 +167,7 @@ func (s *Service) dayPlanSettings(ctx context.Context, planID, userID uuid.UUID)
 	if settings.Reset, err = s.resets.DayPlanReset(ctx, planID, userID); err != nil {
 		return Settings{}, fmt.Errorf("dayplan: reset: %w", err)
 	}
-	return settings, nil
+	return s.withFocusStyle(ctx, userID, settings)
 }
 
 // validDailyMinutes reports whether m is unset or within R94's range and step.

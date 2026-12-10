@@ -33,6 +33,9 @@ const (
 	InsightsService_AddCustomDayPlanEntry_FullMethodName    = "/insights.InsightsService/AddCustomDayPlanEntry"
 	InsightsService_RemoveCustomDayPlanEntry_FullMethodName = "/insights.InsightsService/RemoveCustomDayPlanEntry"
 	InsightsService_ListDayPlanCandidates_FullMethodName    = "/insights.InsightsService/ListDayPlanCandidates"
+	InsightsService_OrderCustomDayPlan_FullMethodName       = "/insights.InsightsService/OrderCustomDayPlan"
+	InsightsService_SkipDayPlanEntry_FullMethodName         = "/insights.InsightsService/SkipDayPlanEntry"
+	InsightsService_SetFocusStyle_FullMethodName            = "/insights.InsightsService/SetFocusStyle"
 )
 
 // InsightsServiceClient is the client API for InsightsService service.
@@ -163,6 +166,34 @@ type InsightsServiceClient interface {
 	// nothing) (FS-QVWTD R16, R17). It takes no date and never generates. A
 	// plan the caller cannot access is NotFound.
 	ListDayPlanCandidates(ctx context.Context, in *ListDayPlanCandidatesRequest, opts ...grpc.CallOption) (*ListDayPlanCandidatesResponse, error)
+	// OrderCustomDayPlan is Order my day (FS-BQ6GA R1-R11): one metered model
+	// call of kind day_plan_order puts the caller's unticked custom entries for
+	// (plan, date) in the order a person would do them, each with a one-line
+	// why in reason, and clears their skips. Ticked entries stay first and
+	// entries added meanwhile go last. With fewer than 2 unticked entries no
+	// call is made and nothing is spent. A failed generation (the token budget
+	// spent, the provider down, invalid output) is not an error: nothing is
+	// written, the order is given back and outcome is "kept". It never touches
+	// the generated day plan. Refusals: the date rule (BRIEF_DATE_OUT_OF_RANGE);
+	// a plan the caller cannot access is NotFound; the key's 5 orders spent is
+	// ResourceExhausted with ErrorInfo reason DAY_PLAN_ORDER_LIMIT, the plan
+	// untouched.
+	OrderCustomDayPlan(ctx context.Context, in *OrderCustomDayPlanRequest, opts ...grpc.CallOption) (*OrderCustomDayPlanResponse, error)
+	// SkipDayPlanEntry is Skip for now (FS-BQ6GA R16-R19): it stamps an entry
+	// of the caller's current day plan, generated or custom, skipped now, which
+	// sends it to the end of the focus queue, and returns it. Skipping again
+	// stamps it again; a ticked entry is only stamped. It writes nothing else:
+	// no tick, counter, ladder or ledger row, and no model call. Refusals: an
+	// entry that is not in a current draw of the caller is NotFound, as is a
+	// plan the caller cannot access; the entry's date outside the date rule is
+	// BRIEF_DATE_OUT_OF_RANGE.
+	SkipDayPlanEntry(ctx context.Context, in *SkipDayPlanEntryRequest, opts ...grpc.CallOption) (*SkipDayPlanEntryResponse, error)
+	// SetFocusStyle saves the caller's focus style (FS-BQ6GA R23-R26): one per
+	// user, for every plan, returned on every DayPlanSettings. It takes no plan
+	// and makes no plan-service call, and writes nothing else. A later save
+	// replaces an earlier one. Refusals: a style outside spotlight, up_next,
+	// path and deck is InvalidArgument.
+	SetFocusStyle(ctx context.Context, in *SetFocusStyleRequest, opts ...grpc.CallOption) (*SetFocusStyleResponse, error)
 }
 
 type insightsServiceClient struct {
@@ -313,6 +344,36 @@ func (c *insightsServiceClient) ListDayPlanCandidates(ctx context.Context, in *L
 	return out, nil
 }
 
+func (c *insightsServiceClient) OrderCustomDayPlan(ctx context.Context, in *OrderCustomDayPlanRequest, opts ...grpc.CallOption) (*OrderCustomDayPlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OrderCustomDayPlanResponse)
+	err := c.cc.Invoke(ctx, InsightsService_OrderCustomDayPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *insightsServiceClient) SkipDayPlanEntry(ctx context.Context, in *SkipDayPlanEntryRequest, opts ...grpc.CallOption) (*SkipDayPlanEntryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SkipDayPlanEntryResponse)
+	err := c.cc.Invoke(ctx, InsightsService_SkipDayPlanEntry_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *insightsServiceClient) SetFocusStyle(ctx context.Context, in *SetFocusStyleRequest, opts ...grpc.CallOption) (*SetFocusStyleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetFocusStyleResponse)
+	err := c.cc.Invoke(ctx, InsightsService_SetFocusStyle_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // InsightsServiceServer is the server API for InsightsService service.
 // All implementations must embed UnimplementedInsightsServiceServer
 // for forward compatibility.
@@ -441,6 +502,34 @@ type InsightsServiceServer interface {
 	// nothing) (FS-QVWTD R16, R17). It takes no date and never generates. A
 	// plan the caller cannot access is NotFound.
 	ListDayPlanCandidates(context.Context, *ListDayPlanCandidatesRequest) (*ListDayPlanCandidatesResponse, error)
+	// OrderCustomDayPlan is Order my day (FS-BQ6GA R1-R11): one metered model
+	// call of kind day_plan_order puts the caller's unticked custom entries for
+	// (plan, date) in the order a person would do them, each with a one-line
+	// why in reason, and clears their skips. Ticked entries stay first and
+	// entries added meanwhile go last. With fewer than 2 unticked entries no
+	// call is made and nothing is spent. A failed generation (the token budget
+	// spent, the provider down, invalid output) is not an error: nothing is
+	// written, the order is given back and outcome is "kept". It never touches
+	// the generated day plan. Refusals: the date rule (BRIEF_DATE_OUT_OF_RANGE);
+	// a plan the caller cannot access is NotFound; the key's 5 orders spent is
+	// ResourceExhausted with ErrorInfo reason DAY_PLAN_ORDER_LIMIT, the plan
+	// untouched.
+	OrderCustomDayPlan(context.Context, *OrderCustomDayPlanRequest) (*OrderCustomDayPlanResponse, error)
+	// SkipDayPlanEntry is Skip for now (FS-BQ6GA R16-R19): it stamps an entry
+	// of the caller's current day plan, generated or custom, skipped now, which
+	// sends it to the end of the focus queue, and returns it. Skipping again
+	// stamps it again; a ticked entry is only stamped. It writes nothing else:
+	// no tick, counter, ladder or ledger row, and no model call. Refusals: an
+	// entry that is not in a current draw of the caller is NotFound, as is a
+	// plan the caller cannot access; the entry's date outside the date rule is
+	// BRIEF_DATE_OUT_OF_RANGE.
+	SkipDayPlanEntry(context.Context, *SkipDayPlanEntryRequest) (*SkipDayPlanEntryResponse, error)
+	// SetFocusStyle saves the caller's focus style (FS-BQ6GA R23-R26): one per
+	// user, for every plan, returned on every DayPlanSettings. It takes no plan
+	// and makes no plan-service call, and writes nothing else. A later save
+	// replaces an earlier one. Refusals: a style outside spotlight, up_next,
+	// path and deck is InvalidArgument.
+	SetFocusStyle(context.Context, *SetFocusStyleRequest) (*SetFocusStyleResponse, error)
 	mustEmbedUnimplementedInsightsServiceServer()
 }
 
@@ -492,6 +581,15 @@ func (UnimplementedInsightsServiceServer) RemoveCustomDayPlanEntry(context.Conte
 }
 func (UnimplementedInsightsServiceServer) ListDayPlanCandidates(context.Context, *ListDayPlanCandidatesRequest) (*ListDayPlanCandidatesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListDayPlanCandidates not implemented")
+}
+func (UnimplementedInsightsServiceServer) OrderCustomDayPlan(context.Context, *OrderCustomDayPlanRequest) (*OrderCustomDayPlanResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method OrderCustomDayPlan not implemented")
+}
+func (UnimplementedInsightsServiceServer) SkipDayPlanEntry(context.Context, *SkipDayPlanEntryRequest) (*SkipDayPlanEntryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SkipDayPlanEntry not implemented")
+}
+func (UnimplementedInsightsServiceServer) SetFocusStyle(context.Context, *SetFocusStyleRequest) (*SetFocusStyleResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetFocusStyle not implemented")
 }
 func (UnimplementedInsightsServiceServer) mustEmbedUnimplementedInsightsServiceServer() {}
 func (UnimplementedInsightsServiceServer) testEmbeddedByValue()                         {}
@@ -766,6 +864,60 @@ func _InsightsService_ListDayPlanCandidates_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InsightsService_OrderCustomDayPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OrderCustomDayPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).OrderCustomDayPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_OrderCustomDayPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).OrderCustomDayPlan(ctx, req.(*OrderCustomDayPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InsightsService_SkipDayPlanEntry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SkipDayPlanEntryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).SkipDayPlanEntry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_SkipDayPlanEntry_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).SkipDayPlanEntry(ctx, req.(*SkipDayPlanEntryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InsightsService_SetFocusStyle_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetFocusStyleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).SetFocusStyle(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_SetFocusStyle_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).SetFocusStyle(ctx, req.(*SetFocusStyleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // InsightsService_ServiceDesc is the grpc.ServiceDesc for InsightsService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -828,6 +980,18 @@ var InsightsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListDayPlanCandidates",
 			Handler:    _InsightsService_ListDayPlanCandidates_Handler,
+		},
+		{
+			MethodName: "OrderCustomDayPlan",
+			Handler:    _InsightsService_OrderCustomDayPlan_Handler,
+		},
+		{
+			MethodName: "SkipDayPlanEntry",
+			Handler:    _InsightsService_SkipDayPlanEntry_Handler,
+		},
+		{
+			MethodName: "SetFocusStyle",
+			Handler:    _InsightsService_SetFocusStyle_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

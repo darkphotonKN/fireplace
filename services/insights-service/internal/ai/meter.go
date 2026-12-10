@@ -24,6 +24,9 @@ const (
 	// KindNoteSummary is a summary of one note's body, written on request
 	// (FS-PGG2N R41).
 	KindNoteSummary Kind = "note_summary"
+	// KindDayPlanOrder is Order my day: one call that orders a custom day
+	// plan's entries, made only when the user presses it (FS-BQ6GA R4).
+	KindDayPlanOrder Kind = "day_plan_order"
 	// "daily_suggestions" was the legacy daily set, removed with its endpoint
 	// (FS-DF4ZB R55), and "daily_brief" the retired daily brief (FS-02JBZ
 	// R92). The generations CHECK still admits both because ledger rows

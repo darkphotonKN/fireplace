@@ -66,6 +66,13 @@ type Store interface {
 	// the key's tick version; removed is false when there was none (R29), and
 	// carried says the removed tick was a carried one (FS-KK5FT R22).
 	Untick(ctx context.Context, key guided.DayKey, itemID uuid.UUID) (removed, carried bool, err error)
+	// SkipEntry stamps entry entryID of draw drawID with now as its
+	// skipped_at, if that draw is still the one key's plan of either kind
+	// serves, and returns the stamp (FS-BQ6GA R16). It writes nothing else:
+	// no tick and no tick version, so the key's DrawRef stays (R19). ok is
+	// false when the draw no longer holds the entry or is no longer current,
+	// and then nothing is written.
+	SkipEntry(ctx context.Context, key guided.DayKey, drawID, entryID uuid.UUID) (skippedAt time.Time, ok bool, err error)
 
 	// CarryForward copies the user's latest stored plan of kind dated before
 	// key's date to key, in one step, if key holds no plan of kind (FS-KK5FT
@@ -89,7 +96,10 @@ type Service struct {
 	resets    ResetStore
 	refreshes guided.RefreshCounter
 	custom    CustomStore
-	now       func() time.Time
+	// focusStyles holds the one account-level preference: keyed by user
+	// alone, served beside the per-plan settings (FS-BQ6GA R25, ADR-0020).
+	focusStyles FocusStyleStore
+	now         func() time.Time
 }
 
 // Stores are what the day plan persists to, one narrow interface each. In
@@ -102,14 +112,16 @@ type Stores struct {
 	Resets    ResetStore
 	Refreshes guided.RefreshCounter
 	Custom    CustomStore
+	// FocusStyles is per user, not per plan (FS-BQ6GA R23).
+	FocusStyles FocusStyleStore
 }
 
 func NewService(plans PlanReader, gen Generator, snippets guided.SnippetSource, stores Stores) *Service {
 	return &Service{
 		plans: plans, gen: gen, snippets: snippets,
 		store: stores.DayPlans, revisions: stores.Revisions, settings: stores.Settings, resets: stores.Resets, refreshes: stores.Refreshes,
-		custom: stores.Custom,
-		now:    time.Now,
+		custom: stores.Custom, focusStyles: stores.FocusStyles,
+		now: time.Now,
 	}
 }
 
@@ -285,7 +297,9 @@ func (s *Service) startDraw(ctx context.Context, key guided.DayKey) (draft, erro
 }
 
 // tickedEntries is p's entries ticked today, in their groups and order, and
-// their items.
+// their items. They are unskipped: a draw is a new queue, so a pinned entry
+// keeps its id and tick but not its skip, which Save never stores either
+// (FS-BQ6GA R22).
 func tickedEntries(p DayPlan) ([]Group, []uuid.UUID) {
 	var groups []Group
 	var items []uuid.UUID
@@ -293,6 +307,7 @@ func tickedEntries(p DayPlan) ([]Group, []uuid.UUID) {
 		var entries []Entry
 		for _, e := range g.Entries {
 			if e.Ticked && e.ItemID != nil {
+				e.SkippedAt = nil
 				entries = append(entries, e)
 				items = append(items, *e.ItemID)
 			}

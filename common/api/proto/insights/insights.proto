@@ -142,6 +142,37 @@ service InsightsService {
   // nothing) (FS-QVWTD R16, R17). It takes no date and never generates. A
   // plan the caller cannot access is NotFound.
   rpc ListDayPlanCandidates(ListDayPlanCandidatesRequest) returns (ListDayPlanCandidatesResponse);
+
+  // OrderCustomDayPlan is Order my day (FS-BQ6GA R1-R11): one metered model
+  // call of kind day_plan_order puts the caller's unticked custom entries for
+  // (plan, date) in the order a person would do them, each with a one-line
+  // why in reason, and clears their skips. Ticked entries stay first and
+  // entries added meanwhile go last. With fewer than 2 unticked entries no
+  // call is made and nothing is spent. A failed generation (the token budget
+  // spent, the provider down, invalid output) is not an error: nothing is
+  // written, the order is given back and outcome is "kept". It never touches
+  // the generated day plan. Refusals: the date rule (BRIEF_DATE_OUT_OF_RANGE);
+  // a plan the caller cannot access is NotFound; the key's 5 orders spent is
+  // ResourceExhausted with ErrorInfo reason DAY_PLAN_ORDER_LIMIT, the plan
+  // untouched.
+  rpc OrderCustomDayPlan(OrderCustomDayPlanRequest) returns (OrderCustomDayPlanResponse);
+
+  // SkipDayPlanEntry is Skip for now (FS-BQ6GA R16-R19): it stamps an entry
+  // of the caller's current day plan, generated or custom, skipped now, which
+  // sends it to the end of the focus queue, and returns it. Skipping again
+  // stamps it again; a ticked entry is only stamped. It writes nothing else:
+  // no tick, counter, ladder or ledger row, and no model call. Refusals: an
+  // entry that is not in a current draw of the caller is NotFound, as is a
+  // plan the caller cannot access; the entry's date outside the date rule is
+  // BRIEF_DATE_OUT_OF_RANGE.
+  rpc SkipDayPlanEntry(SkipDayPlanEntryRequest) returns (SkipDayPlanEntryResponse);
+
+  // SetFocusStyle saves the caller's focus style (FS-BQ6GA R23-R26): one per
+  // user, for every plan, returned on every DayPlanSettings. It takes no plan
+  // and makes no plan-service call, and writes nothing else. A later save
+  // replaces an earlier one. Refusals: a style outside spotlight, up_next,
+  // path and deck is InvalidArgument.
+  rpc SetFocusStyle(SetFocusStyleRequest) returns (SetFocusStyleResponse);
 }
 
 message GenerateSuggestionRequest {
@@ -274,6 +305,10 @@ message DayPlanSettings {
   // reset_keep_todos is the reset's keep to-dos; always filled, false when
   // they never saved one, and kept while reset_enabled is false.
   bool reset_keep_todos = 5;
+  // focus_style is the user's focus style: "spotlight", "up_next", "path" or
+  // "deck"; always filled, "path" when they never saved one. Account-level:
+  // the same on every plan of the user (FS-BQ6GA R25).
+  string focus_style = 6;
 }
 
 // DayPlan is up to 6 entries in up to 3 groups for one user on one plan for
@@ -322,6 +357,9 @@ message DayPlanEntry {
   // revisions_enabled is the item's revisions switch; set only on
   // existing_item entries of learning plans.
   optional bool revisions_enabled = 10;
+  // skipped_at is when the user last skipped the entry for now; set iff they
+  // did (FS-BQ6GA R17).
+  google.protobuf.Timestamp skipped_at = 11;
 }
 
 message SummarizeNoteRequest {
@@ -384,7 +422,7 @@ message ListDayPlanCandidatesResponse {
 }
 
 // CustomDayPlan is the day plan one user builds by hand for one plan and
-// local date: up to 20 entries in the order they were added, one card.
+// local date: up to 20 entries in position order, one card.
 message CustomDayPlan {
   string plan_id = 1;
   // date is the key's date as sent, YYYY-MM-DD.
@@ -392,9 +430,53 @@ message CustomDayPlan {
   // status is "planned" (from the first add on, even when emptied) or
   // "not_planned".
   string status = 3;
-  // entries are existing_item entries: reason is always "" and minutes
-  // unset; revision is set when one was due at add.
+  // entries are existing_item entries in position order: the order they
+  // were added, or FireIntelligence's once ordered. reason is "" on an entry
+  // no order has reached and its why on one it has; minutes is unset;
+  // revision is set when one was due at add.
   repeated DayPlanEntry entries = 4;
+  // orders_remaining is how many Order my day presses the key has left,
+  // 0-5; 5 when status is "not_planned" (FS-BQ6GA R14).
+  int32 orders_remaining = 5;
+}
+
+message OrderCustomDayPlanRequest {
+  string plan_id = 1;
+  // user_id is the caller's verified identity, forwarded by the gateway.
+  string user_id = 2;
+  // date is the user's local calendar date, YYYY-MM-DD.
+  string date = 3;
+}
+
+message OrderCustomDayPlanResponse {
+  // outcome is "ordered" when the model's order was stored, or "kept" when
+  // the plan's order was left as it was.
+  string outcome = 1;
+  // plan is the custom day plan as the key then serves it.
+  CustomDayPlan plan = 2;
+}
+
+message SkipDayPlanEntryRequest {
+  string entry_id = 1;
+  // user_id is the caller's verified identity, forwarded by the gateway.
+  string user_id = 2;
+}
+
+message SkipDayPlanEntryResponse {
+  // entry is the skipped entry as served, skipped_at set.
+  DayPlanEntry entry = 1;
+}
+
+message SetFocusStyleRequest {
+  // user_id is the caller's verified identity, forwarded by the gateway.
+  string user_id = 1;
+  // focus_style is "spotlight", "up_next", "path" or "deck".
+  string focus_style = 2;
+}
+
+message SetFocusStyleResponse {
+  // focus_style is the style as stored.
+  string focus_style = 1;
 }
 
 // DayPlanCandidate is one pickable item of a plan: a non-archived, long-term

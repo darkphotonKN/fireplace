@@ -342,3 +342,36 @@ func TestRepositoryIntegration_TickAndUntickReportACarriedTick(t *testing.T) {
 		t.Fatalf("Untick of an ordinary tick = removed %v carried %v, %v", removed, carried, err)
 	}
 }
+
+// FS-BQ6GA R22: a redraw stores its pinned entry without the skip it had in
+// the draw it replaced, even when the entry handed to Save still carries it.
+func TestRepositoryIntegration_ARedrawStoresAPinnedEntryUnskipped(t *testing.T) {
+	db := openTickDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	first := testPlan(key, "Graphs")
+	if _, _, err := repo.Save(ctx, first, DrawRef{}); err != nil {
+		t.Fatal(err)
+	}
+	pinned := first.Groups[0].Entries[0]
+	at, ok, err := repo.SkipEntry(ctx, key, first.DrawID, pinned.ID)
+	if err != nil || !ok {
+		t.Fatalf("skip: %v %v", ok, err)
+	}
+
+	next := testPlan(key, "Graphs")
+	pinned.SkippedAt = &at
+	next.Groups[0].Entries[0] = pinned
+	if _, won, err := repo.Save(ctx, next, first.Ref()); err != nil || !won {
+		t.Fatalf("redraw: %v %v", won, err)
+	}
+
+	got, ok, err := repo.FindByEntry(ctx, pinned.ID, key.UserID)
+	if err != nil || !ok || got.DrawID != next.DrawID {
+		t.Fatalf("FindByEntry = draw %s ok %v err %v, want the new draw", got.DrawID, ok, err)
+	}
+	if e, _ := got.entry(pinned.ID); e.SkippedAt != nil {
+		t.Fatalf("pinned entry = %+v, want unskipped in the new draw", e)
+	}
+}

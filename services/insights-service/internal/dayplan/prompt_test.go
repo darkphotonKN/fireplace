@@ -64,6 +64,32 @@ func TestBuildPrompt_StaticRulesAreByteIdenticalAcrossCalls(t *testing.T) {
 	}
 }
 
+// FS-BQ6GA R27, R28 (FS-02JBZ A1): the draw asks for flow order, prerequisites
+// first, and a reason that says why the entry sits where it does. The old
+// due-date-first sentence is gone; the due-revisions rule is as it was.
+func TestSystemRules_AskForFlowOrderAndAPositionalReason(t *testing.T) {
+	for _, gone := range []string{
+		"Put overdue items and nearer due dates first, both in the order of groups and within a group. Items under the plan's focus come next.",
+		"reason is one short line, under 20 words, saying why this entry matters today.",
+	} {
+		if strings.Contains(systemRules, gone) {
+			t.Fatalf("system rules still carry %q", gone)
+		}
+	}
+	for _, want := range []string{
+		"- Order the groups, and the entries within each group, top to bottom in the order to do them today: " +
+			"an entry another one depends on comes before it (shopping before cooking, theory before practice). " +
+			"Where nothing depends on anything, put overdue items and nearer due dates first, then items under the plan's focus.",
+		"- reason is one short line, under 20 words, saying why this entry matters today and why it sits at this point in the day.",
+		"- Due revisions, when listed, come first: place each as an existing_item for its item. " +
+			"Already ticked entries are fixed and done: never repeat them, and fill only the remaining entries.",
+	} {
+		if !strings.Contains(systemRules, want) {
+			t.Fatalf("system rules lack %q", want)
+		}
+	}
+}
+
 func TestBuildPrompt_NoSnippetsOmitsTheBlockAndAnEmptyFocusSaysNone(t *testing.T) {
 	p := buildPrompt(promptInput{Tree: guided.PlanTree{}, Profile: PlanProfile{Type: "project"}, Date: time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC)})
 
@@ -118,6 +144,29 @@ func TestSchema_HasNoRevisionFieldAndBoundsTheOutput(t *testing.T) {
 	}
 }
 
+// goldenSchemaSHA256 is the schema's digest before FS-BQ6GA R29, captured
+// with the reason described as "one short line: why today".
+const goldenSchemaSHA256 = "e09c8693d8446e373816ea92c2dd70a5e6a2ceaa0f8af90c5c0ebc6f587255a8"
+
+// FS-BQ6GA R29, R30: the reason's description says why today and why at this
+// point; with that one description put back, the schema is byte for byte the
+// one before, so its shape is unchanged.
+func TestSchema_ReasonDescriptionIsPositionalAndNothingElseChanged(t *testing.T) {
+	const (
+		before = `"reason": {"type": "string", "description": "one short line: why today"}`
+		after  = `"reason": {"type": "string", "description": "one short line: why today, and why at this point"}`
+	)
+	s := string(schema)
+	if strings.Count(s, after) != 1 {
+		t.Fatalf("schema lacks the reason description %s", after)
+	}
+
+	sum := sha256.Sum256([]byte(strings.Replace(s, after, before, 1)))
+	if hex.EncodeToString(sum[:]) != goldenSchemaSHA256 {
+		t.Fatal("schema changed beyond the reason description")
+	}
+}
+
 func TestBuildPrompt_DueRevisionsAreTopPriorityCandidatesLabelledRevisionN(t *testing.T) {
 	tf := newTreeFixture()
 	p := buildPrompt(promptInput{
@@ -146,9 +195,11 @@ var (
 	goldenDP     = uuid.MustParse("44444444-4444-4444-8444-444444444444")
 )
 
-// goldenSystemRulesSHA256 is systemRules' digest before FS-02JBZ §Change:
-// Hours a day; the change must not edit the static rules (R97).
-const goldenSystemRulesSHA256 = "88a00eff77e46e17a3a6ce0133572cd0b70145b33eb2a065c499e33729c767d2"
+// goldenSystemRulesSHA256 is systemRules' digest. FS-02JBZ §Change: Hours a
+// day must not edit the static rules (R97). It was re-pinned once, by
+// FS-BQ6GA R27 and R28 (FS-02JBZ A1: flow order and a positional reason),
+// which edit them on purpose.
+const goldenSystemRulesSHA256 = "c068bf76731afdba2e88409821b2b48c18b5f62215668b28df7a607e2f0194a2"
 
 // goldenInput is a prompt input with every block filled: a snippet, a tree
 // with a due date, a due revision and an entry ticked today with minutes.

@@ -43,6 +43,20 @@ type fakeDayPlans struct {
 	pickable []dayplan.PickableItem
 	gotQ     string
 	removed  bool
+
+	outcome dayplan.OrderOutcome
+	ordered bool
+
+	gotFocusStyle dayplan.FocusStyle
+	setFocusStyle bool
+
+	skipped bool
+}
+
+func (f *fakeDayPlans) OrderCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.OrderOutcome, dayplan.CustomDayPlan, error) {
+	f.ordered = true
+	f.gotPlan, f.gotUser, f.gotDate = planID, userID, date
+	return f.outcome, f.custom, f.err
 }
 
 func (f *fakeDayPlans) GetCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.CustomDayPlan, error) {
@@ -526,6 +540,49 @@ func TestHandlerCustomDayPlan_ForwardsTheCallsAndMapsThePlan(t *testing.T) {
 	}
 }
 
+func TestHandlerOrderCustomDayPlan_ForwardsTheCallAndMapsTheOutcomeAndThePlan(t *testing.T) {
+	planID, userID, item, entryID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	plans := &fakeDayPlans{outcome: dayplan.OrderOrdered, custom: dayplan.CustomDayPlan{
+		Key: guided.DayKey{PlanID: planID, UserID: userID, Date: time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC)}, Planned: true,
+		Entries:         []dayplan.Entry{{ID: entryID, Kind: dayplan.EntryExistingItem, ItemID: &item, Text: "Buy groceries", Reason: "Cooking needs them."}},
+		OrdersRemaining: 3,
+	}}
+	h := NewHandler(nil, plans, nil)
+
+	resp, err := h.OrderCustomDayPlan(context.Background(), &pb.OrderCustomDayPlanRequest{PlanId: planID.String(), UserId: userID.String(), Date: "2026-10-25"})
+
+	if err != nil {
+		t.Fatalf("OrderCustomDayPlan: %v", err)
+	}
+	if !plans.ordered || plans.gotPlan != planID || plans.gotUser != userID || plans.gotDate != "2026-10-25" {
+		t.Fatalf("service ordered %v with plan %s user %s date %q", plans.ordered, plans.gotPlan, plans.gotUser, plans.gotDate)
+	}
+	p := resp.GetPlan()
+	if resp.GetOutcome() != "ordered" || p.GetStatus() != "planned" || p.GetOrdersRemaining() != 3 || len(p.GetEntries()) != 1 ||
+		p.GetEntries()[0].GetId() != entryID.String() || p.GetEntries()[0].GetReason() != "Cooking needs them." {
+		t.Fatalf("response = %v, want ordered with the plan, its whys and 3 orders left", resp)
+	}
+
+	plans.outcome, plans.custom = dayplan.OrderKept, dayplan.CustomDayPlan{Key: plans.custom.Key, Entries: []dayplan.Entry{}, OrdersRemaining: dayplan.MaxOrders}
+	kept, err := h.OrderCustomDayPlan(context.Background(), &pb.OrderCustomDayPlanRequest{PlanId: planID.String(), UserId: userID.String(), Date: "2026-10-25"})
+	if err != nil || kept.GetOutcome() != "kept" || kept.GetPlan().GetStatus() != "not_planned" || kept.GetPlan().GetOrdersRemaining() != 5 {
+		t.Fatalf("kept = %v err %v, want kept, not_planned, 5 orders left", kept, err)
+	}
+}
+
+func TestHandlerOrderCustomDayPlan_TheCapIsResourceExhaustedWithDayPlanOrderLimit(t *testing.T) {
+	h := NewHandler(nil, &fakeDayPlans{err: fmt.Errorf("x: %w", dayplan.ErrOrderLimitReached)}, nil)
+
+	_, err := h.OrderCustomDayPlan(context.Background(), &pb.OrderCustomDayPlanRequest{PlanId: uuid.NewString(), UserId: uuid.NewString(), Date: "2026-10-25"})
+
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("code = %s, want ResourceExhausted (err %v)", status.Code(err), err)
+	}
+	if code, ok := commongrpc.DomainCode(err); !ok || code != errcode.DayPlanOrderLimit {
+		t.Fatalf("domain code = %q (ok %v), want DAY_PLAN_ORDER_LIMIT", code, ok)
+	}
+}
+
 func TestHandlerListDayPlanCandidates_ForwardsQAndMapsParents(t *testing.T) {
 	planID, userID, top, child := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	plans := &fakeDayPlans{pickable: []dayplan.PickableItem{
@@ -576,6 +633,10 @@ func TestHandlerCustomDayPlan_MapsErrors(t *testing.T) {
 		},
 		"Remove": func(h *Handler, id string) error {
 			_, err := h.RemoveCustomDayPlanEntry(ctx, &pb.RemoveCustomDayPlanEntryRequest{EntryId: id, UserId: uuid.NewString()})
+			return err
+		},
+		"Order": func(h *Handler, id string) error {
+			_, err := h.OrderCustomDayPlan(ctx, &pb.OrderCustomDayPlanRequest{PlanId: id, UserId: uuid.NewString(), Date: "2026-10-25"})
 			return err
 		},
 		"Candidates": func(h *Handler, id string) error {
@@ -708,5 +769,158 @@ func TestHandlerSetDayPlanReset_TheRealServiceRefusesAnHourOutsideZeroToTwelve(t
 		if status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("%d: code = %s, want InvalidArgument (err %v)", hour, status.Code(err), err)
 		}
+	}
+}
+
+func (f *fakeDayPlans) SetFocusStyle(ctx context.Context, userID uuid.UUID, style dayplan.FocusStyle) (dayplan.FocusStyle, error) {
+	f.gotUser, f.gotFocusStyle, f.setFocusStyle = userID, style, true
+	return style, f.err
+}
+
+// FS-BQ6GA R25: the focus style is filled on every DayPlanSettings the
+// handler maps, both reads and both setting saves.
+func TestHandlerDayPlan_MapsTheFocusStyleOnEverySetting(t *testing.T) {
+	key := guided.DayKey{PlanID: uuid.New(), UserID: uuid.New(), Date: time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC)}
+	for _, style := range []dayplan.FocusStyle{dayplan.FocusStylePath, dayplan.FocusStyleDeck} {
+		settings := dayplan.Settings{Reset: dayplan.DefaultReset, FocusStyle: style}
+		plans := &fakeDayPlans{plan: dayplan.DayPlan{Key: key, Groups: []dayplan.Group{}, Settings: settings}, settings: settings}
+		h := NewHandler(nil, plans, nil)
+		ctx, planID, userID := context.Background(), key.PlanID.String(), key.UserID.String()
+
+		get, err := h.GetDayPlan(ctx, &pb.GetDayPlanRequest{PlanId: planID, UserId: userID, Date: "2026-10-25"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		draw, err := h.PlanMyDay(ctx, &pb.PlanMyDayRequest{PlanId: planID, UserId: userID, Date: "2026-10-25"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hours, err := h.SetDayPlanSettings(ctx, &pb.SetDayPlanSettingsRequest{PlanId: planID, UserId: userID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reset, err := h.SetDayPlanReset(ctx, &pb.SetDayPlanResetRequest{PlanId: planID, UserId: userID, Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for op, s := range map[string]*pb.DayPlanSettings{
+			"GetDayPlan": get.GetDayPlan().GetSettings(), "PlanMyDay": draw.GetDayPlan().GetSettings(),
+			"SetDayPlanSettings": hours.GetSettings(), "SetDayPlanReset": reset.GetSettings(),
+		} {
+			if s.GetFocusStyle() != string(style) {
+				t.Fatalf("%s: focus_style = %q, want %q", op, s.GetFocusStyle(), style)
+			}
+		}
+	}
+}
+
+// FS-BQ6GA R24: the caller's user id and the style are forwarded, with no
+// plan, and the stored style comes back.
+func TestHandlerSetFocusStyle_ForwardsTheCallAndMapsTheStoredStyle(t *testing.T) {
+	userID := uuid.New()
+	plans := &fakeDayPlans{}
+
+	resp, err := NewHandler(nil, plans, nil).SetFocusStyle(context.Background(), &pb.SetFocusStyleRequest{UserId: userID.String(), FocusStyle: "up_next"})
+
+	if err != nil || !plans.setFocusStyle || plans.gotUser != userID || plans.gotFocusStyle != dayplan.FocusStyleUpNext {
+		t.Fatalf("err %v; service called %v with user %s style %q", err, plans.setFocusStyle, plans.gotUser, plans.gotFocusStyle)
+	}
+	if resp.GetFocusStyle() != "up_next" {
+		t.Fatalf("focus_style = %q, want up_next", resp.GetFocusStyle())
+	}
+}
+
+func TestHandlerSetFocusStyle_MapsErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		svcErr   error
+		userID   string
+		wantCode codes.Code
+	}{
+		{"style invalid", fmt.Errorf("x: %w", dayplan.ErrFocusStyleInvalid), uuid.NewString(), codes.InvalidArgument},
+		{"malformed user id", nil, "nope", codes.InvalidArgument},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plans := &fakeDayPlans{err: tt.svcErr}
+			_, err := NewHandler(nil, plans, nil).SetFocusStyle(context.Background(), &pb.SetFocusStyleRequest{UserId: tt.userID, FocusStyle: "path"})
+
+			if status.Code(err) != tt.wantCode {
+				t.Fatalf("code = %s, want %s (err %v)", status.Code(err), tt.wantCode, err)
+			}
+		})
+	}
+}
+
+// FS-BQ6GA R24: any gRPC caller sending a style outside the four is refused
+// with InvalidArgument by the real service, before anything is stored (its
+// stores are nil here, so reaching one would panic).
+func TestHandlerSetFocusStyle_TheRealServiceRefusesAnUnknownStyle(t *testing.T) {
+	h := NewHandler(nil, dayplan.NewService(nil, nil, guided.SnippetSource{}, dayplan.Stores{}), nil)
+	for _, style := range []string{"", "cards", "PATH"} {
+		_, err := h.SetFocusStyle(context.Background(), &pb.SetFocusStyleRequest{UserId: uuid.NewString(), FocusStyle: style})
+
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%q: code = %s, want InvalidArgument (err %v)", style, status.Code(err), err)
+		}
+	}
+}
+
+func (f *fakeDayPlans) SkipDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) (dayplan.Entry, error) {
+	f.skipped = true
+	f.gotEntry, f.gotUser = entryID, userID
+	return f.entry, f.err
+}
+
+// FS-BQ6GA R16, R17: the caller's entry and user id are forwarded, and the
+// entry comes back with skipped_at; an entry never skipped has none.
+func TestHandlerSkipDayPlanEntry_ForwardsTheCallAndMapsSkippedAt(t *testing.T) {
+	entryID, userID, item := uuid.New(), uuid.New(), uuid.New()
+	at := time.Date(2026, 10, 25, 9, 15, 0, 0, time.UTC)
+	plans := &fakeDayPlans{entry: dayplan.Entry{ID: entryID, Kind: dayplan.EntryExistingItem, ItemID: &item, Text: "x", Ticked: true, SkippedAt: &at}}
+
+	resp, err := NewHandler(nil, plans, nil).SkipDayPlanEntry(context.Background(), &pb.SkipDayPlanEntryRequest{EntryId: entryID.String(), UserId: userID.String()})
+
+	if err != nil || !plans.skipped || plans.gotEntry != entryID || plans.gotUser != userID {
+		t.Fatalf("err %v; service skipped %v entry %s user %s", err, plans.skipped, plans.gotEntry, plans.gotUser)
+	}
+	if e := resp.GetEntry(); e.GetId() != entryID.String() || !e.GetTicked() || e.SkippedAt == nil || !e.GetSkippedAt().AsTime().Equal(at) {
+		t.Fatalf("entry = %v, want the ticked entry with skipped_at %s", e, at)
+	}
+	if e := toPBEntry(dayplan.Entry{ID: entryID, Kind: dayplan.EntryExistingItem, ItemID: &item}); e.SkippedAt != nil {
+		t.Fatalf("unskipped entry = %v, want no skipped_at", e)
+	}
+}
+
+func TestHandlerSkipDayPlanEntry_MapsErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		svcErr   error
+		entryID  string
+		userID   string
+		wantCode codes.Code
+		wantErr  errcode.Code
+	}{
+		{"entry not found", fmt.Errorf("x: %w", dayplan.ErrEntryNotFound), uuid.NewString(), uuid.NewString(), codes.NotFound, ""},
+		{"plan not reachable", fmt.Errorf("x: %w", commonconstants.ErrNotFound), uuid.NewString(), uuid.NewString(), codes.NotFound, ""},
+		{"date out of range", fmt.Errorf("x: %w", guided.ErrDateOutOfRange), uuid.NewString(), uuid.NewString(), codes.InvalidArgument, errcode.BriefDateOutOfRange},
+		{"malformed entry id", nil, "nope", uuid.NewString(), codes.InvalidArgument, ""},
+		{"malformed user id", nil, uuid.NewString(), "nope", codes.InvalidArgument, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewHandler(nil, &fakeDayPlans{err: tt.svcErr}, nil).SkipDayPlanEntry(context.Background(), &pb.SkipDayPlanEntryRequest{EntryId: tt.entryID, UserId: tt.userID})
+
+			if status.Code(err) != tt.wantCode {
+				t.Fatalf("code = %s, want %s (err %v)", status.Code(err), tt.wantCode, err)
+			}
+			code, ok := commongrpc.DomainCode(err)
+			if tt.wantErr != "" && (!ok || code != tt.wantErr) {
+				t.Fatalf("domain code = %q (ok %v), want %q", code, ok, tt.wantErr)
+			}
+			if tt.wantErr == "" && ok {
+				t.Fatalf("unexpected domain code %q", code)
+			}
+		})
 	}
 }

@@ -13,7 +13,8 @@ import (
 // the generated one, built an item at a time from the plan's pickable items.
 // Nothing here draws: no model call, no rules draw, no refresh counter, no
 // ledger, no day plan setting, and the generated plan's stored draw is never
-// read or written (R15, ADR-0019). Only the read reads the daily reset, to
+// read or written (R15, ADR-0019). Order my day (order.go) is the custom
+// plan's one model call, made only when the user presses it. Only the read reads the daily reset, to
 // decide a carry forward (FS-KK5FT B1).
 
 var (
@@ -44,6 +45,22 @@ type CustomStore interface {
 	// closes the gap, in one step; removed is false when the plan does not
 	// hold it. Day ticks are not touched (R12).
 	RemoveCustomEntry(ctx context.Context, key guided.DayKey, entryID uuid.UUID) (removed bool, err error)
+
+	// SpendOrder spends one of key's MaxOrders Order my day presses in one
+	// conditional step, so concurrent spends never pass the cap; at the cap,
+	// or with no custom plan stored, it is ErrOrderLimitReached (FS-BQ6GA
+	// R12). ReturnOrder gives one back, never below none.
+	SpendOrder(ctx context.Context, key guided.DayKey) error
+	ReturnOrder(ctx context.Context, key guided.DayKey) error
+	// ApplyOrder stores o as key's custom plan's order in one step holding
+	// the plan's lock, against its entries as they then stand (FS-BQ6GA R7):
+	// o.First's entries still there, in their relative order; then o.Ordered's
+	// still there, in its order, each with its why as reason and its skip
+	// cleared (R21); then any other entry (added since the order read the
+	// plan), in its relative order. Positions are rewritten dense from 0; the
+	// others' reasons and skips are untouched. An Order with a blank why is
+	// refused and nothing is written (Order.validate).
+	ApplyOrder(ctx context.Context, key guided.DayKey, o Order) error
 }
 
 // GetCustomDayPlan returns the caller's custom plan for (plan, date): planned
@@ -89,10 +106,14 @@ func (s *Service) customKey(ctx context.Context, planID, userID uuid.UUID, date 
 
 // presentCustom fills what is derived rather than stored: revisionsEnabled
 // on a learning plan's entries, as the generated plan's (R14, FS-02JBZ R49),
-// and entries never nil.
+// ordersRemaining on a key with no custom plan (every order left, FS-BQ6GA
+// R14; a stored plan's comes from its row), and entries never nil.
 func (s *Service) presentCustom(ctx context.Context, p CustomDayPlan, learning bool) (CustomDayPlan, error) {
 	if p.Entries == nil {
 		p.Entries = []Entry{}
+	}
+	if !p.Planned {
+		p.OrdersRemaining = MaxOrders
 	}
 	if !learning || len(p.Entries) == 0 {
 		return p, nil

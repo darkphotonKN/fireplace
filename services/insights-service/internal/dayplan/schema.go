@@ -41,7 +41,7 @@ var schema = json.RawMessage(fmt.Sprintf(`{
                 "item_id": {"type": ["string", "null"], "description": "existing_item: id of the open item to do today; null for new_step"},
                 "parent_item_id": {"type": ["string", "null"], "description": "new_step: id of the open TOP-LEVEL item the new step goes under; null for existing_item"},
                 "text": {"type": "string", "description": "existing_item: the item's text; new_step: the new step"},
-                "reason": {"type": "string", "description": "one short line: why today"},
+                "reason": {"type": "string", "description": "one short line: why today, and why at this point"},
                 "minutes": {"type": "integer", "description": "rough minutes this takes today, %[4]d to %[5]d"}
               }
             }
