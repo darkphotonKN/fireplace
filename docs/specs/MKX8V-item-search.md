@@ -1,6 +1,6 @@
 # FS-MKX8V: Search a plan's items and milestones
 
-> Status: work-order · SPECIFICATION.md: client `## Checklists` "Search a plan's items and milestones" → this FS · Related ADRs: docs/adr/0014-milestones-are-a-client-reading-of-items.md · Related FS: FS-0007 (collapse), FS-0008 (paging, type filter, page jumps R16/R17), FS-0009 (drag, Move up / Move down), FS-FSFEC (milestones, progress strip R16, fit-first bounded card), FS-PGG2N (a note's card text), FS-F6AEE (duplicate)
+> Status: shipped · SPECIFICATION.md: client `## Checklists` "Search a plan's items and milestones" → this FS · Related ADRs: docs/adr/0014-milestones-are-a-client-reading-of-items.md · Related FS: FS-0007 (collapse), FS-0008 (paging, type filter, page jumps R16/R17), FS-0009 (drag, Move up / Move down), FS-FSFEC (milestones, progress strip R16, fit-first bounded card), FS-PGG2N (a note's card text), FS-F6AEE (duplicate)
 
 **Client only.** No HTTP, gRPC, database, contract, generated-client or proto change, so this
 FS carries no `## API surface` section. No new npm dependency. The client already holds every
