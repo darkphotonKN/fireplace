@@ -47,9 +47,9 @@
 ## Notes
 
 - [x] One-line notes among a plan's items → FS-none
-- [ ] Long-form notes with a short summary → FS-PGG2N
-- [ ] AI-written note summary on request → FS-PGG2N
-- [ ] Comments on a note from plan members → FS-65B3N
+- [x] Long-form notes with a short summary → FS-PGG2N
+- [x] AI-written note summary on request → FS-PGG2N
+- [x] Comments on a note from plan members → FS-65B3N
 
 ## Navigation
 
