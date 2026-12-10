@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { mockMatchMedia, mockIntersectionObserver } from '@/test/motion';
 
 // The chrome bar reuses the app's ThemeToggle; the rest renders provider-free.
@@ -9,16 +9,11 @@ vi.mock('@/context/ThemeContext', () => ({
 
 import LandingTour from './LandingTour';
 
-const TILE_NAMES = [
-  'Plan Try it',
-  'Today Try it',
-  'Review Try it',
-  'Milestones Try it',
-  'Calendar Try it',
-  'Focus mode Try it',
-  'My day Try it',
-  'Search Try it',
-  'Notes Try it',
+/** The three feature sections (R47–R49), each heading over its tiles in tab order (R50). */
+const SECTIONS = [
+  { heading: 'The whole road.', tiles: ['Plan', 'Milestones', 'Search', 'Calendar'] },
+  { heading: 'Then just today.', tiles: ['Today', 'Focus mode', 'My day'] },
+  { heading: "When the day's done.", tiles: ['Review', 'Notes'] },
 ];
 
 /**
@@ -38,19 +33,44 @@ describe('LandingTour', () => {
     mockIntersectionObserver();
   });
 
-  it('should tab from the badge through the hero CTAs and the tiles to the close CTAs', () => {
+  it('should render chrome, hero, the three feature sections and the close, in that order', () => {
     const { container } = render(<LandingTour />);
-    const [, hero, grid, close] = Array.from(container.querySelector('main')!.children) as HTMLElement[];
+    const [chrome, hero, ...rest] = Array.from(container.querySelector('main')!.children) as HTMLElement[];
+    const features = rest.slice(0, SECTIONS.length);
+    const close = rest[SECTIONS.length];
+
+    expect(rest).toHaveLength(SECTIONS.length + 1);
+    expect(within(chrome).getByRole('link', { name: 'Start your project' })).toBeInTheDocument();
+    expect(within(hero).getByRole('heading', { level: 1 })).toBeInTheDocument();
+    features.forEach((section, i) =>
+      expect(within(section).getByRole('heading', { level: 2 })).toHaveTextContent(SECTIONS[i].heading)
+    );
+    expect(within(close).getByRole('heading', { level: 2 })).toHaveTextContent(
+      "Come back tomorrow. The fire's still lit."
+    );
+    // R54: the old CTA wording is gone everywhere, the hidden (inert) chrome bar included.
+    expect(screen.getAllByText(/start your project/i)).toHaveLength(3);
+    expect(screen.queryByText(/start your plan/i)).toBeNull();
+  });
+
+  it('should tab from the badge through the hero CTAs and each section\'s tiles to the close CTAs', () => {
+    const { container } = render(<LandingTour />);
+    const [, hero, ...rest] = Array.from(container.querySelector('main')!.children) as HTMLElement[];
+    const features = rest.slice(0, SECTIONS.length);
+    const close = rest[SECTIONS.length];
 
     const expected = [
-      within(hero).getByRole('link', { name: 'New · Day plan with AI moves ↗' }),
-      within(hero).getByRole('link', { name: 'Start your plan' }),
+      within(hero).getByRole('link', { name: 'New · My day, Focus mode and Search ↗' }),
+      within(hero).getByRole('link', { name: 'Start your project' }),
       within(hero).getByRole('link', { name: 'Sign in' }),
-      ...TILE_NAMES.map((name) => within(grid).getByRole('link', { name })),
-      within(close).getByRole('link', { name: 'Start your plan' }),
+      ...SECTIONS.flatMap(({ tiles }, i) =>
+        tiles.map((label) => within(features[i]).getByRole('link', { name: `${label} Try it` }))
+      ),
+      within(close).getByRole('link', { name: 'Start your project' }),
       within(close).getByRole('link', { name: 'Sign in' }),
     ];
 
+    // Headings are never tab stops; only links and buttons are.
     const stops = tabStops(container.querySelector('main')!);
     expect(stops).toHaveLength(expected.length);
     stops.forEach((stop, i) => expect(stop).toBe(expected[i]));
