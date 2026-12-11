@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lineArrowheads } from './model/arrowhead'
 import { shapeBounds } from './model/bounds'
 import type { Box } from './model/geometry'
-import type { LineShape, Shape } from './model/shape'
+import type { BoxShape, LineShape, Shape } from './model/shape'
 import { FALLBACK_LOOK } from './canvas/fireLook'
 import { fakeCanvasContext, type FakeCanvasContext } from './test/fakeCanvasContext'
 import { fakeTextMeasurer } from './test/fakeTextMeasurer'
@@ -51,7 +51,7 @@ function fakeCanvases(encoder: Encoder) {
 /** The decoded bytes of a thumbnail's base64. */
 const decoded = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
 
-const rect = (x: number, y: number, width: number, height: number): Shape => ({
+const rect = (x: number, y: number, width: number, height: number): BoxShape => ({
   id: `r${x},${y}`,
   type: 'rectangle',
   x,
@@ -283,7 +283,22 @@ describe('makeThumbnail', () => {
       const [{ context, paperFills }] = made
       expect(paperFills[0]).toBe(FALLBACK_LOOK.paper)
       expect(context.strokeRect).not.toHaveBeenCalled()
+      expect(context.roundRect).not.toHaveBeenCalled()
       expect(context.fillText).not.toHaveBeenCalled()
     })
+  })
+
+  it('should paint rectangles with their corners, existing ones Round (FS-KP5R3 R135)', async () => {
+    const shapes: Shape[] = [rect(0, 0, 200, 100), { ...rect(300, 0, 200, 100), corners: 'sharp' }, { ...rect(600, 0, 24, 100), corners: 'rounder' }]
+    const { createCanvas, made } = fakeCanvases(() => image('image/webp', 10_000))
+
+    await makeThumbnail(shapes, { createCanvas })
+
+    const [{ context }] = made
+    expect(context.roundRect.mock.calls).toEqual([
+      [0, 0, 200, 100, 8],
+      [300, 0, 200, 100, 0],
+      [600, 0, 24, 100, 12],
+    ])
   })
 })

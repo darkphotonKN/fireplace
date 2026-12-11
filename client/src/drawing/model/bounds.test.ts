@@ -56,6 +56,11 @@ describe('shapeBounds', () => {
       want: { x: 1, y: 2, width: 3, height: 4 },
     },
     {
+      name: 'a Rounder rectangle is still its own box, corners and all (FS-KP5R3 R136)',
+      shape: { id: 'r', type: 'rectangle', x: 1, y: 2, width: 30, height: 40, ...DEFAULT_STYLE, corners: 'rounder' },
+      want: { x: 1, y: 2, width: 30, height: 40 },
+    },
+    {
       name: 'an ellipse is its own box',
       shape: { id: 'e', type: 'ellipse', x: 5, y: 6, width: 7, height: 8, ...DEFAULT_STYLE },
       want: { x: 5, y: 6, width: 7, height: 8 },

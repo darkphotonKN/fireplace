@@ -70,7 +70,7 @@ describe('watchFaces (R109)', () => {
 
     watchFaces(loader, FAMILIES, () => {})
 
-    expect(loader.load.mock.calls.map(([font]) => font).sort()).toEqual([`16px ${CAVEAT}`, `16px ${LORA}`])
+    expect(loader.load.mock.calls.map(([font]) => font).sort()).toEqual([`12px ${CAVEAT}`, `12px ${LORA}`])
   })
 
   it('should report each face that loads, once, and never one that fails or matches nothing', async () => {

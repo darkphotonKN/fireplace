@@ -80,6 +80,54 @@ describe('StylePanel', () => {
     })
   })
 
+  describe('Corners (FS-KP5R3 R131)', () => {
+    const CORNER_NAMES = ['Corners sharp', 'Corners round', 'Corners rounder']
+
+    it('should offer Sharp, Round and Rounder after Arrowheads and before the size, named, titled, marks hidden, the given choice pressed', () => {
+      render(
+        <StylePanel
+          style={{ ...NO_FONT_SIZE, fontSize: 16 }}
+          onPick={() => {}}
+          arrowheads="one"
+          onPickArrowheads={() => {}}
+          corners="round"
+          onPickCorners={() => {}}
+        />,
+      )
+
+      const groups = screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'))
+      expect(groups.indexOf('Corners')).toBe(groups.indexOf('Arrowheads') + 1)
+      expect(groups.indexOf('Font size')).toBe(groups.indexOf('Corners') + 1)
+      const buttons = within(screen.getByRole('group', { name: 'Corners' })).getAllByRole('button')
+      expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(CORNER_NAMES)
+      expect(buttons.map((b) => b.getAttribute('title'))).toEqual(['Sharp', 'Round', 'Rounder'])
+      for (const b of buttons) expect(b.firstElementChild?.getAttribute('aria-hidden')).toBe('true')
+      expect(pressedNames().filter((n) => n?.startsWith('Corners'))).toEqual(['Corners round'])
+    })
+
+    it('should press no choice when the rectangles differ (MIXED), and hide the group with no value', () => {
+      const { unmount } = render(<StylePanel style={NO_FONT_SIZE} onPick={() => {}} corners={MIXED} onPickCorners={() => {}} />)
+      expect(screen.getByRole('group', { name: 'Corners' })).toBeTruthy()
+      expect(pressedNames().filter((n) => n?.startsWith('Corners'))).toEqual([])
+      unmount()
+
+      render(<StylePanel style={NO_FONT_SIZE} onPick={() => {}} onPickCorners={() => {}} />)
+      expect(screen.queryByRole('group', { name: 'Corners' })).toBeNull()
+    })
+
+    it('should report only the corners choice clicked, and no style', () => {
+      const onPick = vi.fn()
+      const onPickCorners = vi.fn()
+      render(<StylePanel style={NO_FONT_SIZE} onPick={onPick} corners="round" onPickCorners={onPickCorners} />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Corners rounder' }))
+
+      expect(onPickCorners).toHaveBeenCalledTimes(1)
+      expect(onPickCorners).toHaveBeenCalledWith('rounder')
+      expect(onPick).not.toHaveBeenCalled()
+    })
+  })
+
   it('should mark exactly the default choices pressed for the default style', () => {
     render(<StylePanel style={NO_FONT_SIZE} onPick={() => {}} />)
 
@@ -125,11 +173,11 @@ describe('StylePanel', () => {
     expect(screen.getByRole('group', { name: 'Stroke width' })).toBeTruthy()
   })
 
-  it('should offer a Font size group S/M/L, with the current size active, when the style has a font size', () => {
+  it('should offer a Font size group S/M/L/XL, with M active on the Current style, when the style has a font size', () => {
     render(<StylePanel style={DEFAULT_CURRENT_STYLE} onPick={() => {}} />)
 
     const sizes = within(screen.getByRole('group', { name: 'Font size' })).getAllByRole('button')
-    expect(sizes.map((b) => b.getAttribute('aria-label'))).toEqual(['Font size S', 'Font size M', 'Font size L'])
+    expect(sizes.map((b) => b.getAttribute('aria-label'))).toEqual(['Font size S', 'Font size M', 'Font size L', 'Font size XL'])
     expect(pressedNames()).toEqual(['Stroke ink', 'Fill none', 'Stroke width medium', 'Font size M', 'Font Plain'])
   })
 
@@ -148,11 +196,11 @@ describe('StylePanel', () => {
   })
 
   it('should press the shown face, none when MIXED, and hide the Font group when the style has no font', () => {
-    const { unmount } = render(<StylePanel style={{ fontSize: 24, font: 'hand' }} onPick={() => {}} />)
+    const { unmount } = render(<StylePanel style={{ fontSize: 16, font: 'hand' }} onPick={() => {}} />)
     expect(pressedNames()).toEqual(['Font size M', 'Font Hand'])
     unmount()
 
-    const mixed = render(<StylePanel style={{ fontSize: 24, font: MIXED }} onPick={() => {}} />)
+    const mixed = render(<StylePanel style={{ fontSize: 16, font: MIXED }} onPick={() => {}} />)
     expect(pressedNames()).toEqual(['Font size M'])
     mixed.unmount()
 
@@ -160,7 +208,7 @@ describe('StylePanel', () => {
     expect(screen.queryByRole('group', { name: 'Font' })).toBeNull()
   })
 
-  it('should caption the size group "Text size" by default and "Label size" for labelled shapes, S/M/L titled Small/Medium/Large', () => {
+  it('should caption the size group "Text size" by default and "Label size" for labelled shapes, S/M/L/XL titled Small/Medium/Large/Extra large', () => {
     const { unmount } = render(<StylePanel style={DEFAULT_CURRENT_STYLE} onPick={() => {}} />)
     expect(screen.getByText('Text size')).toBeTruthy()
     unmount()
@@ -170,7 +218,7 @@ describe('StylePanel', () => {
     expect(screen.getByText('Label size')).toBeTruthy()
     expect(screen.queryByText('Text size')).toBeNull()
     const sizes = within(screen.getByRole('group', { name: 'Font size' })).getAllByRole('button')
-    expect(sizes.map((b) => b.getAttribute('title'))).toEqual(['Small', 'Medium', 'Large'])
+    expect(sizes.map((b) => b.getAttribute('title'))).toEqual(['Small', 'Medium', 'Large', 'Extra large'])
   })
 
   it('should hide the Font size group when the style has no font size', () => {
@@ -183,7 +231,18 @@ describe('StylePanel', () => {
     render(<StylePanel style={{ stroke: '#E07A5F', fontSize: 36 }} onPick={() => {}} />)
 
     expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual(['Stroke', 'Font size'])
-    expect(pressedNames()).toEqual(['Stroke coral', 'Font size L'])
+    expect(pressedNames()).toEqual(['Stroke coral', 'Font size XL'])
+  })
+
+  it.each([
+    [12, 'Font size S'],
+    [16, 'Font size M'],
+    [24, 'Font size L'],
+    [36, 'Font size XL'],
+  ])('should press the size whose px equals a stored %ipx (%s), so a stored 24px reads L', (fontSize, pressed) => {
+    render(<StylePanel style={{ fontSize }} onPick={() => {}} />)
+
+    expect(pressedNames()).toEqual([pressed])
   })
 
   it('should mark no size for an off-choice or MIXED font size', () => {
@@ -213,8 +272,9 @@ describe('StylePanel', () => {
 
   const clicks: { name: string; want: object }[] = [
     { name: 'Stroke ink', want: { stroke: '#2B211C' } },
-    { name: 'Font size S', want: { fontSize: 16 } },
-    { name: 'Font size L', want: { fontSize: 36 } },
+    { name: 'Font size S', want: { fontSize: 12 } },
+    { name: 'Font size L', want: { fontSize: 24 } },
+    { name: 'Font size XL', want: { fontSize: 36 } },
     { name: 'Stroke coral', want: { stroke: '#E07A5F' } },
     { name: 'Fill peach', want: { fill: '#F2A98A' } },
     { name: 'Fill none', want: { fill: null } },

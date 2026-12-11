@@ -1,4 +1,5 @@
 import type { BoxShape, BoxType, Drawing, LineShape, Shape, TextShape } from '../model/shape'
+import { isCorners, withCorners } from '../model/corners'
 import { capLabel } from '../model/label'
 import { isFont, withFont } from '../model/text'
 
@@ -23,9 +24,15 @@ function withLabel<T extends object>(fields: T, label: string | undefined): T & 
   return label === undefined ? fields : { ...fields, label }
 }
 
-/** Only a rectangle/ellipse's fields are written, in this order; Selection, Tool and any extra field never are. */
-function boxFields({ id, type, x, y, width, height, stroke, fill, strokeWidth, fontSize, label }: BoxShape): BoxShape {
-  return withLabel({ id, type, x, y, width, height, stroke, fill, strokeWidth, fontSize }, label)
+/**
+ * Only a rectangle/ellipse's fields are written, in this order; Selection, Tool and any extra field
+ * never are. A rectangle's `corners` comes after `fontSize`, only when Sharp or Rounder: Round is
+ * written as no key, so a drawing of Round rectangles serializes as before corners; an ellipse
+ * never writes one (FS-KP5R3 R134).
+ */
+function boxFields({ id, type, x, y, width, height, stroke, fill, strokeWidth, fontSize, corners, label }: BoxShape): BoxShape {
+  const fields = { id, type, x, y, width, height, stroke, fill, strokeWidth, fontSize }
+  return withLabel(type === 'rectangle' ? withCorners(fields, corners) : fields, label)
 }
 
 /**
@@ -187,11 +194,19 @@ function hasValidFont(fields: Record<string, unknown>): boolean {
   return !('font' in fields) || isFont(fields.font)
 }
 
-/** The v3 rules: the per-type rules, plus font size and label on every rectangle, ellipse and line, and a valid font. */
+/**
+ * A rectangle's `corners` is optional; when present it is `sharp`, `round` or `rounder`, and anything
+ * else makes the whole document unreadable (R134, R4). On any other type it is ignored, and dropped.
+ */
+function hasValidCorners(fields: Record<string, unknown>): boolean {
+  return fields.type !== 'rectangle' || !('corners' in fields) || isCorners(fields.corners)
+}
+
+/** The v3 rules: the per-type rules, plus font size and label on every rectangle, ellipse and line, a valid font and valid corners. */
 function isValidElement(value: unknown): value is Shape {
   if (!isValidShapeFields(value)) return false
   const fields = value as unknown as Record<string, unknown>
-  return (value.type === 'text' || hasValidSizeAndLabel(fields)) && hasValidFont(fields)
+  return (value.type === 'text' || hasValidSizeAndLabel(fields)) && hasValidFont(fields) && hasValidCorners(fields)
 }
 
 function hasUniqueIds(shapes: readonly { id: unknown }[]): boolean {

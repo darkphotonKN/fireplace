@@ -1,10 +1,11 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { NO_ARROWS, type LineShape, type Shape, type TextShape } from '../model/shape'
+import { NO_ARROWS, type BoxShape, type LineShape, type Shape, type TextShape } from '../model/shape'
 import { PLAIN_FAMILIES, textFont as faceFont, type FontFamilies } from '../model/text'
 import { applyView, paintGrid, paintGround, paintScene as paintSceneIn, type Scene } from './paint'
 import { toScreen, type View } from './view'
 import { DEFAULT_STYLE } from '../model/style'
 import { arrowheadLength } from '../model/arrowhead'
+import type { Corners } from '../model/corners'
 import { readFireLook, type FireLook } from './fireLook'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
 import { fakeGradient, rejectingInvalidColours } from '../test/fakeCanvasContext'
@@ -86,6 +87,9 @@ function recordingContext(fontBox?: { ascent: number; descent: number }, scale =
     rect(x: number, y: number, w: number, h: number) {
       calls.push(['rect', x, y, w, h])
     },
+    roundRect(x: number, y: number, w: number, h: number, radius: number) {
+      calls.push(['roundRect', x, y, w, h, radius])
+    },
     clip(...fillRule: unknown[]) {
       calls.push(['clip', ...fillRule])
     },
@@ -113,8 +117,13 @@ const BLACK = DEFAULT_STYLE.stroke
 const HALO = ['halo', '#cfd3e3', 6]
 /** `call` three times with the halo on, then once without. */
 const haloedThenCrisp = (call: unknown[]) => [[...call, HALO], [...call, HALO], [...call, HALO], call]
-/** A too-dark rectangle outline of width 2: three halo passes of the ink, then the ink. */
-const haloedRect = (x: number, y: number, w: number, h: number) => haloedThenCrisp(['strokeRect', x, y, w, h, 2, BLACK])
+/** A rectangle's one rounded path (FS-KP5R3 R135): its box and corner radius. Fill and stroke follow it. */
+const rounded = (x: number, y: number, w: number, h: number, radius: number) => [['beginPath'], ['roundRect', x, y, w, h, radius]]
+/** A too-dark rectangle outline of width 2 on its rounded path: three halo passes of the ink, then the ink. */
+const haloedRect = (x: number, y: number, w: number, h: number, radius: number) => [
+  ...rounded(x, y, w, h, radius),
+  ...haloedThenCrisp(['stroke', 2, BLACK]),
+]
 // The highlight and the Marquee are in the look's accent.
 const ACCENT = look.accent
 // The Marquee's fill is that accent at alpha 0x14 (≈ 0.08), as #rrggbbaa.
@@ -127,9 +136,9 @@ describe('paintScene', () => {
     paintScene(ctx, { measurer, look, shapes: [a, b], preview: { shape: { type: 'rectangle', box: { x: 7, y: 8, width: 9, height: 10 } }, style: DEFAULT_STYLE }, selection: [] })
 
     expect(calls).toEqual([
-      ...haloedRect(1, 2, 10, 20),
-      ...haloedRect(5, 6, 30, 40),
-      ...haloedRect(7, 8, 9, 10),
+      ...haloedRect(1, 2, 10, 20, 5),
+      ...haloedRect(5, 6, 30, 40, 8),
+      ...haloedRect(7, 8, 9, 10, 4.5),
     ])
   })
 
@@ -140,11 +149,11 @@ describe('paintScene', () => {
     paintScene(ctx, { measurer, look, shapes: [a, e, b], preview: { shape: { type: 'ellipse', box: { x: 0, y: 0, width: 8, height: 4 } }, style: DEFAULT_STYLE }, selection: [] })
 
     expect(calls).toEqual([
-      ...haloedRect(1, 2, 10, 20),
+      ...haloedRect(1, 2, 10, 20, 5),
       ['beginPath'],
       ['ellipse', 30, 50, 20, 30, 0, 0, 2 * Math.PI],
       ...haloedThenCrisp(['stroke', 2, BLACK]),
-      ...haloedRect(5, 6, 30, 40),
+      ...haloedRect(5, 6, 30, 40, 8),
       ['beginPath'],
       ['ellipse', 4, 2, 4, 2, 0, 0, 2 * Math.PI],
       ...haloedThenCrisp(['stroke', 2, BLACK]),
@@ -160,13 +169,15 @@ describe('paintScene', () => {
     paintScene(ctx, { measurer, look, shapes: [filled, ring, plain], preview: null, selection: [] })
 
     expect(calls).toEqual([
-      ['fillRect', 1, 2, 10, 20, '#ffc9c9'],
-      ['strokeRect', 1, 2, 10, 20, 3, '#E03131'],
+      ...rounded(1, 2, 10, 20, 5),
+      ['fill', '#ffc9c9'],
+      ['stroke', 3, '#E03131'],
       ['beginPath'],
       ['ellipse', 30, 50, 20, 30, 0, 0, 2 * Math.PI],
       ['fill', '#a5d8ff'],
       ['stroke', 0.5, '#1971c2'],
-      ['strokeRect', 5, 6, 30, 40, 4, '#2f9e44'],
+      ...rounded(5, 6, 30, 40, 8),
+      ['stroke', 4, '#2f9e44'],
     ])
   })
 
@@ -177,10 +188,23 @@ describe('paintScene', () => {
 
     paintScene(ctx, { measurer, look, shapes: [heavy], preview: { shape: { type: 'rectangle', box: { x: 7, y: 8, width: 9, height: 10 } }, style }, selection: [] })
 
-    expect(calls.slice(1)).toEqual([
-      ['fillRect', 7, 8, 9, 10, '#1971c2'],
-      ['strokeRect', 7, 8, 9, 10, 4, '#e03131'],
+    expect(calls.slice(3)).toEqual([
+      ...rounded(7, 8, 9, 10, 4.5),
+      ['fill', '#1971c2'],
+      ['stroke', 4, '#e03131'],
     ])
+  })
+
+  it.each<[string, Corners, number]>([
+    ['Sharp', 'sharp', 0],
+    ['Rounder', 'rounder', 20],
+  ])('should paint a %s rectangle preview with its corners (FS-KP5R3 R133)', (_, corners, radius) => {
+    const { ctx, calls } = recordingContext()
+    const style = { stroke: '#e03131', fill: null, strokeWidth: 4 }
+
+    paintScene(ctx, { measurer, look, shapes: [], preview: { shape: { type: 'rectangle', box: { x: 0, y: 0, width: 100, height: 60 }, corners }, style }, selection: [] })
+
+    expect(calls).toEqual([...rounded(0, 0, 100, 60, radius), ['stroke', 4, '#e03131']])
   })
 
   it('should paint an ellipse preview with a fill in its own style, fill before stroke', () => {
@@ -199,8 +223,10 @@ describe('paintScene', () => {
     paintScene(ctx, { measurer, look, shapes: [{ ...a, stroke: '#abcdef', strokeWidth: 3 }, { ...b, stroke: '#123456', strokeWidth: 3 }], preview: null, selection: [] })
 
     expect(calls).toEqual([
-      ['strokeRect', 1, 2, 10, 20, 3, '#abcdef'],
-      ...haloedThenCrisp(['strokeRect', 5, 6, 30, 40, 3, '#123456']),
+      ...rounded(1, 2, 10, 20, 5),
+      ['stroke', 3, '#abcdef'],
+      ...rounded(5, 6, 30, 40, 8),
+      ...haloedThenCrisp(['stroke', 3, '#123456']),
     ])
   })
 
@@ -210,7 +236,7 @@ describe('paintScene', () => {
 
       paintScene(ctx, { measurer, look, shapes: [{ ...a, stroke: '#1e1e1e', fill: '#ffffff' }], preview: null, selection: [] })
 
-      expect(calls).toEqual([['fillRect', 1, 2, 10, 20, '#ffffff'], ...haloedThenCrisp(['strokeRect', 1, 2, 10, 20, 2, '#1e1e1e'])])
+      expect(calls).toEqual([...rounded(1, 2, 10, 20, 5), ['fill', '#ffffff'], ...haloedThenCrisp(['stroke', 2, '#1e1e1e'])])
     })
 
     it('should paint a black fill as stored, once, under a haloed black outline', () => {
@@ -218,7 +244,7 @@ describe('paintScene', () => {
 
       paintScene(ctx, { measurer, look, shapes: [{ ...a, stroke: '#1e1e1e', fill: '#1e1e1e' }], preview: null, selection: [] })
 
-      expect(calls).toEqual([['fillRect', 1, 2, 10, 20, '#1e1e1e'], ...haloedThenCrisp(['strokeRect', 1, 2, 10, 20, 2, '#1e1e1e'])])
+      expect(calls).toEqual([...rounded(1, 2, 10, 20, 5), ['fill', '#1e1e1e'], ...haloedThenCrisp(['stroke', 2, '#1e1e1e'])])
     })
 
     it("should halo a black arrow's shaft and head in every pass before painting either crisp", () => {
@@ -257,7 +283,7 @@ describe('paintScene', () => {
 
       paintScene(ctx, { measurer, look, shapes: [a], preview: null, selection: [] })
 
-      expect(calls[0]).toEqual(['strokeRect', 1, 2, 10, 20, 2, BLACK, ['halo', '#cfd3e3', 12]])
+      expect(calls.slice(0, 3)).toEqual([...rounded(1, 2, 10, 20, 5), ['stroke', 2, BLACK, ['halo', '#cfd3e3', 12]]])
     })
 
     it('should turn the shadow off after a halo, so the next shape paints without one', () => {
@@ -268,7 +294,7 @@ describe('paintScene', () => {
 
       paintScene(ctx, { measurer, look, shapes: [arrow, { ...b, stroke: '#e03131' }], preview: null, selection: [] })
 
-      expect(calls[calls.length - 1]).toEqual(['strokeRect', 5, 6, 30, 40, 2, '#e03131'])
+      expect(calls.slice(-3)).toEqual([...rounded(5, 6, 30, 40, 8), ['stroke', 2, '#e03131']])
       expect(ctx.shadowBlur).toBe(0)
     })
 
@@ -281,7 +307,8 @@ describe('paintScene', () => {
         paintScene(ctx, { measurer, look, shapes: [{ ...a, stroke }, text], preview: null, selection: [] })
 
         expect(calls).toEqual([
-          ['strokeRect', 1, 2, 10, 20, 2, stroke],
+          ...rounded(1, 2, 10, 20, 5),
+          ['stroke', 2, stroke],
           ['fillText', 'hi', 0, 2.5, textFont(20), 'top', stroke],
         ])
       },
@@ -304,12 +331,12 @@ describe('paintScene', () => {
     paintScene(ctx, { measurer, look, shapes: [a], preview: null, selection: [] })
 
     expect(calls).toEqual([
-      ...haloedRect(1, 2, 10, 20),
+      ...haloedRect(1, 2, 10, 20, 5),
       ['beginPath'],
       ['ellipse', 30, 50, 20, 30, 0, 0, 2 * Math.PI],
       ...haloedThenCrisp(['stroke', 2, BLACK]),
       ['strokeRect', 6, 16, 48, 68, 1, ACCENT, [4, 4]],
-      ...haloedRect(1, 2, 10, 20),
+      ...haloedRect(1, 2, 10, 20, 5),
     ])
   })
 
@@ -349,7 +376,7 @@ describe('paintScene', () => {
       })
 
       expect(calls).toEqual([
-        ...haloedRect(1, 2, 10, 20),
+        ...haloedRect(1, 2, 10, 20, 5),
         ['strokeRect', 0, 0, 5, 5, 1, ACCENT, [4, 4]],
         ['fillRect', 10, 20, 30, 40, MARQUEE_FILL],
         ['strokeRect', 10, 20, 30, 40, 1, ACCENT],
@@ -392,7 +419,7 @@ describe('paintScene', () => {
     it('should paint the ink once, with no halo, on a paper that has none (the light paper)', () => {
       const calls = paintedIn({ ...look, paper: '#fbf7f0', halo: null })
 
-      expect(calls.slice(0, 1)).toEqual([['strokeRect', 1, 2, 10, 20, 2, BLACK]])
+      expect(calls.slice(0, 3)).toEqual([...rounded(1, 2, 10, 20, 5), ['stroke', 2, BLACK]])
     })
 
     it('should paint a look read from rgb() tokens, as a browser may report them, in colours a canvas takes', () => {
@@ -405,7 +432,7 @@ describe('paintScene', () => {
       const calls = paintedIn(reported)
 
       // The ink is too dark for that paper, so it is haloed; the Marquee fill is the accent at 0x14.
-      expect(calls[0]).toEqual(['strokeRect', 1, 2, 10, 20, 2, BLACK, ['halo', '#eadfcf', 6]])
+      expect(calls.slice(0, 3)).toEqual([...rounded(1, 2, 10, 20, 5), ['stroke', 2, BLACK, ['halo', '#eadfcf', 6]]])
       expect(calls.slice(-2, -1)).toEqual([['fillRect', 10, 20, 30, 40, '#f76f5314']])
     })
 
@@ -427,12 +454,12 @@ describe('paintScene', () => {
       paintScene(ctx, { measurer, look, shapes: [a, line(50, 60, 10, 20, { stroke: '#e03131', strokeWidth: 5 }), b], preview: null, selection: [] })
 
       expect(calls).toEqual([
-        ...haloedRect(1, 2, 10, 20),
+        ...haloedRect(1, 2, 10, 20, 5),
         ['beginPath'],
         ['moveTo', 50, 60],
         ['lineTo', 10, 20],
         ['stroke', 5, '#e03131'],
-        ...haloedRect(5, 6, 30, 40),
+        ...haloedRect(5, 6, 30, 40, 8),
       ])
     })
 
@@ -459,7 +486,7 @@ describe('paintScene', () => {
 
       paintScene(ctx, { measurer, look, shapes: [heavy], preview: { shape: { type: 'line', x1: 1, y1: 2, x2: 30, y2: 40, ...NO_ARROWS }, style: lineStyle }, selection: [] })
 
-      expect(calls.slice(1)).toEqual([['beginPath'], ['moveTo', 1, 2], ['lineTo', 30, 40], ['stroke', 4, '#1971c2']])
+      expect(calls.slice(3)).toEqual([['beginPath'], ['moveTo', 1, 2], ['lineTo', 30, 40], ['stroke', 4, '#1971c2']])
     })
 
     it('should paint nothing for a zero-length line preview (a press with no movement)', () => {
@@ -608,17 +635,48 @@ describe('paintScene', () => {
     })
 
     expect(calls).toEqual([
-      ...haloedRect(1, 2, 10, 20),
+      ...haloedRect(1, 2, 10, 20, 5),
       ['strokeRect', 0, 0, 5, 5, 1, ACCENT, [4, 4]],
       ['strokeRect', 10, 10, 6, 6, 1, ACCENT, [4, 4]],
     ])
+  })
+
+  describe('rounded boxes (FS-KP5R3 R135)', () => {
+    const big: Shape = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 200, height: 100, ...DEFAULT_STYLE, stroke: '#e03131', fill: '#ffffff' }
+    const pathOf = (shape: Shape) => {
+      const { ctx, calls } = recordingContext()
+      paintScene(ctx, { measurer, look, shapes: [shape], preview: null, selection: [] })
+      return calls
+    }
+
+    it.each<[string, Partial<BoxShape>, number]>([
+      ['Sharp on a large box', { corners: 'sharp' }, 0],
+      ['Round (no corners) on a large box', {}, 8],
+      ['Rounder on a large box', { corners: 'rounder' }, 20],
+      ['Rounder on a 24×100 box: half the shorter side', { corners: 'rounder', width: 24, height: 100 }, 12],
+    ])('should fill then stroke one rounded path: %s', (_, change, radius) => {
+      const shape = { ...big, ...change } as BoxShape
+
+      expect(pathOf(shape)).toEqual([
+        ['beginPath'],
+        ['roundRect', 0, 0, shape.width, shape.height, radius],
+        ['fill', '#ffffff'],
+        ['stroke', 2, '#e03131'],
+      ])
+    })
+
+    it("should keep the radius whatever the stroke width, and paint an ellipse's corners field as no change", () => {
+      expect(pathOf({ ...big, strokeWidth: 8 })[1]).toEqual(['roundRect', 0, 0, 200, 100, 8])
+      const ring: Shape = { ...big, type: 'ellipse' }
+      expect(pathOf({ ...ring, corners: 'rounder' } as Shape)).toEqual(pathOf(ring))
+    })
   })
 
   describe('box labels', () => {
     it('should fill the laid-out lines over the outline, in the stroke colour when it reads on the fill, clipped inside the stroke', () => {
       const { ctx, calls } = recordingContext()
       const boxed: Shape = {
-        id: 'r', type: 'rectangle', x: 0, y: 0, width: 100, height: 60, ...DEFAULT_STYLE, stroke: '#e03131', fill: '#ffffff', label: 'hello world',
+        id: 'r', type: 'rectangle', x: 0, y: 0, width: 100, height: 60, ...DEFAULT_STYLE, fontSize: 24, stroke: '#e03131', fill: '#ffffff', label: 'hello world',
       }
 
       paintScene(ctx, { measurer, look, shapes: [boxed], preview: null, selection: [] })
@@ -626,8 +684,9 @@ describe('paintScene', () => {
       // Fitted at 16px (line height 20): lines at y 10 and 30, x 30; top baseline + (20 − 16) / 2.
       const font = textFont(16)
       expect(calls).toEqual([
-        ['fillRect', 0, 0, 100, 60, '#ffffff'],
-        ['strokeRect', 0, 0, 100, 60, 2, '#e03131'],
+        ...rounded(0, 0, 100, 60, 8),
+        ['fill', '#ffffff'],
+        ['stroke', 2, '#e03131'],
         ['save'],
         ['beginPath'],
         ['rect', 1, 1, 98, 58],
@@ -640,7 +699,7 @@ describe('paintScene', () => {
 
     it("should paint a too-dark ellipse's label on its halo, inside the curve", () => {
       const { ctx, calls } = recordingContext()
-      const ring: Shape = { id: 'e', type: 'ellipse', x: 0, y: 0, width: 200, height: 100, ...DEFAULT_STYLE, label: 'hi' }
+      const ring: Shape = { id: 'e', type: 'ellipse', x: 0, y: 0, width: 200, height: 100, ...DEFAULT_STYLE, fontSize: 24, label: 'hi' }
 
       paintScene(ctx, { measurer, look, shapes: [ring], preview: null, selection: [] })
 
@@ -659,7 +718,7 @@ describe('paintScene', () => {
     describe('on a fill it does not read on', () => {
       const labelCalls = (stroke: string, fill: string | null, painted: FireLook = look) => {
         const { ctx, calls } = recordingContext()
-        const box: Shape = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 100, height: 60, ...DEFAULT_STYLE, stroke, fill, label: 'hi' }
+        const box: Shape = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 100, height: 60, ...DEFAULT_STYLE, fontSize: 24, stroke, fill, label: 'hi' }
         paintScene(ctx, { measurer, look: painted, shapes: [box], preview: null, selection: [] })
         return calls
       }
@@ -673,8 +732,8 @@ describe('paintScene', () => {
         const calls = labelCalls(stroke, fill)
 
         expect(fillTexts(calls)).toEqual([['fillText', 'hi', 38, 18, textFont(24), 'top', ink]])
-        expect(calls[0]).toEqual(['fillRect', 0, 0, 100, 60, fill])
-        expect(calls.filter(([name]) => name === 'strokeRect').every((call) => call[6] === stroke)).toBe(true)
+        expect(calls.slice(0, 3)).toEqual([...rounded(0, 0, 100, 60, 8), ['fill', fill]])
+        expect(calls.filter(([name]) => name === 'stroke').every((call) => call[2] === stroke)).toBe(true)
       })
 
       it('should keep an unfilled green Label green on the canvas', () => {
@@ -692,7 +751,7 @@ describe('paintScene', () => {
 
       paintScene(ctx, { measurer, look, shapes: [tiny], preview: null, selection: [] })
 
-      expect(calls).toEqual(haloedRect(1, 2, 10, 20))
+      expect(calls).toEqual(haloedRect(1, 2, 10, 20, 5))
     })
   })
 
@@ -823,7 +882,7 @@ describe('paintScene', () => {
       // The crisp ink of each, past the halo passes under the black rectangles.
       const isHalo = (last: unknown) => Array.isArray(last) && last[0] === 'halo'
       const crisp = calls.filter((call) => !isHalo(call[call.length - 1]))
-      expect(crisp.map(([name]) => name)).toEqual(['strokeRect', 'fillText', 'strokeRect'])
+      expect(crisp.map(([name]) => name)).toEqual(['beginPath', 'roundRect', 'stroke', 'fillText', 'beginPath', 'roundRect', 'stroke'])
     })
   })
 })
@@ -964,8 +1023,8 @@ describe('paintScene faces (FS-KP5R3 R108)', () => {
   it('should paint a text, a box Label and a line Label each in its own face from the families', () => {
     const { ctx, calls } = recordingContext()
     const text: TextShape = { id: 't', type: 'text', x: 0, y: 0, text: 'hi', fontSize: 20, width: 16, height: 25, stroke: '#e03131', font: 'hand' }
-    const box: Shape = { id: 'r', type: 'rectangle', x: 0, y: 100, width: 200, height: 60, ...DEFAULT_STYLE, label: 'box', font: 'fireplace' }
-    const line: LineShape = { id: 'l', type: 'line', x1: 0, y1: 300, x2: 200, y2: 300, ...NO_ARROWS, ...DEFAULT_STYLE, label: 'go' }
+    const box: Shape = { id: 'r', type: 'rectangle', x: 0, y: 100, width: 200, height: 60, ...DEFAULT_STYLE, fontSize: 24, label: 'box', font: 'fireplace' }
+    const line: LineShape = { id: 'l', type: 'line', x1: 0, y1: 300, x2: 200, y2: 300, ...NO_ARROWS, ...DEFAULT_STYLE, fontSize: 24, label: 'go' }
 
     paintScene(ctx, { measurer, look, families, shapes: [text, box, line], preview: null, selection: [] })
 

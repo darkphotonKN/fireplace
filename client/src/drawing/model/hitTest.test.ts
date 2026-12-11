@@ -13,6 +13,8 @@ describe('hitTest', () => {
     { name: 'rectangle interior', shapes: [rect], point: { x: 50, y: 40 }, want: 'r' },
     { name: 'rectangle right edge (inclusive)', shapes: [rect], point: { x: 110, y: 40 }, want: 'r' },
     { name: 'rectangle top-left corner (inclusive)', shapes: [rect], point: { x: 10, y: 20 }, want: 'r' },
+    // Painted rounded off, but hit as its box (FS-KP5R3 R136).
+    { name: 'the cut-off corner of a Rounder rectangle', shapes: [{ ...rect, corners: 'rounder' }], point: { x: 11, y: 21 }, want: 'r' },
     { name: 'rectangle bottom edge (inclusive)', shapes: [rect], point: { x: 50, y: 70 }, want: 'r' },
     { name: '1px beyond the rectangle right edge', shapes: [rect], point: { x: 111, y: 40 }, want: null },
     { name: '1px above the rectangle', shapes: [rect], point: { x: 50, y: 19 }, want: null },

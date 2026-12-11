@@ -16,7 +16,7 @@ describe('createShape', () => {
       stroke: '#2B211C',
       fill: null,
       strokeWidth: 2,
-      fontSize: 24,
+      fontSize: 16,
     })
   })
 
@@ -66,7 +66,7 @@ describe('createLine', () => {
         endArrow: false,
         stroke: '#2B211C',
         strokeWidth: 2,
-        fontSize: 24,
+        fontSize: 16,
       })
     })
   }
@@ -89,6 +89,6 @@ describe('createLine', () => {
 
 describe('DEFAULT_STYLE', () => {
   it('should be the ink, 2px, no fill, font size M', () => {
-    expect(DEFAULT_STYLE).toEqual({ stroke: '#2B211C', fill: null, strokeWidth: 2, fontSize: 24 })
+    expect(DEFAULT_STYLE).toEqual({ stroke: '#2B211C', fill: null, strokeWidth: 2, fontSize: 16 })
   })
 })

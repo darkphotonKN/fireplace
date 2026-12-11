@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent } from 'react'
+import { useId, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent } from 'react'
 import { cssFontFamily } from '../canvas/fonts'
 import { haloTextShadow, labelInk, type Backdrop } from '../canvas/ink'
 import { START_VIEW, toScreen, type View } from '../canvas/view'
 import type { LabelEditorLayout } from '../model/label'
 import type { Font } from '../model/text'
+import { FinishHint } from './FinishHint'
+import { isComposing, isFinishKey } from './finishKey'
 
 export interface LabelEditorProps {
   /** Where and how the text shows: the layout the finished Label will paint with. */
@@ -31,7 +33,8 @@ export interface LabelEditorProps {
  * canvas's; a pan or zoom only moves it, FS-KP5R3 R86), its lines centred and, when the layout wraps (a box, not a line), wrapped at the layout's size, in the
  * shape's ink and halo. It scrolls only when
  * the layout says so, and never shows past its box. Where it sits is the caller's: this only
- * shows and keys the text. Unlike the text overlay, Enter finishes and Escape cancels.
+ * shows and keys the text. Enter is a new line and Enter with ⌘, Ctrl, Alt or Shift finishes, as in
+ * the text overlay, but Escape cancels (FS-KP5R3 R127–R129); a hint below the box says so (R130).
  */
 export function LabelEditor({
   layout,
@@ -46,6 +49,7 @@ export function LabelEditor({
   view = START_VIEW,
 }: LabelEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
+  const hintId = useId()
 
   // Focused on open, caret at the end.
   useLayoutEffect(() => {
@@ -62,12 +66,9 @@ export function LabelEditor({
       event.stopPropagation()
       return
     }
-    // Enter and Escape that belong to an IME composition are the IME's. Safari ends a
-    // composition with isComposing already false, flagging that keydown only by keyCode 229.
-    const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
-    if (composing) return
-    // Shift+Enter is the textarea's own new line.
-    const finish = event.key === 'Enter' && !event.shiftKey ? onCommit : event.key === 'Escape' ? onCancel : null
+    // Keys that belong to an IME composition are the IME's; plain Enter is the textarea's new line.
+    if (isComposing(event.nativeEvent)) return
+    const finish = isFinishKey(event.nativeEvent) ? onCommit : event.key === 'Escape' ? onCancel : null
     if (!finish) return
     event.preventDefault()
     event.stopPropagation()
@@ -88,43 +89,48 @@ export function LabelEditor({
   const at = toScreen(view, box)
 
   return (
-    <textarea
-      ref={ref}
-      aria-label="Label"
-      value={text}
-      spellCheck={false}
-      onChange={(event) => onChange(event.target.value)}
-      onKeyDown={onKeyDown}
-      onBlur={onBlur}
-      style={{
-        position: 'absolute',
-        left: at.x,
-        top: at.y,
-        width: box.width * zoom,
-        height: box.height * zoom,
-        margin: 0,
-        padding: 0,
-        borderWidth: 0,
-        borderStyle: 'none',
-        outline: 'none',
-        background: 'transparent',
-        resize: 'none',
-        // A box Label wraps at spaces to the box's width, a too-wide word broken, as the layout wraps
-        // it; a line Label never wraps, breaking only at Shift+Enter.
-        whiteSpace: wrap ? 'pre-wrap' : 'pre',
-        overflowWrap: wrap ? 'break-word' : 'normal',
-        textAlign: 'center',
-        overflowX: 'hidden',
-        overflowY: scroll ? 'auto' : 'hidden',
-        // A scrollbar would narrow the text and wrap it differently from the painted Label.
-        scrollbarWidth: 'none',
-        // The same face, px size and line height the canvas paints the Label in.
-        fontFamily: cssFontFamily(font),
-        fontSize: fontSize * zoom,
-        lineHeight: `${lineHeight * zoom}px`,
-        color: ink.colour,
-        textShadow: haloTextShadow(ink.halo, zoom),
-      }}
-    />
+    <>
+      <textarea
+        ref={ref}
+        aria-label="Label"
+        aria-describedby={hintId}
+        value={text}
+        spellCheck={false}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={onBlur}
+        style={{
+          position: 'absolute',
+          left: at.x,
+          top: at.y,
+          width: box.width * zoom,
+          height: box.height * zoom,
+          margin: 0,
+          padding: 0,
+          borderWidth: 0,
+          borderStyle: 'none',
+          outline: 'none',
+          background: 'transparent',
+          resize: 'none',
+          // A box Label wraps at spaces to the box's width, a too-wide word broken, as the layout wraps
+          // it; a line Label never wraps, breaking only at Enter.
+          whiteSpace: wrap ? 'pre-wrap' : 'pre',
+          overflowWrap: wrap ? 'break-word' : 'normal',
+          textAlign: 'center',
+          overflowX: 'hidden',
+          overflowY: scroll ? 'auto' : 'hidden',
+          // A scrollbar would narrow the text and wrap it differently from the painted Label.
+          scrollbarWidth: 'none',
+          // The same face, px size and line height the canvas paints the Label in.
+          fontFamily: cssFontFamily(font),
+          fontSize: fontSize * zoom,
+          lineHeight: `${lineHeight * zoom}px`,
+          color: ink.colour,
+          textShadow: haloTextShadow(ink.halo, zoom),
+        }}
+      />
+      {/* Centred under the box, as its lines are. */}
+      <FinishHint id={hintId} left={at.x + (box.width * zoom) / 2} top={at.y + box.height * zoom} centred />
+    </>
   )
 }

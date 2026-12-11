@@ -66,7 +66,7 @@ describe('DrawingEditor', () => {
     const { onChange } = renderEditor([box])
 
     expect(onChange).not.toHaveBeenCalled()
-    expect(ctx.strokeRect).toHaveBeenCalledWith(360, 280, 80, 40)
+    expect(ctx.roundRect).toHaveBeenCalledWith(360, 280, 80, 40, 8)
   })
 
   it('should restyle a labelled rectangle to Fireplace and open its Label editor in that face (FS-KP5R3 R108)', () => {
@@ -192,7 +192,8 @@ describe('DrawingEditor', () => {
     const label = screen.getByRole('textbox', { name: 'Label' })
     fireEvent.change(label, { target: { value: 'Plan' } })
     expect(onChange).toHaveBeenCalledTimes(1)
-    fireEvent.keyDown(label, { key: 'Enter' })
+    // Plain Enter is a new line; ⌘↵ finishes (R127, R128).
+    fireEvent.keyDown(label, { key: 'Enter', metaKey: true })
     // Finished with focus nowhere, so it goes back to the canvas and the keys go on working.
     expect(document.activeElement).toBe(canvas)
     fireEvent.click(screen.getByRole('button', { name: 'Stroke coral' }))
@@ -230,6 +231,44 @@ describe('DrawingEditor', () => {
     fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 400, clientY: 300 })
     fireEvent.pointerUp(canvas, { ...primary, clientX: 400, clientY: 300 })
     expect(screen.queryByRole('group', { name: 'Arrowheads' })).toBeNull()
+  })
+
+  it('should start on Round, draw the next rectangle with the picked corners, show a selection\'s corners and round its rectangles in one save (FS-KP5R3 R131–R133)', () => {
+    const { onChange, canvas, last } = renderEditor([box])
+    const pressed = () =>
+      screen.queryAllByRole('button', { pressed: true }).map((b) => b.getAttribute('aria-label')).filter((n) => n?.startsWith('Corners'))
+    expect(pressed()).toEqual(['Corners round'])
+
+    // With nothing selected the pick only sets the Current corners.
+    fireEvent.click(screen.getByRole('button', { name: 'Corners sharp' }))
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+    fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 10, clientY: 20 })
+    fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 110, clientY: 70 })
+    // The preview, painted last, is Sharp.
+    expect(ctx.roundRect).toHaveBeenLastCalledWith(10, 20, 100, 50, 0)
+    fireEvent.pointerUp(canvas, { ...primary, clientX: 110, clientY: 70 })
+    const [, drawn] = last()!
+    expect(drawn).toMatchObject({ type: 'rectangle', corners: 'sharp' })
+    // The new rectangle is selected: the group reads its corners.
+    expect(pressed()).toEqual(['Corners sharp'])
+
+    // An ellipse alone hides the group.
+    fireEvent.click(screen.getByRole('button', { name: 'Ellipse' }))
+    drag(canvas, [10, 100], [110, 150])
+    const [, , oval] = last()!
+    expect(screen.queryByRole('group', { name: 'Corners' })).toBeNull()
+
+    // A Round and a Sharp rectangle (and the ellipse) press none.
+    act(() => canvas.focus())
+    fireEvent.keyDown(canvas, { key: 'a', ctrlKey: true })
+    expect(pressed()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Corners rounder' }))
+    expect(last()).toEqual([{ ...box, corners: 'rounder' }, { ...drawn, corners: 'rounder' }, oval])
+    expect(last()![2]).toBe(oval)
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(last()).toEqual([box, drawn, oval])
+    expect(onChange).toHaveBeenCalledTimes(4)
   })
 
   describe('shortcuts', () => {
@@ -379,7 +418,7 @@ describe('DrawingEditor', () => {
 
       expect(ctx.transform).toHaveBeenLastCalledWith(expect.closeTo(2), 0, 0, expect.closeTo(2), expect.closeTo(-20), expect.closeTo(-40))
       // The shape still paints at its drawing coordinates, under the view's transform.
-      expect(ctx.strokeRect).toHaveBeenLastCalledWith(360, 280, 80, 40)
+      expect(ctx.roundRect).toHaveBeenLastCalledWith(360, 280, 80, 40, 8)
       expect(onChange).not.toHaveBeenCalled()
       expect(screen.getByRole('button', { name: 'Undo' })).toHaveProperty('disabled', true)
     })
@@ -409,6 +448,60 @@ describe('DrawingEditor', () => {
       expect(screen.getByRole('textbox', { name: 'Text' })).toBe(text)
       expect(document.activeElement).toBe(text)
       expect(onChange).not.toHaveBeenCalled()
+    })
+
+    describe('double-click to type (R120–R122)', () => {
+      /** Two presses, then the dblclick, as a browser sends a double-click. */
+      function doubleClick(canvas: HTMLCanvasElement, at: [number, number]) {
+        for (let i = 0; i < 2; i++) {
+          fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: at[0], clientY: at[1] })
+          fireEvent.pointerUp(canvas, { ...primary, clientX: at[0], clientY: at[1] })
+        }
+        fireEvent.doubleClick(canvas, { button: 0, clientX: at[0], clientY: at[1] })
+      }
+
+      it('should open new text at the drawing point under the double-click at 200% after a pan, and save it once on a click away', () => {
+        const { onChange, canvas, last } = renderEditor([box])
+        ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
+        fireEvent.wheel(canvas, { deltaX: 20, deltaY: 40 })
+
+        doubleClick(canvas, [100, 60])
+        const text = screen.getByRole('textbox', { name: 'Text' }) as HTMLTextAreaElement
+        expect(parseFloat(text.style.left)).toBeCloseTo(100)
+        expect(parseFloat(text.style.top)).toBeCloseTo(60)
+        expect(screen.getByRole('button', { name: 'Select' }).getAttribute('aria-pressed')).toBe('true')
+        fireEvent.change(text, { target: { value: 'hi' } })
+        fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 300, clientY: 300 })
+
+        expect(onChange).toHaveBeenCalledTimes(1)
+        // Screen (100, 60) through scale 2 and the (-20, -40) pan.
+        expect(last()).toEqual([box, expect.objectContaining({ type: 'text', text: 'hi', x: expect.closeTo(60), y: expect.closeTo(50) })])
+        expect(screen.queryByRole('textbox', { name: 'Text' })).toBeNull()
+      })
+
+      it('should finish an open text edit on a double-click on empty space, saving it once, and open a new empty one there, Select still pressed', () => {
+        const { onChange, canvas, last } = renderEditor()
+        doubleClick(canvas, [100, 100])
+        fireEvent.change(screen.getByRole('textbox', { name: 'Text' }), { target: { value: 'a' } })
+
+        doubleClick(canvas, [400, 300])
+
+        expect(onChange).toHaveBeenCalledTimes(1)
+        expect(last()).toEqual([expect.objectContaining({ type: 'text', text: 'a' })])
+        expect((screen.getByRole('textbox', { name: 'Text' }) as HTMLTextAreaElement).value).toBe('')
+        expect(screen.getByRole('button', { name: 'Select' }).getAttribute('aria-pressed')).toBe('true')
+      })
+
+      it('should pan and open nothing on a double-click with Space held', () => {
+        const { onChange, canvas } = renderEditor([box])
+        act(() => canvas.focus())
+
+        fireEvent.keyDown(canvas, { key: ' ' })
+        doubleClick(canvas, [100, 60])
+
+        expect(screen.queryByRole('textbox', { name: 'Text' })).toBeNull()
+        expect(onChange).not.toHaveBeenCalled()
+      })
     })
 
     it('should pan with Space+drag while the editor has the keys, preventing Space and keeping the tool, never a change or an undo step', () => {
@@ -588,7 +681,7 @@ describe('DrawingEditor', () => {
 
       expect(screen.queryByRole('toolbar')).toBeNull()
       expect(screen.queryByRole('group', { name: 'Zoom' })).toBeNull()
-      expect(ctx.strokeRect).toHaveBeenCalledWith(360, 280, 80, 40)
+      expect(ctx.roundRect).toHaveBeenCalledWith(360, 280, 80, 40, 8)
       drag(canvas, [370, 290], [400, 400])
       fireEvent.doubleClick(canvas, { button: 0, clientX: 370, clientY: 290 })
       act(() => canvas.focus())

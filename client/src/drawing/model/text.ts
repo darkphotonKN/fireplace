@@ -2,8 +2,11 @@ import type { Point } from './geometry'
 import type { TextShape } from './shape'
 import type { Style } from './style'
 
-/** Font sizes S / M / L in CSS px. `fontSize` stores the px number, never the name. A tunable. */
-export const TEXT_SIZES = Object.freeze({ S: 16, M: 24, L: 36 })
+/**
+ * Font sizes Small / Medium / Large / Extra large in CSS px (FS-KP5R3 R123). `fontSize` stores the
+ * px number, never the name, so a stored size keeps its px whatever these become (R125). A tunable.
+ */
+export const TEXT_SIZES = Object.freeze({ S: 12, M: 16, L: 24, XL: 36 })
 
 /** Line height as a multiple of the font size. A tunable. */
 export const TEXT_LINE_HEIGHT = 1.25

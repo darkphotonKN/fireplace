@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Point } from '../model/geometry'
-import type { BoxType, LineShape, Shape, TextShape } from '../model/shape'
+import type { Corners } from '../model/corners'
+import type { BoxShape, BoxType, LineShape, Shape, TextShape } from '../model/shape'
 import { DEFAULT_CURRENT_STYLE, DEFAULT_STYLE, type Arrowheads, type Style } from '../model/style'
 import { buildText, newTextStyle, type Font, type TextMeasurer } from '../model/text'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
@@ -40,7 +41,7 @@ describe('initialEditorState', () => {
   it('should start on Select with no selection, no draft and an empty drawing', () => {
     expect(initialEditorState()).toEqual({
       tool: 'select', shapes: [], selectedIds: new Set(), draft: null, move: null, marquee: null, resize: null, editing: null,
-      labelEdit: null, currentStyle: DEFAULT_CURRENT_STYLE, currentArrowheads: 'one', history: EMPTY_HISTORY,
+      labelEdit: null, currentStyle: DEFAULT_CURRENT_STYLE, currentArrowheads: 'one', currentCorners: 'round', history: EMPTY_HISTORY,
     })
   })
 
@@ -1105,7 +1106,7 @@ describe('editorReducer drawing with line', () => {
       { type: 'drawEnd', point: to, shift: false, id: 'new' },
     ])
   const line = (x1: number, y1: number, x2: number, y2: number): LineShape => ({
-    id: 'new', type: 'line', x1, y1, x2, y2, startArrow: false, endArrow: false, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 24,
+    id: 'new', type: 'line', x1, y1, x2, y2, startArrow: false, endArrow: false, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 16,
   })
 
   it('should clear the Selection when Line is chosen', () => {
@@ -1227,7 +1228,7 @@ describe('editorReducer drawing with arrow', () => {
 
     expect(next.shapes).toEqual([
       existing,
-      { id: 'new', type: 'line', x1: 90, y1: 80, x2: 10, y2: 20, startArrow: false, endArrow: true, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 24 },
+      { id: 'new', type: 'line', x1: 90, y1: 80, x2: 10, y2: 20, startArrow: false, endArrow: true, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 16 },
     ])
     expect(next.tool).toBe('select')
     expect(next.selectedIds).toEqual(new Set(['new']))
@@ -1272,7 +1273,7 @@ describe.each(['line', 'arrow'] as const)('editorReducer Shift snap with %s', (t
     ])
 
     expect(next.shapes[1]).toEqual({
-      id: 'new', type: 'line', x1: 100, y1: 100, x2: 100, y2: 50, ...arrows, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 24,
+      id: 'new', type: 'line', x1: 100, y1: 100, x2: 100, y2: 50, ...arrows, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 16,
     })
     expect(next.tool).toBe('select')
   })
@@ -1504,8 +1505,8 @@ describe('editorReducer new text', () => {
       { type: 'commitText', id: 't1', measurer },
     ])
 
-    expect(next.shapes).toEqual([existing, buildText({ x: 40, y: 50 }, ' ab\ncde ', 24, DEFAULT_STYLE.stroke, 't1', measurer)])
-    expect(next.shapes[1]).toMatchObject({ text: ' ab\ncde ', width: 4 * 24 * 0.5, height: 2 * 24 * 1.25 })
+    expect(next.shapes).toEqual([existing, buildText({ x: 40, y: 50 }, ' ab\ncde ', 16, DEFAULT_STYLE.stroke, 't1', measurer)])
+    expect(next.shapes[1]).toMatchObject({ text: ' ab\ncde ', width: 4 * 16 * 0.5, height: 2 * 16 * 1.25 })
     expect(next.tool).toBe('select')
     expect(next.selectedIds).toEqual(new Set(['t1']))
     expect(next.editing).toBeNull()
@@ -1528,6 +1529,51 @@ describe('editorReducer new text', () => {
   it('should ignore commitText with no open edit', () => {
     const start = textTool()
     expect(editorReducer(start, { type: 'commitText', id: 't1', measurer })).toBe(start)
+  })
+})
+
+describe('editorReducer double-click to type (FS-KP5R3 R120–R122)', () => {
+  const measurer = fakeTextMeasurer()
+  const point = { x: 300, y: 300 }
+  const currentStyle = { ...DEFAULT_CURRENT_STYLE, stroke: '#E07A5F', fontSize: 12 }
+
+  /** Select, with the rectangle selected, a red Current style, double-clicked on empty canvas. */
+  function opened(): EditorState {
+    const start = { ...initialEditorState([existing]), currentStyle, selectedIds: new Set(['old']) }
+    return editorReducer(start, { type: 'doubleClickAt', point, measurer })
+  }
+
+  it('should open new text at the point in the Current style, clearing the Selection, tool still Select', () => {
+    const next = opened()
+
+    expect(next.editing).toEqual({ id: null, at: point, text: '', ...newTextStyle(currentStyle) })
+    expect(next.selectedIds).toEqual(new Set())
+    expect(next.tool).toBe('select')
+    expect(next.shapes).toEqual([existing])
+  })
+
+  it('should finish typed text as one undo step, selected, under Select; blank makes no step', () => {
+    const typed = run(opened(), [
+      { type: 'editText', text: 'hi' },
+      { type: 'commitText', id: 'n1', measurer },
+    ])
+    expect(typed.shapes).toEqual([existing, expect.objectContaining({ id: 'n1', type: 'text', x: 300, y: 300, text: 'hi', stroke: '#E07A5F', fontSize: 12 })])
+    expect(typed.selectedIds).toEqual(new Set(['n1']))
+    expect(typed.tool).toBe('select')
+    expect(editorReducer(typed, { type: 'undo' }).shapes).toEqual([existing])
+
+    const open = opened()
+    const blank = editorReducer(open, { type: 'commitText', id: 'n1', measurer })
+    // The same Drawing, so no autosave.
+    expect(blank.shapes).toBe(open.shapes)
+    expect(canUndo(blank.history)).toBe(false)
+    expect(blank.editing).toBeNull()
+  })
+
+  it('should leave the state as it is on an empty point under any tool but Select (R121)', () => {
+    const start = run(initialEditorState([existing]), [chooseTool('rectangle')])
+
+    expect(editorReducer(start, { type: 'doubleClickAt', point, measurer })).toBe(start)
   })
 })
 
@@ -1558,11 +1604,11 @@ describe('editorReducer text and the Current style', () => {
 
   it('should open new text at a font size picked just before', () => {
     const next = run(textTool(), [
-      { type: 'pickStyle', style: { fontSize: 16 }, id: '', measurer },
+      { type: 'pickStyle', style: { fontSize: 12 }, id: '', measurer },
       { type: 'textPress', point: { x: 200, y: 200 } },
     ])
 
-    expect(next.editing?.fontSize).toBe(16)
+    expect(next.editing?.fontSize).toBe(12)
   })
 
   it('should keep an edited text’s own stroke and fontSize, whatever the Current style', () => {
@@ -1588,7 +1634,7 @@ describe('editorReducer the Current font (FS-KP5R3 R106)', () => {
 
     const next = run(editing, [{ type: 'editText', text: 'hey' }, { type: 'commitText', id: 't1', measurer }])
 
-    expect(next.shapes).toEqual([buildText({ x: 200, y: 200 }, 'hey', 24, DEFAULT_STYLE.stroke, 't1', measurer, 'hand')])
+    expect(next.shapes).toEqual([buildText({ x: 200, y: 200 }, 'hey', 16, DEFAULT_STYLE.stroke, 't1', measurer, 'hand')])
   })
 
   it('should draw a box and a line in the Current font, Fireplace stored and Plain not', () => {
@@ -1762,11 +1808,6 @@ describe('editorReducer editing existing text', () => {
       expect(next.editing).toEqual(editT1)
       expect(next.tool).toBe('select')
       expect(next.selectedIds).toEqual(new Set())
-    })
-
-    it('should open no text edit on a double-click on empty canvas', () => {
-      const start = selected()
-      expect(editorReducer(start, { type: 'doubleClickAt', point: { x: 300, y: 300 } })).toBe(start)
     })
 
     it('should edit the Label, not the text, of a rectangle on top of a text', () => {
@@ -2090,6 +2131,16 @@ describe('editorReducer editing a Label', () => {
       expect(next.history.past).toHaveLength(start.history.past.length + 2)
     })
 
+    it('should commit, then give the now-selected rectangle the picked corners: two undo steps (R133)', () => {
+      const start = editingBox('new')
+
+      const next = editorReducer(start, { type: 'pickCorners', corners: 'sharp', ...commit })
+
+      expect(next.labelEdit).toBeNull()
+      expect(next.shapes[0]).toEqual({ ...box, label: 'new', corners: 'sharp' })
+      expect(next.history.past).toHaveLength(start.history.past.length + 2)
+    })
+
     it('should commit, then undo that commit, from the toolbar; the keys (no commit) are refused', () => {
       const start = editingBox('new')
 
@@ -2138,7 +2189,7 @@ describe('editorReducer choosing a tool mid-edit', () => {
   it('should append new text first, then leave the chosen tool active with nothing selected', () => {
     const next = editorReducer(typingNew('ab'), chooseTool('rectangle', 'n1'))
 
-    expect(next.shapes).toEqual([existing, buildText({ x: 40, y: 50 }, 'ab', 24, DEFAULT_STYLE.stroke, 'n1', measurer)])
+    expect(next.shapes).toEqual([existing, buildText({ x: 40, y: 50 }, 'ab', 16, DEFAULT_STYLE.stroke, 'n1', measurer)])
     expect(next.tool).toBe('rectangle')
     expect(next.selectedIds).toEqual(new Set())
     expect(next.editing).toBeNull()
@@ -2201,7 +2252,7 @@ describe('editorReducer the Current style', () => {
 
   it('should start as the default style', () => {
     expect(initialEditorState().currentStyle).toEqual(DEFAULT_CURRENT_STYLE)
-    expect(initialEditorState().currentStyle.fontSize).toBe(24)
+    expect(initialEditorState().currentStyle.fontSize).toBe(16)
   })
 
   const picks: { name: string; style: Partial<Style>; want: Style }[] = [
@@ -2251,12 +2302,12 @@ describe('editorReducer the Current style', () => {
     it("should make the line in the Current style's stroke, width and font size, with no label", () => {
       const next = run(initialEditorState(), [
         chooseTool(tool),
-        pickStyle({ ...picked, fontSize: 16 }),
+        pickStyle({ ...picked, fontSize: 12 }),
         { type: 'drawStart', point: { x: 10, y: 10 }, shift: false },
         { type: 'drawEnd', point: { x: 60, y: 10 }, shift: false, id: 'new' },
       ])
 
-      expect(next.shapes[0]).toMatchObject({ type: 'line', stroke: picked.stroke, strokeWidth: picked.strokeWidth, fontSize: 16 })
+      expect(next.shapes[0]).toMatchObject({ type: 'line', stroke: picked.stroke, strokeWidth: picked.strokeWidth, fontSize: 12 })
       expect(next.shapes[0]).not.toHaveProperty('fill')
       expect(next.shapes[0]).not.toHaveProperty('label')
     })
@@ -2311,7 +2362,7 @@ describe('editorReducer the Current style', () => {
       const next = editorReducer(typingNew('ab'), pickStyle({ stroke: '#e03131' }, 'n1'))
 
       expect(next.editing).toBeNull()
-      expect(next.shapes).toEqual([existing, buildText({ x: 40, y: 50 }, 'ab', 24, '#e03131', 'n1', measurer)])
+      expect(next.shapes).toEqual([existing, buildText({ x: 40, y: 50 }, 'ab', 16, '#e03131', 'n1', measurer)])
       expect(next.tool).toBe('select')
       expect(next.selectedIds).toEqual(new Set(['n1']))
       expect(next.currentStyle.stroke).toBe('#e03131')
@@ -2340,15 +2391,15 @@ describe('editorReducer the Current style', () => {
     it('should only set the Current font size for a still-empty new edit', () => {
       const start = typingNew('')
 
-      const next = editorReducer(start, pickStyle({ fontSize: 16 }, 'n1'))
+      const next = editorReducer(start, pickStyle({ fontSize: 12 }, 'n1'))
 
       expect(next.shapes).toBe(start.shapes)
-      expect(next.currentStyle.fontSize).toBe(16)
+      expect(next.currentStyle.fontSize).toBe(12)
     })
   })
 
   describe('with text selected', () => {
-    const words: TextShape = buildText({ x: 60, y: 60 }, 'hi', 24, '#1e1e1e', 'w', fakeTextMeasurer())
+    const words: TextShape = buildText({ x: 60, y: 60 }, 'hi', 16, '#1e1e1e', 'w', fakeTextMeasurer())
 
     function selectedAll(): EditorState {
       return { ...initialEditorState([existing, words]), selectedIds: new Set(['old', 'w']) }
@@ -2367,7 +2418,7 @@ describe('editorReducer the Current style', () => {
     it('should keep the same shapes on a same-size pick (no save)', () => {
       const start = selectedAll()
 
-      expect(editorReducer(start, pickStyle({ fontSize: 24 })).shapes).toBe(start.shapes)
+      expect(editorReducer(start, pickStyle({ fontSize: 16 })).shapes).toBe(start.shapes)
     })
 
     it('should resize no text mid-move', () => {
@@ -2535,8 +2586,88 @@ describe('editorReducer the Current arrowheads', () => {
     const next = editorReducer(typing, pickArrowheads('none', 'n1'))
 
     expect(next.editing).toBeNull()
-    expect(next.shapes).toEqual([buildText({ x: 40, y: 50 }, 'ab', 24, DEFAULT_STYLE.stroke, 'n1', measurer)])
+    expect(next.shapes).toEqual([buildText({ x: 40, y: 50 }, 'ab', 16, DEFAULT_STYLE.stroke, 'n1', measurer)])
     expect(next.currentArrowheads).toBe('none')
+  })
+})
+
+describe('editorReducer the Current corners (FS-KP5R3 R133)', () => {
+  const measurer = fakeTextMeasurer()
+  const sharp: BoxShape = { id: 's', type: 'rectangle', x: 0, y: 100, width: 50, height: 50, ...DEFAULT_STYLE, corners: 'sharp' }
+  const round: BoxShape = { id: 'o', type: 'rectangle', x: 100, y: 100, width: 50, height: 50, ...DEFAULT_STYLE }
+  const oval: BoxShape = { id: 'e', type: 'ellipse', x: 200, y: 100, width: 50, height: 50, ...DEFAULT_STYLE }
+  const pickCorners = (corners: Corners, id = 'unused'): EditorAction => ({ type: 'pickCorners', corners, id, measurer })
+  const drawWith = (tool: Tool, corners: Corners): EditorAction[] => [
+    pickCorners(corners),
+    chooseTool(tool),
+    { type: 'drawStart', point: { x: 10, y: 10 }, shift: false },
+    { type: 'drawMove', point: { x: 90, y: 60 }, shift: false },
+  ]
+  const release: EditorAction = { type: 'drawEnd', point: { x: 90, y: 60 }, shift: false, id: 'new' }
+
+  it.each<[Corners, Partial<BoxShape>]>([
+    ['sharp', { corners: 'sharp' }],
+    ['round', {}],
+    ['rounder', { corners: 'rounder' }],
+  ])('should draw and preview the Rectangle tool with %s, Round stored as no key', (corners, stored) => {
+    const drawing = run(initialEditorState(), drawWith('rectangle', corners))
+
+    // toStrictEqual, so a Round left as `corners: undefined` fails.
+    expect(draftPreview(drawing.draft)).toStrictEqual({ type: 'rectangle', box: { x: 10, y: 10, width: 80, height: 50 }, ...stored })
+    const [drawn] = editorReducer(drawing, release).shapes
+    expect(drawn).toMatchObject({ id: 'new', type: 'rectangle', x: 10, y: 10, width: 80, height: 50, stroke: DEFAULT_CURRENT_STYLE.stroke })
+    expect(Object.hasOwn(drawn, 'corners')).toBe('corners' in stored)
+    expect(drawn).toMatchObject(stored)
+  })
+
+  it('should draw an ellipse with no corners whatever the Current corners', () => {
+    const drawn = run(initialEditorState(), [...drawWith('ellipse', 'sharp'), release])
+
+    expect(drawn.shapes[0]).not.toHaveProperty('corners')
+  })
+
+  it('should keep the corners a rectangle started with when a pick comes mid-draw, changing only the Current corners', () => {
+    const drawing = run(initialEditorState(), drawWith('rectangle', 'sharp'))
+
+    const picked = editorReducer(drawing, pickCorners('rounder'))
+
+    expect(picked.currentCorners).toBe('rounder')
+    expect(draftPreview(picked.draft)).toMatchObject({ corners: 'sharp' })
+    expect(editorReducer(picked, release).shapes[0]).toMatchObject({ corners: 'sharp' })
+  })
+
+  it('should give the selected rectangles the corners in one undo step, leaving the ellipse, and become the Current corners', () => {
+    const start: EditorState = { ...initialEditorState([sharp, oval, round]), selectedIds: new Set(['s', 'e', 'o']) }
+
+    const next = editorReducer(start, pickCorners('rounder'))
+
+    expect(next.shapes).toEqual([{ ...sharp, corners: 'rounder' }, oval, { ...round, corners: 'rounder' }])
+    expect(next.shapes[1]).toBe(oval)
+    expect(next.selectedIds).toBe(start.selectedIds)
+    expect(next.currentCorners).toBe('rounder')
+    const undone = editorReducer(next, { type: 'undo' })
+    expect(undone.shapes).toEqual(start.shapes)
+    expect(canUndo(undone.history)).toBe(false)
+  })
+
+  it('should keep the same shapes, recording no step, when the pick changes no rectangle', () => {
+    const start: EditorState = { ...initialEditorState([round, oval]), selectedIds: new Set(['o', 'e']), currentCorners: 'sharp' }
+
+    const next = editorReducer(start, pickCorners('round'))
+
+    expect(next.shapes).toBe(start.shapes)
+    expect(canUndo(next.history)).toBe(false)
+    expect(next.currentCorners).toBe('round')
+  })
+
+  it('should commit an open text edit first, as every pick does', () => {
+    const typing = run(initialEditorState(), [chooseTool('text'), { type: 'textPress', point: { x: 40, y: 50 } }, { type: 'editText', text: 'ab' }])
+
+    const next = editorReducer(typing, pickCorners('sharp', 'n1'))
+
+    expect(next.editing).toBeNull()
+    expect(next.shapes).toEqual([buildText({ x: 40, y: 50 }, 'ab', 16, DEFAULT_STYLE.stroke, 'n1', measurer)])
+    expect(next.currentCorners).toBe('sharp')
   })
 })
 
@@ -2577,6 +2708,7 @@ describe('editorReducer undo', () => {
     { name: 'a restyle', start: () => withSelection('a'), actions: [pick({ stroke: '#e03131' })] },
     { name: 'a multi-shape restyle', start: () => withSelection('a', 'b'), actions: [pick({ strokeWidth: 4 })] },
     { name: 'a font-size pick on an unlabelled box', start: () => withSelection('a'), actions: [pick({ fontSize: 36 })] },
+    { name: 'an XL pick on a text, re-measured', start: () => withSelection('t'), actions: [pick({ fontSize: 36 })] },
     { name: 'a new-text commit', start: loaded, actions: editTextAt({ x: 600, y: 20 }, 'new') },
     { name: 'an edited-text commit', start: loaded, actions: editTextAt(onText, 'changed') },
     { name: 'a blank-text deletion', start: loaded, actions: editTextAt(onText, '   ') },

@@ -204,7 +204,7 @@ describe('parseDrawing', () => {
         [`an ellipse with ${name}`, doc({ ...ellipse, ...fields })],
         [`a line with ${name}`, doc({ ...line, ...fields })],
       ]),
-      ['a non-finite box fontSize', doc(bottom).replace('"fontSize":24', '"fontSize":1e999')],
+      ['a non-finite box fontSize', doc(bottom).replace(`"fontSize":${bottom.fontSize}`, '"fontSize":1e999')],
       ['a non-finite line fontSize', doc(line).replace('"fontSize":24', '"fontSize":-1e999')],
       ['one bad label among valid labelled shapes', doc({ ...bottom, label: 'ok' }, { ...line, label: '' }, top)],
     ])('should report %s as unreadable as a whole', (_, raw) => {
@@ -499,5 +499,55 @@ describe('a font on a shape (FS-KP5R3 R105)', () => {
 
   it.each([['comic'], [''], [null], [3], ['Hand']])('should make the whole document unreadable for a font of %j', (font) => {
     expect(parseDrawing(stored(font))).toEqual({ kind: 'unreadable' })
+  })
+})
+
+describe("a rectangle's corners (FS-KP5R3 R134)", () => {
+  const stored = (shapes: object[]) => JSON.stringify({ version: 3, shapes })
+
+  it('should write a drawing of Round rectangles, existing ones included, with no corners key: the same string as before', () => {
+    const existing = stored([bottom, ellipse])
+
+    const parsed = parseDrawing(existing)
+
+    if (parsed.kind !== 'ok') throw new Error('expected ok')
+    expect(parsed.shapes[0]).not.toHaveProperty('corners')
+    expect(serializeDrawing(parsed.shapes)).toBe(existing)
+    expect(serializeDrawing([{ ...bottom, corners: 'round' }, ellipse])).toBe(existing)
+  })
+
+  it('should write Sharp and Rounder after fontSize and before label, and read each back the same', () => {
+    const sharp: BoxShape = { ...bottom, corners: 'sharp' }
+    const rounder: BoxShape = { ...bottom, id: 'c', corners: 'rounder', label: 'Plan' }
+
+    const raw = serializeDrawing([sharp, rounder])
+
+    expect(Object.keys(JSON.parse(raw).shapes[1])).toEqual([
+      'id', 'type', 'x', 'y', 'width', 'height', 'stroke', 'fill', 'strokeWidth', 'fontSize', 'corners', 'label',
+    ])
+    expect(raw).toContain('"corners":"sharp"')
+    expect(raw).toContain('"corners":"rounder"')
+    expect(parseDrawing(raw)).toEqual({ kind: 'ok', shapes: [sharp, rounder] })
+  })
+
+  it('should read "round" on a rectangle as Round and write it without the key', () => {
+    const parsed = parseDrawing(stored([{ ...bottom, corners: 'round' }]))
+
+    expect(parsed).toEqual({ kind: 'ok', shapes: [bottom] })
+  })
+
+  it.each([['oval'], ['Sharp'], [''], [null], [8]])('should make the whole document unreadable for a rectangle corners of %j', (corners) => {
+    expect(parseDrawing(stored([ellipse, { ...bottom, corners }]))).toEqual({ kind: 'unreadable' })
+  })
+
+  it('should ignore corners on an ellipse, a line and a text, even an unknown value, so the next save omits them', () => {
+    const parsed = parseDrawing(stored([
+      { ...ellipse, corners: 'sharp' },
+      { ...line, corners: 'rounder' },
+      { ...text, corners: 'oval' },
+    ]))
+
+    expect(parsed).toEqual({ kind: 'ok', shapes: [ellipse, line, text] })
+    expect(serializeDrawing([{ ...ellipse, corners: 'sharp' }])).toBe(serializeDrawing([ellipse]))
   })
 })
