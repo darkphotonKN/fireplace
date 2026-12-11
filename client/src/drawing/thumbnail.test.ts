@@ -253,11 +253,32 @@ describe('makeThumbnail', () => {
 
       const [{ context, paperFills }] = made
       const glow = context.createLinearGradient.mock.results[0].value
-      expect(paperFills.slice(0, 2)).toEqual(['#f5eee1', glow])
+      expect(paperFills.slice(0, 2)).toEqual(['#fbf8f3', glow])
       expect(glow.addColorStop.mock.calls[0]).toEqual([0, '#ec9b5f14'])
       // One fill of the stored ink and no halo pass under it: the dark theme would halo it.
       expect(context.fillText.mock.results.map((result) => result.value)).toEqual(['#2B211C'])
       expect(context.stroke.mock.results.map((result) => result.value)).toEqual(['#2B211C'])
+    })
+
+    // FS-KP5R3 R162: the chosen paper is the editor's; a thumbnail is always light Warm.
+    it.each([
+      ['Midnight in dark', 'dark', 'midnight'],
+      ['Stone in light', 'light', 'stone'],
+    ])('should paint the light Warm paper under its glow when made on %s', async (_, theme, paper) => {
+      document.documentElement.classList.toggle('dark', theme === 'dark')
+      window.localStorage.setItem(`drawingPaper:${theme}:u1`, paper)
+      window.localStorage.setItem(`drawingPaper:${theme}`, paper)
+      const { createCanvas, made } = fakeCanvases(() => image('image/webp', 10_000))
+      try {
+        await makeThumbnail([rect(0, 0, 60, 60)], { createCanvas })
+      } finally {
+        window.localStorage.clear()
+      }
+
+      const [{ context, paperFills }] = made
+      const glow = context.createLinearGradient.mock.results[0].value
+      expect(paperFills.slice(0, 2)).toEqual(['#fbf8f3', glow])
+      expect(glow.addColorStop.mock.calls[0]).toEqual([0, '#ec9b5f14'])
     })
 
     it('should paint the dot grid through its own fit, so a far-flung drawing gets spaced-out dots 1 frame px wide', async () => {
@@ -303,5 +324,24 @@ describe('makeThumbnail', () => {
       [300, 0, 200, 100, 0],
       [600, 0, 24, 100, 12],
     ])
+  })
+})
+
+describe('makeThumbnail of a bound arrow (FS-KP5R3 R173)', () => {
+  it('should paint the arrow trimmed at its box, through the same painter', async () => {
+    const box = { ...rect(0, 0, 100, 100), id: 'box' }
+    const arrow = line(50, 50, 300, 50, { endArrow: true, startBind: 'box' })
+    const { createCanvas, made } = fakeCanvases(() => image('image/webp', 10_000))
+
+    await makeThumbnail([box, arrow], { createCanvas })
+
+    const [{ context }] = made
+    // The shaft (the move just before the first line drawn) starts on the box's outline grown by
+    // half its 2 px stroke, not at its centre; the grid's dots move too, so they are skipped.
+    const firstLine = context.lineTo.mock.invocationCallOrder[0]
+    const shaftStart = context.moveTo.mock.invocationCallOrder.filter((order) => order < firstLine).length - 1
+    const [x, y] = context.moveTo.mock.calls[shaftStart]
+    expect(x).toBeCloseTo(101, 6)
+    expect(y).toBeCloseTo(50, 6)
   })
 })

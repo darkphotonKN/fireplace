@@ -607,6 +607,9 @@ describe('CanvasSurface view', () => {
     fireEvent.pointerDown(canvas, { ...middle, buttons: 4, clientX: 300, clientY: 200 })
     fireEvent.pointerMove(canvas, { ...middle, buttons: 4, clientX: 320, clientY: 200 })
     expect(canvas.style.cursor).toBe('default')
+    // Nor does it handle the right button: the browser's menu still opens.
+    expect(fireEvent.mouseDown(canvas, { button: 2 })).toBe(true)
+    expect(fireEvent.contextMenu(canvas, { button: 2 })).toBe(true)
   })
 
   const middle = { pointerId: 1, button: 1, isPrimary: true, pointerType: 'mouse' }
@@ -655,15 +658,133 @@ describe('CanvasSurface view', () => {
     expect(dispatch).not.toHaveBeenCalled()
   })
 
-  it('should pan on a middle press while an edit is open, leaving the edit open', () => {
+  const right = { pointerId: 1, button: 2, isPrimary: true, pointerType: 'mouse' }
+
+  describe('a right-button drag', () => {
+    it.each(['select', 'rectangle', 'line', 'arrow', 'text'] as const)(
+      'should pan under %s as a middle drag does, under a grabbing cursor, and dispatch nothing',
+      (tool) => {
+        const { canvas, dispatch, views, show } = setup(tool)
+
+        const notPrevented = fireEvent.mouseDown(canvas, { button: 2 })
+        fireEvent.pointerDown(canvas, { ...right, buttons: 2, clientX: 300, clientY: 200 })
+        fireEvent.pointerMove(canvas, { ...right, buttons: 2, clientX: 320, clientY: 240 })
+        show(views[views.length - 1])
+        const dragging = canvas.style.cursor
+        fireEvent.pointerUp(canvas, { ...right, buttons: 0, clientX: 320, clientY: 240 })
+        fireEvent.pointerMove(canvas, { ...right, button: -1, buttons: 0, clientX: 400, clientY: 400 })
+
+        expect(notPrevented).toBe(false)
+        expect(views.slice(1)).toEqual([{ x: -110, y: 30, zoom: 2 }])
+        expect(dragging).toBe('grabbing')
+        expect(dispatch).not.toHaveBeenCalled()
+      },
+    )
+
+    it('should keep panning a right-drag pressed with Space held once Space is released: Space ends only its own pan', () => {
+      const { canvas, dispatch, views, hold } = setup('rectangle')
+
+      hold(true)
+      fireEvent.pointerDown(canvas, { ...right, buttons: 2, clientX: 300, clientY: 200 })
+      hold(false)
+      fireEvent.pointerMove(canvas, { ...right, buttons: 2, clientX: 320, clientY: 240 })
+
+      expect(views.slice(1)).toEqual([{ x: -110, y: 30, zoom: 2 }])
+      expect(canvas.style.cursor).toBe('grabbing')
+      expect(dispatch).not.toHaveBeenCalled()
+    })
+
+    it('should end a pan whose release was lost when its pointer presses again with its button up, taking that press afresh', () => {
+      const { canvas, dispatch, views } = setup('rectangle')
+      fireEvent.pointerDown(canvas, { ...right, buttons: 2, clientX: 300, clientY: 200 })
+      fireEvent.pointerMove(canvas, { ...right, buttons: 2, clientX: 310, clientY: 200 })
+
+      // The right release never arrived; the same mouse now presses the left alone.
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 320, clientY: 220 })
+
+      expect(views.slice(1)).toEqual([{ x: -105, y: 50, zoom: 2 }])
+      expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual(['drawStart', 'drawMove'])
+      expect(canvas.style.cursor).toBe('crosshair')
+    })
+
+    it('should do nothing on a press without movement, and open no context menu, nor from the menu key', () => {
+      const { canvas, dispatch, views } = setup('rectangle')
+
+      fireEvent.mouseDown(canvas, { button: 2 })
+      fireEvent.pointerDown(canvas, { ...right, buttons: 2, clientX: 300, clientY: 200 })
+      fireEvent.pointerUp(canvas, { ...right, buttons: 0, clientX: 300, clientY: 200 })
+      const onRelease = fireEvent.contextMenu(canvas, { button: 2, clientX: 300, clientY: 200 })
+      const fromKey = fireEvent.contextMenu(canvas, { button: 0 })
+
+      expect([onRelease, fromKey]).toEqual([false, false])
+      expect(views).toHaveLength(1)
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(canvas.style.cursor).toBe('crosshair')
+    })
+  })
+
+  it.each([
+    ['middle', { ...middle, buttons: 4 }],
+    ['right', { ...right, buttons: 2 }],
+  ])('should pan on a %s press while an edit is open, leaving the edit open and focused', (_, button) => {
     const onFinishEdit = vi.fn()
     const { canvas, views } = setup('select', { onFinishEdit })
 
-    fireEvent.pointerDown(canvas, { ...middle, buttons: 4, clientX: 300, clientY: 200 })
-    fireEvent.pointerMove(canvas, { ...middle, buttons: 4, clientX: 290, clientY: 200 })
+    // Its mousedown default prevented, focus stays in the editor.
+    const notPrevented = fireEvent.mouseDown(canvas, { button: button.button })
+    fireEvent.pointerDown(canvas, { ...button, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(canvas, { ...button, clientX: 290, clientY: 200 })
 
+    expect(notPrevented).toBe(false)
     expect(onFinishEdit).not.toHaveBeenCalled()
     expect(views.slice(1)).toEqual([{ x: -95, y: 50, zoom: 2 }])
+  })
+
+  describe('one button at a time', () => {
+    it('should ignore a left press mid right-drag, the pan following the pointer until the right is released', () => {
+      const { canvas, dispatch, views } = setup('rectangle')
+
+      fireEvent.pointerDown(canvas, { ...right, buttons: 2, clientX: 300, clientY: 200 })
+      // A chorded press arrives as a move; a press reported as a pointerdown is ignored too.
+      fireEvent.pointerMove(canvas, { ...right, button: 0, buttons: 3, clientX: 310, clientY: 200 })
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 3, clientX: 310, clientY: 200 })
+      fireEvent.pointerMove(canvas, { ...right, button: -1, buttons: 3, clientX: 320, clientY: 200 })
+      fireEvent.pointerMove(canvas, { ...right, button: 0, buttons: 2, clientX: 330, clientY: 200 })
+      fireEvent.pointerUp(canvas, { ...right, buttons: 0, clientX: 330, clientY: 200 })
+      fireEvent.pointerMove(canvas, { ...right, button: -1, buttons: 0, clientX: 400, clientY: 200 })
+
+      expect(views.slice(1)).toEqual([
+        { x: -105, y: 50, zoom: 2 },
+        { x: -110, y: 50, zoom: 2 },
+        { x: -115, y: 50, zoom: 2 },
+      ])
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(canvas.style.cursor).toBe('crosshair')
+    })
+
+    it.each([
+      ['a draw', 'rectangle', 'drawMove', { type: 'drawEnd', point: { x: 60, y: 160 }, shift: false, id: 'id-1' }],
+      ['a Select gesture (move, resize or Marquee)', 'select', 'moveUpdate', { type: 'moveEnd', point: { x: 60, y: 160 }, shift: false }],
+    ] as const)(
+      'should ignore a right press during %s, ending it where the left is released with the right still held',
+      (_, tool, follow, end) => {
+        const { canvas, dispatch, views } = setup(tool)
+
+        fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+        const notPrevented = fireEvent.mouseDown(canvas, { button: 2 })
+        fireEvent.pointerMove(canvas, { ...primary, button: 2, buttons: 3, clientX: 310, clientY: 200 })
+        const menu = fireEvent.contextMenu(canvas, { button: 2, clientX: 310, clientY: 200 })
+        fireEvent.pointerMove(canvas, { ...primary, button: 0, buttons: 2, clientX: 320, clientY: 220 })
+        fireEvent.pointerMove(canvas, { ...primary, button: -1, buttons: 2, clientX: 400, clientY: 300 })
+        fireEvent.pointerUp(canvas, { ...primary, button: 2, buttons: 0, clientX: 400, clientY: 300 })
+
+        expect([notPrevented, menu]).toEqual([false, false])
+        expect(views).toHaveLength(1)
+        expect(dispatch.mock.calls.map(([action]) => action.type).slice(1)).toEqual([follow, end.type])
+        expect(dispatch).toHaveBeenLastCalledWith(end)
+      },
+    )
   })
 
   /** Safari's trackpad pinch: a non-standard event, its `scale` relative to the gesture's start. */

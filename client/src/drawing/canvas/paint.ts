@@ -1,10 +1,12 @@
-import { curveShaft, lineArrowheads, lineShaft, type Arrowhead } from '../model/arrowhead'
+import { curveShaft, lineArrowheads, lineShaft, pieceArrowheads, pieceShaft, type Arrowhead } from '../model/arrowhead'
+import { boxCentre, trimmedPiece } from '../model/bind'
 import { cornerRadius, type Corners } from '../model/corners'
 import { isBent, type CurvePiece } from '../model/curve'
 import type { Box, Point } from '../model/geometry'
 import { HANDLE_SIZE } from '../model/resize'
 import { finishedLabel, layoutBoxLabel, layoutLineLabel, type BoxLabelLayout } from '../model/label'
-import type { BoxShape, BoxType, Drawing, LineShape, ShapePreview, TextShape } from '../model/shape'
+import type { Segment } from '../model/bounds'
+import type { ArrowFlags, BoxShape, BoxType, Drawing, LineShape, ShapePreview, TextShape } from '../model/shape'
 import type { Style } from '../model/style'
 import { fontOf, textFont, textLineHeight, textLines, type Font, type FontFamilies, type TextMeasurer } from '../model/text'
 import type { Size } from './canvasSize'
@@ -32,6 +34,11 @@ export interface Scene {
   selection: readonly Box[]
   /** The Marquee rectangle while one is dragged; absent or null means none. */
   marquee?: Box | null
+  /**
+   * The box a line end being placed snaps to (FS-KP5R3 R175), outlined in the accent; absent or
+   * null means none. Never in a thumbnail.
+   */
+  snap?: BoxShape | null
   /** The centres of the lone selected shape's handles; absent means none. */
   handles?: readonly Point[]
   /** Lays out box Labels: the same measurer the Label editor fits them with. */
@@ -59,6 +66,11 @@ export interface Scene {
 // Selection highlight: dashed, in the fire look's accent. Screen px, as is the Marquee's outline.
 const SELECTION_WIDTH = 1
 const SELECTION_DASH = [4, 4]
+
+// The snap outline (R175): solid, in the accent, this wide and this far outside the box's outline,
+// in screen px at every zoom. Tunables.
+const SNAP_WIDTH = 2
+const SNAP_GAP = 4
 
 // Marquee: a thin solid accent outline over a light translucent accent fill.
 const MARQUEE_WIDTH = 1
@@ -96,11 +108,14 @@ function scaledAlpha(lookColour: string, share: number): string {
  * The paper colour and the ember glow over the whole canvas (R111, R113, R114). These stay fixed to
  * the view (R87, R115): they paint in screen space and never move with a pan or zoom. The glow is one vertical linear gradient, the
  * same in every column: the token's alpha at the bottom edge, `GLOW_TOP_SHARE` of it at the top, in
- * the glow's own colour throughout, so it never passes through grey and has no hot spot.
+ * the glow's own colour throughout, so it never passes through grey and has no hot spot. A look with
+ * no glow paints the paper alone.
  */
 export function paintGround(ctx: CanvasRenderingContext2D, { width, height }: Size, look: FireLook): void {
   ctx.fillStyle = look.paper
   ctx.fillRect(0, 0, width, height)
+  // A flat paper (every chosen paper but Warm, R157) has no glow.
+  if (look.glow === null) return
 
   const glow = ctx.createLinearGradient(0, height, 0, 0)
   glow.addColorStop(0, look.glow)
@@ -146,7 +161,8 @@ export function paintGrid(ctx: CanvasRenderingContext2D, area: Box, zoom: number
  * Paints the scene onto a context already scaled to CSS pixels and cleared.
  * Canvas code only paints: shapes in list order, newest on top, each in its
  * own style as stored, then the preview in its style; then the selection
- * boxes, then the Marquee, on top. Ink (strokes, arrowheads, text) and fills paint as stored, but
+ * boxes, then the Marquee, on top. A line with a bound end paints trimmed at its box (R173), and
+ * the snap target's outline paints over the shapes, under the highlight (R175). Ink (strokes, arrowheads, text) and fills paint as stored, but
  * the ink itself paints in the look's painted ink (FS-KP5R3 R137); a painted ink too dark for the
  * paper sits on the look's halo, where the paper has one.
  */
@@ -155,7 +171,7 @@ export function paintScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   for (const shape of scene.shapes) {
     if (shape.type === 'line') {
       const typed = scene.labelEdit?.id === shape.id ? scene.labelEdit.text : undefined
-      paintLabelledLine(ctx, shape, scene.measurer, families, look, typed)
+      paintLabelledLine(ctx, shape, scene.shapes, scene.measurer, families, look, typed)
     }
     else if (shape.type === 'text') paintText(ctx, shape, families, look)
     else {
@@ -163,7 +179,8 @@ export function paintScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
       paintBoxLabel(ctx, shape, scene.measurer, families, look)
     }
   }
-  if (scene.preview) paintPreview(ctx, scene.preview, look)
+  if (scene.preview) paintPreview(ctx, scene.preview, scene.shapes, look)
+  if (scene.snap) paintSnapOutline(ctx, scene.snap, look.accent, zoom)
   if (scene.selection.length > 0) strokeSelection(ctx, scene.selection, look.accent, zoom)
   if (scene.handles && scene.handles.length > 0) paintHandles(ctx, scene.handles, look, zoom)
   if (scene.marquee) paintMarquee(ctx, scene.marquee, look.accent, zoom)
@@ -188,8 +205,27 @@ function paintHandles(ctx: CanvasRenderingContext2D, handles: readonly Point[], 
 /** A handle's outline width, in screen px. A tunable. */
 const HANDLE_LINE_WIDTH = 1.5
 
-function paintPreview(ctx: CanvasRenderingContext2D, { shape, style }: StyledPreview, backdrop: Backdrop): void {
-  if (shape.type === 'line') paintLine(ctx, shape, style, backdrop)
+/**
+ * The snap target's outline (R175): `SNAP_GAP` screen px outside its box's outline, a rectangle's
+ * rectangle or an ellipse's ellipse, solid, `SNAP_WIDTH` screen px wide, in the accent.
+ */
+function paintSnapOutline(ctx: CanvasRenderingContext2D, box: BoxShape, accent: string, zoom: number): void {
+  const gap = SNAP_GAP / zoom
+  ctx.lineWidth = SNAP_WIDTH / zoom
+  ctx.strokeStyle = accent
+  if (box.type === 'rectangle') {
+    ctx.strokeRect(box.x - gap, box.y - gap, box.width + 2 * gap, box.height + 2 * gap)
+    return
+  }
+  const { x, y } = boxCentre(box)
+  ctx.beginPath()
+  ctx.ellipse(x, y, box.width / 2 + gap, box.height / 2 + gap, 0, 0, 2 * Math.PI)
+  ctx.stroke()
+}
+
+/** The preview, a line trimmed at the boxes in `shapes` its ends are bound to (R171, R173). */
+function paintPreview(ctx: CanvasRenderingContext2D, { shape, style }: StyledPreview, shapes: Drawing, backdrop: Backdrop): void {
+  if (shape.type === 'line') paintLine(ctx, shape, style, backdrop, trimmedPiece(shape, shapes))
   // A rectangle's draft paints with the corners it will be drawn with (FS-KP5R3 R133).
   else paintShape(ctx, shape.type, { ...shape.box, corners: shape.corners }, style, backdrop)
 }
@@ -242,18 +278,22 @@ function strokeInk(ctx: CanvasRenderingContext2D, ink: string, width: number, ba
  * A stroke from start to end, the curve when bent, stopping at the base of each arrowhead, then a
  * filled triangle in the stroke colour at each flagged end, along the curve's tangent there when
  * bent (FS-KP5R3 R102). A zero-length line paints nothing. A too-dark line paints every halo pass of shaft and heads before its crisp ink,
- * so no halo lightens the ink.
+ * so no halo lightens the ink. Given its `piece`, the part a bound end leaves showing (R173), it
+ * paints that piece the same way: heads at its ends along its tangent, the shaft between their bases.
  */
 function paintLine(
   ctx: CanvasRenderingContext2D,
   line: LineGeometry,
   { stroke, strokeWidth }: Readonly<Pick<LineShape, 'stroke' | 'strokeWidth'>>,
   backdrop: Backdrop,
+  piece: CurvePiece | null = null,
 ): void {
   const bent = isBent(line)
-  const curve = bent ? curveShaft({ ...line, strokeWidth }) : null
-  const shaft = bent ? null : lineShaft({ ...line, strokeWidth })
-  const heads = lineArrowheads({ ...line, strokeWidth })
+  const { curve, shaft, heads } = piece ? pieceParts(piece, bent, line, strokeWidth) : {
+    curve: bent ? curveShaft({ ...line, strokeWidth }) : null,
+    shaft: bent ? null : lineShaft({ ...line, strokeWidth }),
+    heads: lineArrowheads({ ...line, strokeWidth }),
+  }
   const { colour, halo } = paintedInk(stroke, backdrop)
   ctx.lineWidth = strokeWidth
   ctx.strokeStyle = colour
@@ -273,6 +313,21 @@ function paintLine(
       ctx.fill()
     }
   })
+}
+
+/** What a line paints: a bent shaft, or a straight one, and its heads. */
+interface LineParts {
+  curve: CurvePiece | null
+  shaft: Segment | null
+  heads: Arrowhead[]
+}
+
+/** The parts of a trimmed line's painted `piece` (R173): a straight line's piece is straight, so its shaft is a segment. */
+function pieceParts(piece: CurvePiece, bent: boolean, arrows: Readonly<ArrowFlags>, strokeWidth: number): LineParts {
+  const along = pieceShaft(piece, arrows, strokeWidth)
+  const heads = pieceArrowheads(piece, arrows, strokeWidth)
+  if (bent || !along) return { curve: along, shaft: null, heads }
+  return { curve: null, shaft: { x1: along.start.x, y1: along.start.y, x2: along.end.x, y2: along.end.y }, heads }
 }
 
 /** A piece of a bent line's curve: its shaft between the heads' bases (FS-KP5R3 R102). */
@@ -386,14 +441,17 @@ const LINE_CLIP_EXTENT = 1e6
 function paintLabelledLine(
   ctx: CanvasRenderingContext2D,
   line: LineShape,
+  shapes: Drawing,
   measurer: TextMeasurer,
   families: FontFamilies,
   backdrop: Backdrop,
   typed?: string,
 ): void {
   const label = typed === undefined ? line.label : finishedLabel(typed)
+  // Its Label stays at the stored curve's middle (R174); only the stroke and heads are trimmed.
+  const piece = trimmedPiece(line, shapes)
   if (label === undefined) {
-    paintLine(ctx, line, line, backdrop)
+    paintLine(ctx, line, line, backdrop, piece)
     return
   }
   const layout = layoutLineLabel(label, line, measurer)
@@ -403,7 +461,7 @@ function paintLabelledLine(
   ctx.rect(-LINE_CLIP_EXTENT, -LINE_CLIP_EXTENT, 2 * LINE_CLIP_EXTENT, 2 * LINE_CLIP_EXTENT)
   ctx.rect(x, y, width, height)
   ctx.clip('evenodd')
-  paintLine(ctx, line, line, backdrop)
+  paintLine(ctx, line, line, backdrop, piece)
   ctx.restore()
   // A line has no fill: its Label's backdrop is the canvas.
   if (typed === undefined) fillLabel(ctx, layout, textFace(line, families), labelInk(line.stroke, null, backdrop))

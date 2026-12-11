@@ -2332,3 +2332,513 @@ below. The keys and how an edit finishes (R127–R129) are unchanged.
 - A setting to turn the hint off or always show it.
 - Changing the finishing keys, the hint's words, or a shortcuts help sheet.
 - Hints for anything other than finishing an edit.
+
+## Change: Paper colours
+Status: work-order
+Date: 2026-12-12
+
+The paper today is `--drawing-paper` `#F5EEE1` (light) and `#26201B` (dark) in
+`src/app/globals.css`, mirrored by `FALLBACK_LOOK` and `DARK_FALLBACK_LOOK` in
+`canvas/fireLook.ts` (a test holds them equal) and read per theme by `readFireLook` through
+`useFireLook`, which rereads at each theme switch. `canvas/paint.ts paintGround` fills the canvas
+with the look's paper, then paints the ember glow over it (R113–R115); `paintGrid` paints the dot
+grid through the view, and the handles are filled with the paper. The look is also the
+`Backdrop` (`canvas/ink.ts`) that decides the painted ink and the halo (R8, R137–R140):
+`DrawingEditor.tsx` hands `look` to the canvas, the text and Label editors and the style panel.
+The zoom control sits at the top-right (`ui/ZoomControl.tsx`, R82). Thumbnails paint with
+`FALLBACK_LOOK` (`thumbnail.ts`, R116). `ui/useFinishHint.ts` keeps a per-account record in
+`localStorage` under a key per user id, the hosts handing the editor `userId` (R149). The owner
+asked for papers nearer white and black, still themed, and for a choice of papers in each theme.
+Client only: `src/app/globals.css`, `canvas/fireLook.ts`, a new paper list beside it,
+`canvas/paint.ts`, `DrawingEditor.tsx`, a new picker in `ui/`, `BoardPage.tsx` and
+`PlanDrawingPage.tsx` (the user id for the read-only paper, R163), and
+`client/docs/design-guideline.md`. No document, API or server change, and no new dependency.
+Decisions marked *charter default Pn* are the board-paper charter's, pre-approved by the owner;
+*gap default* marks a detail picked here, with its reason.
+
+**This amends R111 and R112** (the paper's hex and its contrast figures) and **R116's** values; the
+glow (R113–R115), the grid, the accent, the halo, the ink palette and the painted ink are
+unchanged.
+
+### Requirements
+
+- **R153.** **Lighter default papers.** `--drawing-paper` becomes **`#FBF8F3`** (light, nearer
+  white, still warm) and **`#1B1714`** (dark, nearer black, still warm). The glow, grid, accent,
+  halo, ink and painted-ink tokens are unchanged. `FALLBACK_LOOK` and `DARK_FALLBACK_LOOK` follow
+  (the test that holds them equal to the tokens covers it). *(charter default P1)*
+- **R154.** **Contrast on the default papers** (WCAG 2, checked 2026-12-12). On `#FBF8F3` the
+  accent `#D4573B` is 3.79:1, the ink 14.8:1 and rust 4.38:1; coral, peach and amber stay under
+  3:1 (2.78, 1.83, 2.10) with no halo, as on today's light paper. On `#1B1714` the accent
+  `#F76F53` is 6.24:1 and the painted ink `#EADFCF` 13.5:1, with no halo; rust (3.84:1) and the
+  other inks reach 3:1 and get none; any stored colour too dark for the paper still gets the halo
+  (R140). *(charter default P1; the figures are checked here)*
+- **R155.** **Six papers per theme.** Each theme offers six papers, in this order, the first the
+  default:
+
+  | Name | Light | Name | Dark |
+  |---|---|---|---|
+  | Warm | `#FBF8F3` | Warm | `#1B1714` |
+  | White | `#FFFFFF` | Black | `#000000` |
+  | Snow | `#F7F8FA` | Midnight | `#121A2B` |
+  | Ivory | `#F7F3EA` | Plum | `#1D1626` |
+  | Mist | `#EEEFF0` | Slate | `#22262C` |
+  | Stone | `#E3E3E1` | Umber | `#2B211A` |
+
+  Warm is the theme's `--drawing-paper` token, read as today, so a token change tunes it and a
+  missing token falls back per theme. The other ten are fixed opaque hex values in one list in the
+  client (`canvas/papers.ts`, beside `fireLook.ts`), each with its name and a stable lowercase id
+  (`warm`, `white`, `snow`, `ivory`, `mist`, `stone`; `warm`, `black`, `midnight`, `plum`,
+  `slate`, `umber`). *(charter default P2; Warm as the token, a list in code rather than ten new
+  tokens, and the ids are gap defaults: the default paper stays themed by its token, the choices
+  are a fixed menu rather than theme values, and an id survives a retuned hex)*
+- **R156.** **Contrast on every paper** (checked 2026-12-12). The accent is at least 3:1 on every
+  paper of its theme: light 4.02 (White), 3.78 (Snow), 3.63 (Ivory), 3.49 (Mist), 3.13 (Stone, the
+  lowest); dark 7.35 (Black), 6.09 (Midnight), 6.15 (Plum), 5.32 (Slate, the lowest), 5.51
+  (Umber). The halo rule (R8, R140: a painted colour under 3:1 on its paper gets the halo) is
+  decided against the chosen paper. On every dark paper the painted ink (11.5:1 or more) and every
+  palette ink (rust the lowest, 3.28:1 on Slate) reach 3:1, so none gets the halo, and a stored
+  colour too dark for the chosen paper still does. The light papers have no halo, as today. A
+  tuned hex that takes the accent under 3:1 is a tuning bug. *(charter default P2)*
+- **R157.** **Only Warm glows.** On Warm the ember glow paints as R113–R115 state. Every other
+  paper is flat: `paintGround` fills it with its colour and creates no glow gradient. The dot grid
+  paints on every paper, in the theme's `--drawing-grid`, through the view as today (R87).
+  *(charter default P3)*
+- **R158.** **The chosen look.** The editor paints with the shown theme's look with its paper
+  replaced by the chosen paper (and no glow where that paper is flat, R157); the grid, accent,
+  halo and painted ink stay the theme's. That one look is what the canvas paints (paper, grid,
+  shapes, the draw preview, the selection, the Marquee, the handles filled with the paper) and is
+  the backdrop handed to the text and Label editors' overlays, the Labels (`labelInk`) and the
+  style panel's swatches, so each decides its colour and halo against the chosen paper. A pick
+  repaints at once, as a theme switch does. *(charter default P8; the handles' fill following the
+  paper is a gap default: it is the paper, R7)*
+- **R159.** **A per-account preference, one per theme.** The choice is kept in `localStorage`
+  only, never in the drawing and never on the server: under **`drawingPaper:<theme>:<user id>`**
+  for the signed-in user (`AuthContext`'s `user.id`, handed in by the hosts as `userId` is for the
+  finish hint, R149), or the shared **`drawingPaper:<theme>`** when no user is known, where
+  `<theme>` is `light` or `dark`. The value is the paper's id (R155). Picking a paper writes it at
+  once; picking Warm writes `warm`. Choosing a paper is not a change to the drawing: no undo step,
+  no autosave, and a re-save is byte-identical. *(charter default P4; the key names, storing the
+  id, and writing `warm` rather than removing the key are gap defaults: the finish hint's
+  pattern, an id that survives a retuned hex, and one code path for every pick)*
+- **R160.** **Switching theme and bad records.** Switching the theme repaints in that theme's
+  remembered paper. A record that is missing, not one of that theme's ids (a light id under the
+  dark key included), or can't be read because storage throws, means Warm. If writing throws, the
+  pick still applies in the open editor until it closes, and isn't remembered. A pick made in one
+  tab reaches another tab the next time that tab opens an editor or reads the record; open tabs
+  don't follow it live. *(charter default P5; the pick lasting in the open editor when unwritten
+  and other tabs not following live are gap defaults: the pick still does what was asked, and no
+  `storage` listener for a cosmetic setting)*
+- **R161.** **The picker.** A **Paper** button (`aria-label` and `title` "Paper", the
+  `TOOLBAR_BUTTON` look, a lucide palette icon, `aria-haspopup` and `aria-expanded`) sits in its
+  own tile directly below the zoom control at the top-right, right-aligned with it, in the zoom
+  control's tile style. Pressing it opens a small popover beside it listing the shown theme's six
+  papers in R155's order, as a 3-column grid of round swatches, each a button painted its paper
+  colour with a visible border (so White reads on the card), named by `aria-label` and `title`
+  ("Warm", "White", …), the current one `aria-pressed="true"` and marked with an accent ring.
+  Picking a swatch applies and remembers it (R158, R159) and closes the popover. Escape, a second
+  press of the Paper button, or a press outside closes it without a change. As with the zoom
+  control (R86), a press on the button or a swatch keeps focus where it was, so it never finishes
+  an open text or Label edit; Tab still reaches every button. Switching the theme while the
+  popover is open shows that theme's six papers. The read-only view has no picker.
+  *(charter default P6; below the zoom control, the grid, the border, the ring, the icon and the
+  closing rules are gap defaults: the zoom control is already a column on a narrow screen, so
+  beside it means below it, and the rest is the smallest popover that reads on both themes and
+  keeps R86)*
+- **R162.** **Where it applies.** The chosen paper is the editor's, wherever it opens: the board
+  (`/board`) and a plan drawing's page. Thumbnails keep painting with `FALLBACK_LOOK`, now Warm
+  `#FBF8F3` and its glow, whatever theme or paper is shown (R116's rule); a stored thumbnail keeps
+  its old paper until its drawing is next saved. The clip note and the plan mini-map paint no
+  drawing paper and are unchanged. *(charter default P7)*
+- **R163.** **The read-only paper follows it too.** The read-only view the host pages show under
+  the loading or failed line, and for a deleted plan drawing, paints the same chosen paper, so the
+  paper doesn't change as the editor opens over it; both hosts hand `DrawingEditor` the user id in
+  that mode as well. *(gap default: P7 names the editor; the paper under its loading line is the
+  same surface, and a paper that changes as the board loads reads as a flicker)*
+- **R164.** **The guideline.** In `client/docs/design-guideline.md` ("Drawing paper and ink"), the
+  paper row shows `#FBF8F3` / `#1B1714`, the accent figures read 3.8:1 (light) and 6.2:1 (dark),
+  the light-paper bullet reads coral, peach and amber about 2.8:1, 1.8:1 and 2.1:1 and the ink and
+  rust about 14.8:1 and 4.4:1, and a new "Paper choices" table lists R155's twelve papers with
+  their names, values and accent contrast, with a bullet saying that only Warm glows, that the
+  choice is a per-account browser preference per theme, never stored in a drawing, and that
+  thumbnails always paint on the light Warm paper. *(charter default P1 for the values; the
+  table and bullet's words are a gap default)*
+
+### Acceptance Criteria
+
+- [ ] `globals.css` has `--drawing-paper: #FBF8F3` in light and `#1B1714` in dark; the glow,
+      grid, accent, halo, ink and painted-ink tokens are unchanged.
+- [ ] `FALLBACK_LOOK` and `DARK_FALLBACK_LOOK` carry the new papers and equal the tokens; the
+      existing test that holds them equal passes.
+- [ ] The paper list holds R155's six papers per theme, in order, with their names and ids; Warm's
+      value is the theme's look's paper, and every other value is an opaque `#rrggbb`.
+- [ ] A test holds every light paper at 3:1 or more against the light accent and every dark paper
+      against the dark accent, and every palette ink's painted colour at 3:1 or more on every dark
+      paper.
+- [ ] With no record, the light editor paints `#FBF8F3` under the glow and the dark editor
+      `#1B1714` under the glow.
+- [ ] Picking Snow in light paints `#F7F8FA` flat (no gradient created) with the dot grid, writes
+      `snow` under `drawingPaper:light:<id>`, and marks Snow `aria-pressed`.
+- [ ] Picking Midnight in dark, then switching to light, paints the light record's paper (Warm with
+      none); switching back paints Midnight, with no reload.
+- [ ] With no user known, the records are `drawingPaper:light` and `drawingPaper:dark`; another
+      account starts on Warm.
+- [ ] A record `slate` under the light key, or `nonsense`, paints Warm; `localStorage` throwing on
+      read paints Warm; throwing on write still applies the pick in the open editor, and a remount
+      opens on Warm.
+- [ ] On Black, a stored `#000000` stroke paints on the halo; the ink paints `#EADFCF` with no halo;
+      rust on Slate paints with no halo. The text and Label editors' overlays and a Label on no
+      fill decide the same against the chosen paper.
+- [ ] The handles fill with the chosen paper; the selection and Marquee keep the theme's accent.
+- [ ] The Paper button sits below the zoom control at the top-right, named "Paper", and opens a
+      popover of the shown theme's six named swatches; Escape, a second press and a press outside
+      close it with no change; picking closes it.
+- [ ] With a text or Label edit open, pressing Paper and picking a swatch leaves the edit open and
+      focused.
+- [ ] Picking a paper adds no undo step, sends no autosave, and a re-save is byte-identical.
+- [ ] The read-only view under the board's and the plan drawing's loading line, and a deleted plan
+      drawing, paint the chosen paper and show no picker.
+- [ ] A new thumbnail made on Midnight in dark, or on Stone in light, paints `#FBF8F3` under the
+      glow.
+- [ ] `client/docs/design-guideline.md` shows the new paper values and contrast figures, the
+      "Paper choices" table and its bullet.
+- [ ] Tests in `canvas/fireLook.test.ts`, the paper list's test, `canvas/paint.test.ts`,
+      `canvas/ink.test.ts`, the picker's test, `DrawingEditor.test.tsx`, `BoardPage.test.tsx`,
+      `PlanDrawingPage.test.tsx` and `thumbnail.test.ts`, with a stubbed `localStorage`, cover the
+      above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| No record for this account and theme | Warm (R160). |
+| Record from another theme's list, or unknown | Warm (R160). |
+| Storage blocked on read | Warm; the picker still works for the open editor (R160). |
+| Storage blocked or full on write | The pick applies until the editor closes; not remembered (R160). |
+| Signed out, or the user not yet loaded | The shared `drawingPaper:<theme>` key (R159). |
+| Theme switched with the editor open | Repaints in that theme's remembered paper (R160). |
+| Theme switched with the popover open | The popover shows that theme's six papers (R161). |
+| Text or Label edit open while picking | The edit stays open and focused (R161). |
+| Same account, another tab | Follows the pick on its next editor open, not live (R160). |
+| `--drawing-paper` missing or unreadable | Warm is the theme's fallback look's paper (R155). |
+| Off-palette dark stroke on a dark paper | Halo where under 3:1 on the chosen paper (R156). |
+| Thumbnail made on any chosen paper | Light Warm paper and glow (R162). |
+| Thumbnails stored before this change | Keep their old paper until the drawing is next saved (R162). |
+| Read-only view (loading, failed, deleted) | Chosen paper, no picker (R163). |
+| Stale tab on the build before this change | Paints the old default papers; nothing stored in a drawing differs. |
+
+### Out of Scope
+
+- Storing the paper in the drawing, on the server, or syncing it across browsers.
+- A custom colour, more than six papers per theme, or a glow on papers other than Warm.
+- New ink, grid, accent or halo colours, or a per-paper painted ink.
+- Dark or chosen-paper thumbnails, or regenerating stored thumbnails.
+- The clip note, the plan mini-map, and any page or card surface outside the drawing canvas.
+
+## Change: Right-drag to pan
+Status: work-order
+Date: 2026-12-12
+
+Today a pan by dragging is a middle-button drag or a primary drag with Space held
+(`canvas/useViewPan.ts`: `MIDDLE = 1`, `MIDDLE_HELD = 4`, `byKey` for Space through
+`input/useSpaceKey.ts`). `CanvasSurface.tsx` offers every press to the pan first, unless a draw or a
+Select gesture already owns a pointer, and only then looks at the tool, so a pan works under every
+tool. Any other non-primary press does nothing (`event.button !== 0` returns), and the canvas has
+no `contextmenu` handler, so a right press opens the browser's menu over the drawing. A middle
+press's `mousedown` default is prevented, so focus stays where it was and an open edit stays open
+(R86). The owner asked for a right-button drag that pans "like other drawing boards". Client only:
+`canvas/useViewPan.ts`, `canvas/CanvasSurface.tsx` and their tests. No document, API or server
+change. Decisions marked *charter default B1* are the board-paper charter's, pre-approved by the
+owner; *gap default* marks a detail picked here, with its reason.
+
+**This amends R80** (which buttons drag a pan), **R86's** middle-press rule and its edge row
+(now any pan button), and **R88** (the read-only viewer handles no right button either). Space+drag
+(R80, R81) is unchanged. It adds to R2's list.
+
+### Requirements
+
+- **R165.** **Right-drag pans.** Dragging with the right (secondary) button on the canvas pans the
+  view with the pointer, exactly as a middle-button drag does (R80): under every tool, with the
+  `grabbing` cursor while dragging, and it ends when the right button is released, the pointer is
+  cancelled or capture is lost. A right press with no drag pans by nothing and does nothing else.
+  A right-drag never draws, selects, moves, places text, opens an editor or changes the tool, and
+  it starts only when no draw or Select gesture owns a pointer (R81's one gesture at a time).
+  Space+drag and middle-drag are unchanged. *(charter default B1; the ending rules and "no drag
+  does nothing" are gap defaults: the middle-drag's, so the two buttons are one rule)*
+- **R166.** **No context menu over the editor's canvas.** The editor's canvas prevents its
+  `contextmenu` default, so a right press, the release of a right-drag (some platforms open the
+  menu on release) and the keyboard's menu key with the canvas focused open no browser menu. A
+  right press's `mousedown` default is prevented as a middle press's is (R86): focus stays where
+  it was, so a right-drag with a text or Label edit open pans and leaves the edit open and focused.
+  The toolbar, style panel, zoom control, Paper picker and the text and Label editors keep their
+  menus. The read-only viewer (R88) has no pan, so it handles no right button and keeps the
+  browser's menu. *(charter default B1; the menu key, the release, focus and the read-only viewer
+  are gap defaults: the canvas is one surface, R86's middle-press rule, and a viewer with nothing
+  to pan has no reason to take the menu)*
+- **R167.** **One button at a time.** Once a gesture has a button (a pan by right, middle or
+  Space+primary; a draw, move, resize, bend or Marquee by the primary), pressing another button
+  of the same pointer is ignored: it starts no pan, draw or Select press, opens no menu, and the
+  gesture goes on following the pointer. The gesture ends when its own button is released,
+  whichever other button is still held, and that release is the gesture's release (a draw
+  commits there, a move drops there). Releasing the other button changes nothing. *(charter
+  default B1; ending on its own button is a gap default: browsers report a chorded release as a
+  pointer move, and without it a draw would end only when the right button let go)*
+- **R168.** **A pan is never a change**, by any button: no undo step, no `onChange`, no autosave
+  (R90). *(charter default B1, R90)*
+
+### Acceptance Criteria
+
+- [ ] A right-button drag on the canvas pans the view with the pointer under Select, Rectangle,
+      Line, Arrow and Text, with the `grabbing` cursor while dragging; no shape is created, moved
+      or selected, and the tool is unchanged.
+- [ ] A right press without movement leaves the shapes, Selection, view and tool unchanged.
+- [ ] No browser context menu opens from a right press or a right-drag's release on the editor's
+      canvas, nor from the menu key with the canvas focused (its `contextmenu` default is
+      prevented); the read-only viewer's canvas leaves it alone.
+- [ ] With a text or Label edit open, a right-drag pans and the edit stays open and focused.
+- [ ] Pressing the left button mid right-drag doesn't draw or select; the pan follows the pointer
+      until the right button is released.
+- [ ] Pressing the right button mid-draw neither pans nor opens a menu; the draw follows the
+      pointer, and releasing the left button (right still held) commits the shape there.
+- [ ] Pressing the right button mid-move, mid-resize and mid-Marquee does the same; releasing the
+      left button ends each there.
+- [ ] Space+drag and middle-drag pan as before.
+- [ ] A right-drag pan adds no undo step, never calls `onChange` and never autosaves.
+- [ ] Tests in `canvas/useViewPan.test.ts` (or `canvas/CanvasSurface.test.tsx`) and
+      `DrawingEditor.test.tsx` cover the above; `npm test`, `npm run lint` and `npm run build`
+      pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Right-drag under a drawing tool | Pans; draws nothing; the tool stays (R165). |
+| Right click, no drag | Nothing happens; no menu (R165, R166). |
+| Right-drag released off the canvas | Pointer captured: the pan ends; no menu (R165, R166). |
+| Left pressed during a right-drag | Ignored; the pan goes on (R167). |
+| Right pressed during a draw, move, resize or Marquee | Ignored; no menu; the gesture ends on the left release (R167). |
+| Right pressed while Space is held | Pans, as a right-drag (R165). |
+| Text or Label edit open | Right-drag pans; the edit stays open and focused (R166). |
+| Menu key with the canvas focused | No menu (R166). |
+| Ctrl+click on a Mac | A primary press, as today; the menu it would raise is prevented (R166). |
+| Pen barrel button (reported as the right button) | Pans, as a right-drag. |
+| Read-only viewer | No pan; the browser's menu still opens (R166). |
+
+### Out of Scope
+
+- A custom context menu, or any right-click action on shapes (select, delete, arrange).
+- Ctrl+click on a Mac as a pan, or any change to Space+drag and middle-drag.
+- Touch pans, pan inertia, a hand tool.
+
+## Change: Arrows stick to boxes
+Status: work-order
+Date: 2026-12-12
+
+Today a line's ends are two free points (`model/shape.ts LineShape`: `x1`, `y1`, `x2`, `y2`, an
+optional `bend`). Drawing one runs through the editor's `Draft` (`editor/editorState.ts`:
+`drawStart`, `drawMove`, `drawEnd`, `finishDraft`, `draftPreview`), with Shift's 45° snap
+(`model/geometry.ts snapLineEnd`). A lone selected line shows end handles at its stored ends and a
+bend handle at its curve's middle (`model/resize.ts shapeHandles`, `handleAt`), and `reshape`
+moves an end by the pointer's displacement (`dragEnd`). A move translates the selected shapes only
+(`model/move.ts moveShapes`); a box resize changes only that box (`resizeBox`); a delete removes
+only the named shapes (`model/deleteShape.ts`); copy, paste and duplicate copy the selected shapes
+and give them new ids (`model/paste.ts copiedShapes`, `placeCopies`, `input/useClipboardKeys.ts`).
+The painter strokes the stored curve with heads at the stored ends (`canvas/paint.ts paintLine`,
+`model/arrowhead.ts lineArrowheads`, `curveShaft`, `lineShaft`), and the hit test, the selection
+highlight and the Marquee read the stored curve (`model/hitTest.ts`, `model/selection.ts
+selectionBox`, `model/marquee.ts`, through `model/bounds.ts shapeBounds`). Undo is whole-Drawing
+snapshots (`editor/history.ts`). The document is v3 with optional fields on a line (`bend`, R97)
+and a rectangle (`corners`, R134), and the servers store it without reading it (ADR-0022). The
+owner asked that an arrow's end snap to a box's centre when close and stick there, and come loose
+when moved away. Client only: `model/` (a new bind module beside `curve.ts`, `shape.ts`, `move.ts`,
+`resize.ts`, `deleteShape.ts`, `paste.ts`, `hitTest.ts`, `selection.ts`, `marquee.ts`),
+`editor/editorState.ts`, `canvas/paint.ts`, `document/drawingDocument.ts`, `DrawingEditor.tsx` and
+their tests. The document stays version 3 with two optional fields. Decisions marked *charter
+default Bn* are the board-paper charter's, pre-approved by the owner; *gap default* marks a detail
+picked here, with its reason.
+
+**This amends** R101's list (dragging a bound end starts from where it is painted, R172), **R102**
+(for a line with a bound end, heads, hit test, selection highlight and Marquee read the painted
+piece, R173–R174), the line-end drag of R77 and R101 (it can now bind, R172) and the Out of Scope
+of §Change: Bent arrows, which named "arrows bound to shapes": that is now in. It adds to R2's list.
+R4's whole-document rule holds for a bind's type; a bind naming no box is dropped rather than
+refused (R179, charter default B5).
+
+### Requirements
+
+- **R169.** **Targets and reach.** A rectangle or an ellipse is a **target**; its centre is its
+  box's centre. Text and lines are never targets. A line end **snaps** to a target when it is
+  within **24 px on screen** of the target's centre (24 / zoom in drawing space, a tunable, a
+  screen size as R85's). With several targets in reach the nearest centre wins, and on a tie the
+  topmost (later in the list). The box the line's other end is bound to is never a target for
+  this end, so both ends can't bind to one box; the next-nearest target in reach, if any, is used.
+  *(charter default B2; the nearest and topmost rules and passing to the next target are gap
+  defaults: one deterministic pick, and an end near two boxes still finds the other)*
+- **R170.** **A bound end.** An end that snapped is **bound** to its target: its stored point is
+  exactly the target's centre and the line records the target's id (R179). The binding is what
+  later edits follow (R176–R178). An end that never snapped is free, as every end is today.
+  *(charter default B2, B5)*
+- **R171.** **Snapping while drawing.** The Line and Arrow tools snap both ends: a press within
+  reach binds the start, and the end binds live while the pointer is within reach and on release.
+  Shift's 45° snap (R2) is applied first and the target is found from the Shift-snapped end; a
+  bound end then sits exactly on the centre, off the 45° ray if need be. The draw preview paints
+  as the line will (R173). The minimum length is measured between the final stored ends, so a
+  draw whose ends both land on one point makes no line, as today. *(charter default B2; Shift
+  first and the minimum on the final ends are gap defaults: the target is found where the user
+  aimed, and a line is kept or dropped by what is stored)*
+- **R172.** **Snapping while dragging an end.** Dragging a lone selected line's end handle starts
+  from where that end is painted (R174), so the grab never jumps, and the end follows the
+  pointer's displacement as today (R101, Shift included). While the dragged end is within reach of
+  a target it shows at that target's centre, bound; dropped there it binds, to the same box or a
+  new one. Dropped beyond reach of every target it is free, where it was dropped. The release
+  commits one undo step and one change; a press with no drag changes nothing; a cancel or lost
+  capture reverts, binds included. The bend handle's drag never binds or unbinds.
+  *(charter default B2, B4; starting from the painted end is a gap default: the handle sits there,
+  R174)*
+- **R173.** **Aimed at the centre, painted to the outline.** A bound end is aimed at its box's
+  centre but painted stopping at the box's outline. The painted line is the stored curve (R96)
+  trimmed, at each bound end, where the curve, followed from that end, first leaves the box's
+  outline grown by half the box's stroke width, so an arrowhead's tip touches the outside of the
+  box's stroke. The outline is the box's rectangle for a rectangle at any corners (as R136 keeps
+  hit-testing rectangular) and its ellipse for an ellipse. Heads sit at the painted ends along the
+  curve's tangent there, and the shaft stops at each head's base, as R102 states for the stored
+  ends. A free end is not trimmed. A bound end whose stored point isn't inside its box (nothing to
+  trim) paints from the stored point; if the two trims meet or cross (overlapping boxes), the line
+  paints untrimmed between its stored ends. The canvas, the draw preview, the drag previews, the
+  read-only viewer and thumbnails (R49) all paint it this way. *(charter default B2; the grown
+  outline, the rectangle at rounded corners and the untrimmed fallback are gap defaults: the tip
+  must not sink into the stroke, R136 already treats corners as square, and a line is never lost
+  from sight)*
+- **R174.** **Handles, hit test and selection follow the painted line.** For a line with a bound
+  end, the hit test (R102's tolerance) measures distance to the painted piece, so a press inside
+  the box hits the box, not the line under it. Its end handles sit on its painted ends. Its
+  selection highlight and its Marquee containment use the painted piece's box. The bend handle
+  and the Label stay at the stored curve's middle (R96, R99, R102). The fit (R83) and the
+  thumbnail's frame (R49) are unchanged: the trimmed-off parts lie inside the bound boxes, which
+  they frame anyway. *(charter default B2 for the hit test; handles, highlight and Marquee are gap
+  defaults: what is selected is what is seen; the bend handle and Label at the stored middle are
+  gap defaults: `bend` is measured on the stored ends, R96)*
+- **R175.** **The snap outline.** While a drawn or dragged end is snapping, its target shows an
+  accent outline (the look's accent, R158): solid, 2 px on screen, 4 px on screen outside the
+  box's outline (a rectangle's rectangle, an ellipse's ellipse). It shows only for the end under
+  the pointer, follows the pointer from target to target, and goes when the end leaves reach, on
+  release and on cancel. It is never in thumbnails and never stored. *(charter default B2; one
+  end only, the width and the gap are gap defaults: the end being placed is the one in question,
+  and solid sets it apart from the dashed selection highlight)*
+- **R176.** **A bound end follows its box.** Moving or resizing a box re-aims every end bound to
+  it at the box's new centre, live during the drag and committed in the same change as the box:
+  one undo step, one autosave. This applies to every line bound to the box, selected or not, and
+  each line's `bend` is kept (R101). A line whose two boxes come to share a centre is zero-length
+  and paints nothing until they part, keeping its binds and bend (R101). *(charter default B3; the
+  zero-length rule is R101's)*
+- **R177.** **Coming loose by a move.** Moving a line keeps an end bound only if its box moves in
+  the same move; any other bound end comes loose. So moving the line alone frees both ends;
+  moving it with both its boxes keeps both binds; moving it with one of its boxes keeps that end
+  and frees the other. An end that comes loose keeps the place it was painted (R173), moved with
+  the line, and the `bend` is kept as stored, so a bent line's curve may shift slightly. A move
+  never binds. A press on a line with no movement changes nothing, binds included.
+  *(charter default B4; the one-box case, keeping the painted place and the kept bend are gap
+  defaults: one rule for every end, the line looks the same the moment it lets go, and R101 keeps
+  the bend)*
+- **R178.** **Deleting a box** (Delete, Cut) frees every end bound to it at the place it was
+  painted (R173), in the same change as the delete: one undo step, one autosave; the `bend` is
+  kept. Deleting a line does nothing to its boxes. Undo restores the box and the binds together.
+  *(charter default B4; the kept bend is a gap default, as R177)*
+- **R179.** **Stored.** A line may carry optional **`startBind`** and **`endBind`**: the bound
+  box's id. Each is written only when set, after `bend` and before `stroke`, so a drawing with no
+  bound end serializes exactly as before and R13's same-text save holds. On read, a bind that is
+  present must be a non-empty string, or the whole document is unreadable (R4). A bind that names
+  no shape, a text, a line (the line itself included) is dropped, as is `endBind` when it names
+  the same box as `startBind`; the end stays at its stored point, free. A bind on a box or a text
+  is ignored and not written, as a `bend` on a box is (R134). A bound end's stored point is read as
+  stored, not re-aimed; the next move or resize of its box re-aims it (R176). The version stays 3.
+  *(charter default B5; the string rule, the same-box drop, the place in the field order and no
+  re-aim on read are gap defaults following `bend` (R97) and `corners` (R134), and a read never
+  rewrites geometry)*
+- **R180.** **Copy, paste and duplicate** keep a bind only to a box copied with the line,
+  remapped to that box's copy, so a pasted or duplicated box and arrow stay stuck together. An end
+  bound to a box left out of the copy is freed in the copy at the place the original's end is
+  painted (R173), so the copy looks like the original; the original is untouched. Cut is a copy
+  then a delete (R178). *(charter default B5; freeing at the painted place is a gap default: as a
+  delete and a move do, R177–R178)*
+- **R181.** **Undo, redo and the rest.** Binds are part of the Drawing, so undo and redo restore
+  them with the shapes, in the same steps as the edits that changed them (R172, R176–R178).
+  Style, arrowhead, corner and Label picks, the bend drag, select-all and the view keep every
+  bind. *(charter default B5)*
+
+### Acceptance Criteria
+
+- [ ] With the Arrow tool, a press 20 screen px from a rectangle's centre and a release 10 screen
+      px from an ellipse's centre make an arrow whose stored ends are exactly the two centres,
+      with `startBind` and `endBind` naming them; at 200% the reach is 12 drawing px.
+- [ ] A press or release 30 screen px from every centre leaves that end free where it was.
+- [ ] A release within reach of two centres binds to the nearer; equidistant, to the topmost.
+- [ ] An end released within reach of the box the start is bound to isn't bound to it (it binds
+      to another box in reach, or stays free).
+- [ ] Text and lines never take a bind.
+- [ ] While drawing or dragging an end within reach, the target shows a solid accent outline
+      2 px wide, 4 px outside its outline on screen; it goes on leaving reach, release and cancel.
+- [ ] The bound arrow paints its tip on the box's outline (grown by half the box's stroke width)
+      for a rectangle, a Rounder rectangle and an ellipse, straight and bent, with the head along
+      the curve; nothing of it paints inside the box.
+- [ ] A press inside a bound box, on the stored curve's hidden part, hits the box, not the line.
+- [ ] A lone selected bound line shows its end handles on its painted ends; its selection
+      highlight wraps the painted piece; a Marquee around the painted piece selects it.
+- [ ] Dragging a bound end handle starts without a jump; dropped 30 screen px from every centre it
+      is free there with no bind stored; dropped near another box's centre it binds there; one
+      undo step restores the bind.
+- [ ] Moving a bound box moves the bound ends with it live, and committing makes one undo step
+      that restores box and line; resizing a box re-aims at its new centre; a bent line keeps its
+      `bend` value.
+- [ ] Moving the line alone frees both ends at their painted places; moving the line with both its
+      boxes keeps both binds; with one, keeps that one and frees the other.
+- [ ] A click on a bound line (no movement) changes nothing and adds no step.
+- [ ] Deleting a bound box frees the line's end at its painted place in one undo step; Undo
+      restores the box and the bind.
+- [ ] Copying a box and its bound arrow and pasting (or duplicating) gives a copy arrow bound to
+      the copy box; copying the arrow alone gives a free copy whose end sits where the original's
+      painted end was.
+- [ ] A drawing without binds serializes to the same string as before this change; a bound line
+      stores `startBind`/`endBind` after `bend` and before `stroke`.
+- [ ] A document with `"startBind": 5` or `"startBind": ""` is unreadable (R4); a `startBind`
+      naming a missing id, a text, a line or itself is dropped, and the end opens free at its
+      stored point; an `endBind` naming the `startBind`'s box is dropped; a bind on a box is
+      ignored and not written.
+- [ ] A thumbnail of a drawing with a bound arrow paints it trimmed at the box.
+- [ ] Tests in `model/` (the bind module: reach, targets, trimming; `move`, `resize`, `paste`,
+      `deleteShape`, `hitTest`, `selection`, `marquee`), `editor/editorState.test.ts`,
+      `document/drawingDocument.test.ts`, `canvas/paint.test.ts` and `thumbnail.test.ts` cover
+      the above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Old drawing (no binds anywhere) | Every end free; re-saves byte-identical (R179). |
+| End within reach of two boxes | Nearer centre; on a tie, the topmost (R169). |
+| End within reach only of the box the other end holds | Stays free (R169). |
+| Box under the pointer but its centre beyond reach | No snap; the end sits inside the box, free and untrimmed (R169). |
+| Shift held while snapping | Shift's 45° first, then the snap; a bound end may leave the ray (R171). |
+| Draw that starts and ends bound to points less than 4 px apart | No line (R171). |
+| Two bound boxes overlapping so the trims cross | The line paints untrimmed between its stored ends (R173). |
+| Two bound boxes sharing a centre | Zero-length: paints nothing, binds and bend kept (R176). |
+| Bound end's stored point outside its box (e.g. written by hand) | Painted from the stored point; re-aimed on the box's next move or resize (R173, R179). |
+| Bind names a missing shape, a text, a line, or the same box as the other end | Dropped on read; the end is free (R179). |
+| Bind of the wrong type (number, empty string) | Document unreadable (R4, R179). |
+| Bound box deleted | Ends freed at their painted places, one step; Undo restores both (R178). |
+| Line moved alone | Both ends freed at their painted places (R177). |
+| Line moved with one of its boxes | That end stays bound, the other comes loose (R177). |
+| Box moved while a line bound to it isn't selected | The line's end follows (R176). |
+| Copy of a line without its box | The copy's end is free at the painted place (R180). |
+| Bound end drag lost or cancelled | Reverts, bind included (R172). |
+| Zoomed to 10% or 400% | Reach 24 px and the snap outline's sizes on screen (R169, R175). |
+| Stale tab on the build before this change saves | Drops `startBind`/`endBind`; those lines run to the box centres, free. Accepted: v3 stays (Bounds). |
+| Thumbnails stored before this change | Unchanged until the drawing is next saved. |
+
+### Out of Scope
+
+- Binding to text or lines, to points other than a box's centre (edge anchors, ports), or binding
+  by a move. *(charter default B2, B4)*
+- A key that suspends snapping, a hover hint before a draw starts, elbow or routed arrows,
+  arrows that avoid other shapes.
+- Trimming to a rounded rectangle's curve or leaving a gap between the tip and the box.
+- Re-aiming stored points on read, or any server-side reading of binds (ADR-0022).

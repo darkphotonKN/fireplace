@@ -7,6 +7,7 @@ import { DEFAULT_STYLE } from '../model/style'
 import { arrowheadLength } from '../model/arrowhead'
 import type { Corners } from '../model/corners'
 import { DARK_FALLBACK_LOOK, FALLBACK_LOOK, readFireLook, type FireLook } from './fireLook'
+import { chosenLook } from './papers'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
 import { fakeGradient, rejectingInvalidColours } from '../test/fakeCanvasContext'
 import { BROWSER_DARK_TOKENS, BROWSER_LIGHT_TOKENS, styleOf } from '../test/browserTokens'
@@ -627,6 +628,86 @@ describe('paintScene', () => {
     })
   })
 
+  describe('bound lines (FS-KP5R3 R173, R175)', () => {
+    // A 100×100 box with a 2px stroke: its grown outline is 1px out. A thin 1px stroke for the ellipse.
+    const square: BoxShape = { id: 'sq', type: 'rectangle', x: 0, y: 0, width: 100, height: 100, ...INK_2PX, stroke: '#e03131' }
+    const oval: BoxShape = { id: 'ov', type: 'ellipse', x: 300, y: 0, width: 100, height: 60, ...INK_2PX, stroke: '#e03131' }
+    const LINE_STROKE = '#1971c2'
+    const bound = (fields: Partial<LineShape>): LineShape => ({
+      id: 'l', type: 'line', x1: 50, y1: 50, x2: 350, y2: 30, startArrow: true, endArrow: true, startBind: 'sq', endBind: 'ov',
+      stroke: LINE_STROKE, strokeWidth: 2, fontSize: 24, ...fields,
+    })
+    /**
+     * The points the line's own calls go through, its shaft and head tips: from the path opened for
+     * the first call in its stroke colour (the shaft's stroke) on, so no box's path is counted.
+     */
+    const linePoints = (calls: unknown[][]) => {
+      const first = calls.findIndex((call) => call.includes(LINE_STROKE))
+      expect(first).toBeGreaterThan(0)
+      const start = calls.slice(0, first).map(([name]) => name).lastIndexOf('beginPath')
+      return calls.slice(start).filter(([name]) => name === 'moveTo' || name === 'lineTo' || name === 'quadraticCurveTo')
+    }
+    const insideSquare = (x: number, y: number) => x > -1 + 1e-6 && x < 101 - 1e-6 && y > -1 + 1e-6 && y < 101 - 1e-6
+    const insideOval = (x: number, y: number) => ((x - 350) / 51) ** 2 + ((y - 30) / 31) ** 2 < 1 - 1e-6
+
+    it.each([
+      { name: 'straight', bend: undefined },
+      { name: 'bent', bend: 60 },
+      { name: 'bent the other way', bend: -60 },
+    ])('should paint a $name bound arrow’s tips on each box’s grown outline, nothing of it inside', ({ bend }) => {
+      for (const corners of [undefined, 'rounder'] as const) {
+        const { ctx, calls } = recordingContext()
+
+        paintScene(ctx, { measurer, look, shapes: [{ ...square, corners }, oval, bound({ bend })], preview: null, selection: [] })
+
+        const tips = calls.filter(([name], i) => name === 'moveTo' && calls[i + 3]?.[0] === 'closePath') as number[][]
+        expect(tips).toHaveLength(2)
+        const [[, sx, sy], [, ex, ey]] = tips
+        const onSquare = Math.min(Math.abs(sx - 101), Math.abs(sy + 1), Math.abs(sy - 101), Math.abs(sx + 1))
+        expect(onSquare).toBeLessThan(1e-6)
+        expect(((ex - 350) / 51) ** 2 + ((ey - 30) / 31) ** 2).toBeCloseTo(1, 6)
+        // Every point the line passes through, a curve's end included (its control point is off it).
+        for (const [name, ...args] of linePoints(calls) as [string, ...number[]][]) {
+          const [x, y] = name === 'quadraticCurveTo' ? args.slice(2) : args
+          expect(insideSquare(x, y) || insideOval(x, y)).toBe(false)
+        }
+      }
+    })
+
+    it('should paint a line whose boxes overlap so the trims cross untrimmed, between its stored ends', () => {
+      const { ctx, calls } = recordingContext()
+      const big: BoxShape = { ...square, width: 400 }
+      const over: BoxShape = { ...oval, x: 40, width: 400, height: 100, y: 0 }
+      const line = bound({ x1: 200, y1: 50, x2: 240, y2: 50, startArrow: false, endArrow: false })
+
+      paintScene(ctx, { measurer, look, shapes: [big, over, line], preview: null, selection: [] })
+
+      expect(calls.slice(-4)).toEqual([['beginPath'], ['moveTo', 200, 50], ['lineTo', 240, 50], ['stroke', 2, '#1971c2']])
+    })
+
+    it('should paint a bound preview trimmed, as the line will be', () => {
+      const { ctx, calls } = recordingContext()
+      const preview = { type: 'line' as const, x1: 50, y1: 50, x2: 300, y2: 50, startArrow: false, endArrow: false, startBind: 'sq' }
+
+      paintScene(ctx, { measurer, look, shapes: [square], preview: { shape: preview, style: INK_2PX }, selection: [] })
+
+      expect(calls.slice(-4)).toEqual([['beginPath'], ['moveTo', expect.closeTo(101, 6), expect.closeTo(50, 6)], ['lineTo', 300, 50], ['stroke', 2, BLACK]])
+    })
+
+    it.each([
+      { zoom: 1, gap: 4, width: 2 },
+      { zoom: 2, gap: 2, width: 1 },
+    ])('should outline the snap target solid in the accent, 2 screen px wide, 4 out, at zoom $zoom', ({ zoom, gap, width }) => {
+      const rect = recordingContext()
+      paintScene(rect.ctx, { measurer, look, shapes: [square], preview: null, selection: [], snap: square, zoom })
+      expect(rect.calls.at(-1)).toEqual(['strokeRect', -gap, -gap, 100 + 2 * gap, 100 + 2 * gap, width, ACCENT])
+
+      const round = recordingContext()
+      paintScene(round.ctx, { measurer, look, shapes: [oval], preview: null, selection: [], snap: oval, zoom })
+      expect(round.calls.slice(-3)).toEqual([['beginPath'], ['ellipse', 350, 30, 50 + gap, 30 + gap, 0, 0, 2 * Math.PI], ['stroke', width, ACCENT]])
+    })
+  })
+
   it('should paint one dashed highlight per box, after every shape', () => {
     const { ctx, calls } = recordingContext()
 
@@ -999,6 +1080,17 @@ describe('paintGround', () => {
 
     expect(fills).toEqual([reported.paper, 'glow'])
     expect(gradient.addColorStop.mock.calls).toEqual([[0, bottom], [1, top]])
+  })
+
+  // FS-KP5R3 R157: every chosen paper but Warm is flat.
+  it('should paint a look with no glow flat: the paper alone, no gradient created', () => {
+    const { ctx, fills } = paperContext()
+
+    paintGround(ctx as unknown as CanvasRenderingContext2D, { width: 96, height: 48 }, chosenLook('light', FALLBACK_LOOK, 'snow'))
+
+    expect(fills).toEqual(['#f7f8fa'])
+    expect(ctx.createLinearGradient).not.toHaveBeenCalled()
+    expect(ctx.createRadialGradient).not.toHaveBeenCalled()
   })
 
   it('should take an opaque glow as full alpha, fading to 70% of it at the top', () => {

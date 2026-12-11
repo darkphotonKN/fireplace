@@ -1,4 +1,4 @@
-import { shapeBounds } from './bounds'
+import { seenBounds } from './bind'
 import { normalizeBox, type Box, type Point } from './geometry'
 import type { Drawing } from './shape'
 
@@ -36,7 +36,10 @@ export function containedIn(box: Box, marquee: Box): boolean {
   )
 }
 
-/** The ids of every shape whose bounding box is fully inside `marquee`, in list order. */
+/**
+ * The ids of every shape whose bounding box is fully inside `marquee`, in list order; a line with a
+ * bound end by its painted piece's box (R174).
+ */
 export function shapesInMarquee(shapes: Drawing, marquee: Box): string[] {
-  return shapes.filter((shape) => containedIn(shapeBounds(shape), marquee)).map((shape) => shape.id)
+  return shapes.filter((shape) => containedIn(seenBounds(shape, shapes), marquee)).map((shape) => shape.id)
 }

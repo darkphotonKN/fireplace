@@ -70,7 +70,7 @@
    * is what shapes store, so it is the same in both themes; the drawing reads
    * the same in either. Painted by client/src/drawing/canvas/fireLook.ts.
    */
-  --drawing-paper: #F5EEE1;
+  --drawing-paper: #FBF8F3;
   --drawing-grid: #E07A5F47;
   --drawing-glow: #EC9B5F14;
   --drawing-accent: #D4573B;
@@ -116,8 +116,8 @@
   --scrim: 0 0% 12% / 0.7; /* rgba(31, 31, 31, 0.7) */
   /* Paper in the dark: a warm brown just above the card, never a light sheet. */
   --note-paper: 38 22% 17%;
-  /* The drawing canvas in the dark: hearth-brown paper, the ink on a warm halo. */
-  --drawing-paper: #26201B;
+  /* The drawing canvas in the dark: near-black warm paper. The ink paints warm off-white; the halo is only for other too-dark colours. */
+  --drawing-paper: #1B1714;
   --drawing-grid: #EC9B5F38;
   --drawing-glow: #E07A5F1A;
   --drawing-accent: #F76F53;

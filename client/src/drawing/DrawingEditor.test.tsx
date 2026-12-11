@@ -432,6 +432,31 @@ describe('DrawingEditor', () => {
       expect(last()![0]).toMatchObject({ x: expect.closeTo(410), y: expect.closeTo(280) })
     })
 
+    it('should snap a drawn arrow’s ends to box centres within 24 screen px at 200%, outlining the target while it snaps (FS-KP5R3 R171, R175)', () => {
+      // Centres (250, 300) and (550, 300); the pair is centred, so the editor opens at 100%.
+      const left: BoxShape = { ...box, id: 'left', x: 200, y: 260, width: 100, height: 80 }
+      const right: BoxShape = { ...box, id: 'right', x: 500, y: 260, width: 100, height: 80 }
+      const { onChange, canvas, last } = renderEditor([left, right])
+      // 200% about the canvas centre: a drawing point d shows at (d − 400) × 2 + 400.
+      ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [400, 300])
+      fireEvent.click(screen.getByRole('button', { name: 'Arrow' }))
+
+      // 26 screen px (13 drawing px) from the left centre: out of reach at 200%, so free.
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 126, clientY: 300 })
+      // 20 screen px (10 drawing px) from the right centre: it snaps, and the right box is outlined
+      // 2 drawing px (4 screen px) out.
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 680, clientY: 300 })
+      expect(ctx.strokeRect).toHaveBeenLastCalledWith(498, 258, 104, 84)
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 680, clientY: 300 })
+
+      expect(onChange).toHaveBeenCalledTimes(1)
+      const arrow = last()![2] as LineShape
+      expect(arrow).toMatchObject({ type: 'line', x1: expect.closeTo(263), y1: expect.closeTo(300), x2: 550, y2: 300, endBind: 'right' })
+      expect('startBind' in arrow).toBe(false)
+      // Released, the outline is gone: the last outline painted is the new arrow's highlight.
+      expect(ctx.strokeRect).not.toHaveBeenLastCalledWith(498, 258, 104, 84)
+    })
+
     it('should open the text overlay over its text at 200% at twice its size, and keep it open and focused through a pan', () => {
       const { onChange, canvas } = renderEditor()
       ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
@@ -573,6 +598,42 @@ describe('DrawingEditor', () => {
       expect(document.activeElement).toBe(text)
       expect(onChange).not.toHaveBeenCalled()
     })
+
+    it.each([
+      [
+        'text',
+        (canvas: HTMLCanvasElement) => {
+          fireEvent.click(screen.getByRole('button', { name: 'Text' }))
+          fireEvent.pointerDown(canvas, { ...primary, clientX: 100, clientY: 60 })
+          return screen.getByRole('textbox', { name: 'Text' })
+        },
+      ],
+      [
+        'Label',
+        (canvas: HTMLCanvasElement) => {
+          drag(canvas, [400, 300], [400, 300])
+          act(() => canvas.focus())
+          fireEvent.keyDown(canvas, { key: 'Enter' })
+          return screen.getByRole('textbox', { name: 'Label' })
+        },
+      ],
+    ])('should pan on a right-button drag with a %s edit open, keeping it open and focused, never a change or an undo step (FS-KP5R3 R165)', (_, openEdit) => {
+      const { onChange, canvas } = renderEditor([box])
+      const overlay = openEdit(canvas)
+      expect(document.activeElement).toBe(overlay)
+      const right = { ...primary, button: 2 }
+
+      const notPrevented = fireEvent.mouseDown(canvas, { button: 2 })
+      fireEvent.pointerDown(canvas, { ...right, buttons: 2, clientX: 300, clientY: 300 })
+      fireEvent.pointerMove(canvas, { ...right, buttons: 2, clientX: 320, clientY: 330 })
+      fireEvent.pointerUp(canvas, { ...right, buttons: 0, clientX: 320, clientY: 330 })
+
+      expect(notPrevented).toBe(false)
+      expect(ctx.transform).toHaveBeenLastCalledWith(1, 0, 0, 1, 20, 30)
+      expect(document.activeElement).toBe(overlay)
+      expect(onChange).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveProperty('disabled', true)
+    })
   })
 
   describe('the zoom control (R82)', () => {
@@ -711,6 +772,161 @@ describe('DrawingEditor', () => {
       expect(screen.queryByRole('textbox', { name: 'Label' })).toBeNull()
       // No view to change: a wheel over it scrolls the page as before.
       expect(fireEvent.wheel(canvas, { deltaY: 40, ctrlKey: true })).toBe(true)
+    })
+  })
+
+  describe('the paper (FS-KP5R3 R155–R163)', () => {
+    // What each paint's ground fills with, in order: the paper is the first fill of a paint.
+    let fills: unknown[]
+
+    beforeEach(() => {
+      window.localStorage.clear()
+      fills = []
+      ctx.fillRect.mockImplementation(() => void fills.push(ctx.fillStyle))
+    })
+
+    afterEach(() => {
+      cleanup()
+      document.documentElement.classList.remove('dark')
+      window.localStorage.clear()
+    })
+
+    /** Opens the Paper popover and picks `name` as a mouse would: focus stays where it was. */
+    function pickPaper(name: string) {
+      const paper = screen.getByRole('button', { name: 'Paper' })
+      expect(fireEvent.mouseDown(paper)).toBe(false)
+      fireEvent.click(paper)
+      const swatch = screen.getByRole('button', { name })
+      expect(fireEvent.mouseDown(swatch)).toBe(false)
+      fireEvent.click(swatch)
+    }
+
+    it('should paint a picked paper flat with the grid and handles in it, keep the accent, remember it, and change nothing in the drawing', () => {
+      const { onChange, canvas } = renderEditor([box], { userId: 'u1' })
+      drag(canvas, [400, 300], [400, 300])
+      expect(fills[0]).toBe('#fbf8f3')
+      fills.length = 0
+      ctx.createLinearGradient.mockClear()
+      ctx.arc.mockClear()
+      ctx.fill.mockClear()
+      ctx.stroke.mockClear()
+
+      pickPaper('Snow')
+
+      expect(fills[0]).toBe('#f7f8fa')
+      expect(ctx.createLinearGradient).not.toHaveBeenCalled()
+      expect(ctx.arc).toHaveBeenCalled()
+      // The handles' fill is the paper; their outline and the selection keep the theme's accent.
+      expect(ctx.fill.mock.results.map((result) => result.value)).toContain('#f7f8fa')
+      expect(ctx.stroke.mock.results.map((result) => result.value)).toContain('#d4573b')
+      expect(window.localStorage.getItem('drawingPaper:light:u1')).toBe('snow')
+      expect(screen.queryByRole('dialog', { name: 'Papers' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Paper' }))
+      expect(screen.getByRole('button', { name: 'Snow' }).getAttribute('aria-pressed')).toBe('true')
+      expect(onChange).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveProperty('disabled', true)
+    })
+
+    it("should repaint in each theme's own paper as the theme switches, Warm with its glow", async () => {
+      document.documentElement.classList.add('dark')
+      renderEditor([], { userId: 'u1' })
+      expect(fills[0]).toBe('#1b1714')
+      fills.length = 0
+      pickPaper('Midnight')
+      expect(fills[0]).toBe('#121a2b')
+      fills.length = 0
+      ctx.createLinearGradient.mockClear()
+
+      await act(async () => document.documentElement.classList.remove('dark'))
+      expect(fills[0]).toBe('#fbf8f3')
+      expect(ctx.createLinearGradient).toHaveBeenCalled()
+      fills.length = 0
+
+      await act(async () => document.documentElement.classList.add('dark'))
+      expect(fills[0]).toBe('#121a2b')
+    })
+
+    it("should keep an open Label edit open and focused through a pick, its overlay deciding the halo on the chosen paper", () => {
+      document.documentElement.classList.add('dark')
+      // A grey with 2.6:1 on the dark Warm paper, so haloed there, and 3.0:1 on Black, so not.
+      const { onChange, canvas } = renderEditor([{ ...box, stroke: '#5a5a5a' }])
+      drag(canvas, [400, 300], [400, 300])
+      act(() => canvas.focus())
+      fireEvent.keyDown(canvas, { key: 'Enter' })
+      const label = screen.getByRole('textbox', { name: 'Label' })
+      expect(label.style.textShadow).not.toBe('')
+
+      pickPaper('Black')
+
+      expect(screen.getByRole('textbox', { name: 'Label' })).toBe(label)
+      expect(document.activeElement).toBe(label)
+      expect(label.style.textShadow).toBe('')
+      expect(window.localStorage.getItem('drawingPaper:dark')).toBe('black')
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it('should sit the Paper tile after the zoom control, in the same column (R161)', () => {
+      renderEditor([box])
+      const paperTile = screen.getByRole('button', { name: 'Paper' }).parentElement!
+      const column = paperTile.parentElement!
+      const zoomTile = [...column.children].find((tile) => tile.contains(screen.getByRole('button', { name: 'Zoom in' })))
+
+      expect(zoomTile).toBeDefined()
+      expect(zoomTile).not.toBe(paperTile)
+      expect(zoomTile!.compareDocumentPosition(paperTile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('should keep an open text edit open and focused through a pick, its overlay deciding the halo on the chosen paper', () => {
+      document.documentElement.classList.add('dark')
+      // The grey with 2.6:1 on the dark Warm paper, so haloed there, and 3.0:1 on Black, so not.
+      const grey: TextShape = { id: 't', type: 'text', x: 380, y: 290, text: 'hi', fontSize: 16, width: 40, height: 20, stroke: '#5a5a5a' }
+      const { onChange, canvas } = renderEditor([grey])
+      drag(canvas, [390, 300], [390, 300])
+      act(() => canvas.focus())
+      fireEvent.keyDown(canvas, { key: 'Enter' })
+      const text = screen.getByRole('textbox', { name: 'Text' })
+      expect(text.style.color).toBe('rgb(90, 90, 90)')
+      expect(text.style.textShadow).not.toBe('')
+
+      pickPaper('Black')
+
+      expect(screen.getByRole('textbox', { name: 'Text' })).toBe(text)
+      expect(document.activeElement).toBe(text)
+      expect(text.style.color).toBe('rgb(90, 90, 90)')
+      expect(text.style.textShadow).toBe('')
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it('should close the popover on Escape during a Label edit, leaving the edit open and focused', () => {
+      const { onChange, canvas } = renderEditor([{ ...box, label: 'Plan' }])
+      drag(canvas, [400, 300], [400, 300])
+      act(() => canvas.focus())
+      fireEvent.keyDown(canvas, { key: 'Enter' })
+      const label = screen.getByRole('textbox', { name: 'Label' })
+      fireEvent.change(label, { target: { value: 'Plans' } })
+      const paper = screen.getByRole('button', { name: 'Paper' })
+      expect(fireEvent.mouseDown(paper)).toBe(false)
+      fireEvent.click(paper)
+      expect(screen.getByRole('dialog', { name: 'Papers' })).toBeTruthy()
+
+      fireEvent.keyDown(label, { key: 'Escape' })
+
+      expect(screen.queryByRole('dialog', { name: 'Papers' })).toBeNull()
+      expect(screen.getByRole('textbox', { name: 'Label' })).toBe(label)
+      expect(document.activeElement).toBe(label)
+      expect((label as HTMLTextAreaElement).value).toBe('Plans')
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it('should paint the read-only view on the chosen paper, with no picker', () => {
+      window.localStorage.setItem('drawingPaper:light:u1', 'stone')
+      ctx.createLinearGradient.mockClear()
+
+      renderEditor([box], { readOnly: true, userId: 'u1' })
+
+      expect(fills[0]).toBe('#e3e3e1')
+      expect(ctx.createLinearGradient).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: 'Paper' })).toBeNull()
     })
   })
 

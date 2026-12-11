@@ -7,8 +7,10 @@ import {
   curveShaft,
   lineArrowheads,
   lineShaft,
+  pieceArrowheads,
+  pieceShaft,
 } from './arrowhead'
-import { curvePiece, distanceToCurve } from './curve'
+import { curvePiece, distanceToCurve, distanceToPiece } from './curve'
 import type { Point } from './geometry'
 
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -193,5 +195,36 @@ describe('curveShaft', () => {
 
   it('should have no shaft when the heads take up the whole curve', () => {
     expect(curveShaft({ ...bent, x2: 12, bend: 3, strokeWidth: 2, startArrow: true, endArrow: true })).toBeNull()
+  })
+})
+
+describe('pieceArrowheads and pieceShaft', () => {
+  // A piece cut from a bent line, as a bound end trims it (R173): its own tangents are not the line's.
+  const line = { x1: 0, y1: 0, x2: 200, y2: 0, bend: 40 }
+  const piece = curvePiece(line, 0.2, 0.9)
+  const arrows = { startArrow: true, endArrow: true }
+
+  it('should put each head’s tip on the piece’s end, along the piece’s tangent there', () => {
+    const [startHead, endHead] = pieceArrowheads(piece, arrows, 2)
+    expect(startHead[0]).toEqual(piece.start)
+    expect(endHead[0]).toEqual(piece.end)
+    for (const [[tip, left, right], from] of [[startHead, piece.control], [endHead, piece.control]] as const) {
+      const baseMiddle = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 }
+      expect(between(angle(baseMiddle, tip), angle(from, tip))).toBeCloseTo(0)
+    }
+  })
+
+  it('should stop the shaft at each head’s base, on the piece', () => {
+    const shaft = pieceShaft(piece, arrows, 2)!
+    const depth = 10 * Math.cos(Math.PI / 6)
+    expect(distanceToPiece(shaft.start, piece)).toBeLessThan(0.05)
+    expect(distanceToPiece(shaft.end, piece)).toBeLessThan(0.05)
+    expect(dist(shaft.start, piece.start)).toBeGreaterThan(depth - 0.5)
+    expect(dist(shaft.end, piece.end)).toBeGreaterThan(depth - 0.5)
+  })
+
+  it('should be the whole piece with no heads, and give none', () => {
+    expect(pieceShaft(piece, { startArrow: false, endArrow: false }, 2)).toEqual(piece)
+    expect(pieceArrowheads(piece, { startArrow: false, endArrow: false }, 2)).toEqual([])
   })
 })

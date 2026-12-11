@@ -34,7 +34,9 @@ vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }
 vi.mock('./DrawingEditor', () => ({
   DrawingEditor: ({ initial, onChange, readOnly, userId }: { initial: Drawing; onChange: (d: Drawing) => void; readOnly?: boolean; userId?: string }) =>
     readOnly ? (
-      <div data-testid="paper">{initial.length} shapes shown</div>
+      <div data-testid="paper" data-user-id={userId}>
+        {initial.length} shapes shown
+      </div>
     ) : (
       <div data-testid="editor" data-user-id={userId}>
         <span>{initial.length} shapes</span>
@@ -116,6 +118,15 @@ describe('PlanDrawingPage — opening (R51, R53)', () => {
   it("should hand the editor the signed-in user's id, for its finish hint (FS-KP5R3 R149)", async () => {
     await open()
     expect(screen.getByTestId('editor').dataset.userId).toBe('u1')
+  })
+
+  it("should hand the read-only paper under the loading line the user's id too, for the chosen paper (FS-KP5R3 R163)", async () => {
+    api.getPlanDrawing.mockReturnValue(new Promise(() => {}))
+    render(<PlanDrawingPage planId="plan-1" itemId="item-1" />)
+    await settle()
+
+    expect(screen.getByText('Loading the drawing…')).toBeTruthy()
+    expect(screen.getByTestId('paper').dataset.userId).toBe('u1')
   })
 
   it('should say Back to plan when the plan is not in the plans list or the list fails', async () => {
@@ -237,6 +248,8 @@ describe('PlanDrawingPage — saving (R49, R50, R54)', () => {
     expect(screen.getByText('This drawing was deleted')).toBeTruthy()
     expect(screen.queryByTestId('editor')).toBeNull()
     expect(screen.getByTestId('paper').textContent).toBe('2 shapes shown')
+    // On the chosen paper, as the editor was (FS-KP5R3 R163).
+    expect(screen.getByTestId('paper').dataset.userId).toBe('u1')
     await settle(5000)
     expect(api.savePlanDrawing).toHaveBeenCalledTimes(1)
   })

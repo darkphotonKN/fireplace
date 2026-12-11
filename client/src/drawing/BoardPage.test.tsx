@@ -27,7 +27,7 @@ vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }
 vi.mock('./DrawingEditor', () => ({
   DrawingEditor: ({ initial, onChange, readOnly, userId }: { initial: Drawing; onChange: (d: Drawing) => void; readOnly?: boolean; userId?: string }) =>
     readOnly ? (
-      <div data-testid="paper" />
+      <div data-testid="paper" data-user-id={userId} />
     ) : (
       <div data-testid="editor" data-user-id={userId}>
         <span>{initial.length} shapes</span>
@@ -148,6 +148,15 @@ describe('BoardPage — loading (R20, R4)', () => {
   it("should hand the editor the signed-in user's id, for its finish hint (FS-KP5R3 R149)", async () => {
     await open({ document: null, version: 0, updatedAt: null, link: null })
     expect(screen.getByTestId('editor').dataset.userId).toBe('u1')
+  })
+
+  it("should hand the read-only paper under the loading line the user's id too, for the chosen paper (FS-KP5R3 R163)", async () => {
+    board.getBoard.mockReturnValue(new Promise(() => {}))
+    render(<BoardPage />)
+    await settle()
+
+    expect(screen.getByText('Loading your board…')).toBeTruthy()
+    expect(screen.getByTestId('paper').dataset.userId).toBe('u1')
   })
 })
 

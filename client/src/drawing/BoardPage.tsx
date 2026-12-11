@@ -78,6 +78,8 @@ const primaryButton = cn(
  * it with `next/dynamic` and `ssr: false`.
  */
 export function BoardPage() {
+  // The read-only paper under the line paints the account's chosen paper (FS-KP5R3 R163).
+  const userId = useAuth().user?.id
   const [load, setLoad] = useState<Load>({ phase: 'loading' })
   const sessions = useRef(0)
 
@@ -117,7 +119,7 @@ export function BoardPage() {
     <div className="relative h-full w-full">
       {/* The paper, inert, under the line: the editor never opens over an unread board (R20). */}
       <div inert className="absolute inset-0">
-        <DrawingEditor initial={EMPTY} onChange={() => {}} readOnly />
+        <DrawingEditor initial={EMPTY} onChange={() => {}} readOnly userId={userId} />
       </div>
       <div className="absolute inset-0 flex items-center justify-center p-4">
         <div className={cn(chip, 'flex flex-wrap items-center gap-2 px-4 py-3 text-sm')}>
@@ -204,7 +206,8 @@ function BoardSession({
   onStartOver: () => void
 }) {
   const router = useRouter()
-  // Handed to the editor for its finish hint's record (FS-KP5R3 R149); the editor itself knows nothing of auth.
+  // Handed to the editor for its per-account records, the finish hint's and the paper's (FS-KP5R3
+  // R149, R159); the editor itself knows nothing of auth.
   const userId = useAuth().user?.id
   const [link, setLink] = useState(openedLink)
   /** A leave the save stopped: where it was going (G22). */

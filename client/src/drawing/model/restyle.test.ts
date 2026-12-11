@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MIXED, rearrow, recorner, restyle, selectionArrowheads, selectionCorners, selectionStyle, selectsOnlyLabelled } from './restyle'
 import type { BoxShape, Drawing, LineShape, TextShape } from './shape'
+import { relabel } from './label'
 import { DEFAULT_STYLE } from './style'
 import { buildText, TEXT_SIZES } from './text'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
@@ -361,3 +362,17 @@ describe('selectionCorners (FS-KP5R3 R132)', () => {
     expect(selectionCorners(shapes, new Set(ids))).toBe(want)
   })
 })
+
+describe('picks keep a line’s binds (FS-KP5R3 R181)', () => {
+  const bound: LineShape = { ...line, bend: 12, startBind: 'r', endBind: 'e' }
+  const ids = new Set(['l'])
+
+  it('should keep both binds through a style, an arrowheads and a Label pick', () => {
+    const binds = { startBind: 'r', endBind: 'e', bend: 12 }
+
+    expect(restyle([rect, ellipse, bound], ids, { stroke: '#e03131', strokeWidth: 4, fontSize: 16 }, measurer)[2]).toMatchObject(binds)
+    expect(rearrow([rect, ellipse, bound], ids, 'both')[2]).toMatchObject(binds)
+    expect(relabel(bound, 'go')).toMatchObject({ ...binds, label: 'go' })
+  })
+})
+

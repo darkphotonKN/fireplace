@@ -85,29 +85,51 @@ export interface CurvePiece {
   end: Point
 }
 
+/** The whole curve as a piece: its endpoints and its control point, exactly. */
+export function curveAsPiece(curve: Curve): CurvePiece {
+  return { start: { x: curve.x1, y: curve.y1 }, control: curveControl(curve), end: { x: curve.x2, y: curve.y2 } }
+}
+
 /**
  * The curve between `from` and `to` (0 ≤ from < to ≤ 1), as a quadratic of its own. Its points are
  * the curve's blossom at (from, from), (from, to) and (to, to), so 0 and 1 give the curve's own
  * endpoints and control point exactly.
  */
 export function curvePiece(curve: Curve, from: number, to: number): CurvePiece {
-  const c = curveControl(curve)
+  return subPiece(curveAsPiece(curve), from, to)
+}
+
+/** The piece of `piece` between `from` and `to` (0 ≤ from < to ≤ 1), as `curvePiece` cuts a curve. */
+export function subPiece({ start: p0, control: c, end: p2 }: CurvePiece, from: number, to: number): CurvePiece {
   const blossom = (u: number, v: number): Point => {
     const a = (1 - u) * (1 - v)
     const b = u * (1 - v) + v * (1 - u)
     const d = u * v
-    return { x: a * curve.x1 + b * c.x + d * curve.x2, y: a * curve.y1 + b * c.y + d * curve.y2 }
+    return { x: a * p0.x + b * c.x + d * p2.x, y: a * p0.y + b * c.y + d * p2.y }
   }
   return { start: blossom(from, from), control: blossom(from, to), end: blossom(to, to) }
 }
 
+/** The point at `t` along a piece (0 = its start, 1 = its end). */
+export function piecePoint({ start, control, end }: CurvePiece, t: number): Point {
+  const a = (1 - t) * (1 - t)
+  const b = 2 * t * (1 - t)
+  const d = t * t
+  return { x: a * start.x + b * control.x + d * end.x, y: a * start.y + b * control.y + d * end.y }
+}
+
 /** The curve's tight axis-aligned box: its endpoints and, on each axis, its extreme if it has one. */
 export function curveBox(curve: Curve): Box {
-  const c = curveControl(curve)
-  const points = [{ x: curve.x1, y: curve.y1 }, { x: curve.x2, y: curve.y2 }]
+  return pieceBox(curveAsPiece(curve))
+}
+
+/** A piece's tight axis-aligned box, as `curveBox` boxes a whole curve. */
+export function pieceBox(piece: CurvePiece): Box {
+  const { start, control: c, end } = piece
+  const points = [start, end]
   // Where the derivative on an axis is 0: t = (p0 − c) / (p0 − 2c + p2), when inside the curve.
-  for (const t of [extremeAt(curve.x1, c.x, curve.x2), extremeAt(curve.y1, c.y, curve.y2)]) {
-    if (t !== null) points.push(pointAt(curve, c, t))
+  for (const t of [extremeAt(start.x, c.x, end.x), extremeAt(start.y, c.y, end.y)]) {
+    if (t !== null) points.push(piecePoint(piece, t))
   }
   const xs = points.map((p) => p.x)
   const ys = points.map((p) => p.y)
@@ -143,10 +165,28 @@ export function distanceToCurve(point: Point, curve: Curve): number {
   if (!c) return distanceToSegment(point, curve.x1, curve.y1, curve.x2, curve.y2)
   // Even, so the curve's middle is a vertex and measured exactly.
   const pieces = Math.min(2 * Math.ceil(Math.sqrt(Math.abs(curve.bend ?? 0) / FLATNESS) / 2), MAX_PIECES)
+  return distanceToPolyline(point, { x: curve.x1, y: curve.y1 }, pieces, (t) => pointAt(curve, c, t))
+}
+
+/**
+ * The shortest distance from `point` to a piece of a curve, as `distanceToCurve` measures a whole
+ * one: a straight piece is its segment; a bent one a polyline whose chords stray at most
+ * |start − 2 × control + end| / 4k² from it, k picked to keep that under FLATNESS, up to MAX_PIECES.
+ */
+export function distanceToPiece(point: Point, piece: CurvePiece): number {
+  const { start, control, end } = piece
+  const turn = Math.hypot(start.x - 2 * control.x + end.x, start.y - 2 * control.y + end.y)
+  if (turn === 0 || !Number.isFinite(turn)) return distanceToSegment(point, start.x, start.y, end.x, end.y)
+  const pieces = Math.min(2 * Math.ceil(Math.sqrt(turn / (4 * FLATNESS)) / 2), MAX_PIECES)
+  return distanceToPolyline(point, start, pieces, (t) => piecePoint(piece, t))
+}
+
+/** The distance from `point` to the polyline from `first` through `at(i / pieces)`, i = 1…pieces. */
+function distanceToPolyline(point: Point, first: Point, pieces: number, at: (t: number) => Point): number {
   let nearest = Infinity
-  let from = { x: curve.x1, y: curve.y1 }
+  let from = first
   for (let i = 1; i <= pieces; i++) {
-    const to = pointAt(curve, c, i / pieces)
+    const to = at(i / pieces)
     nearest = Math.min(nearest, distanceToSegment(point, from.x, from.y, to.x, to.y))
     from = to
   }

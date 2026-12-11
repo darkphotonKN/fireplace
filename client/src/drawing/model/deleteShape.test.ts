@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deleteShapes } from './deleteShape'
-import type { Drawing, LineShape, Shape } from './shape'
+import type { BoxShape, Drawing, LineShape, Shape } from './shape'
 import { DEFAULT_STYLE } from './style'
 
 const shape = (id: string): Shape => ({ id, type: 'rectangle', x: 0, y: 0, width: 10, height: 10, ...DEFAULT_STYLE })
@@ -43,5 +43,22 @@ describe('deleteShapes', () => {
     { name: 'an empty drawing', shapes: [] as Drawing, ids: ['a'] },
   ])('returns the same list (identity kept) for $name', ({ shapes, ids }) => {
     expect(deleteShapes(shapes, new Set(ids))).toBe(shapes)
+  })
+
+  it('frees every end bound to a deleted box where it is painted, keeping its bend and its other bind (R178)', () => {
+    // Centres (50, 50) and (350, 50), stroke 1: the line is painted from x = 100.5.
+    const square: BoxShape = { id: 'sq', type: 'rectangle', x: 0, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
+    const oval: BoxShape = { ...square, id: 'ov', type: 'ellipse', x: 300 }
+    const bound: LineShape = { ...dot, id: 'l', x1: 50, y1: 50, x2: 350, y2: 50, bend: 10, startBind: 'sq', endBind: 'ov', strokeWidth: 1 }
+
+    const [, left] = deleteShapes([square, oval, bound], new Set(['sq'])) as [BoxShape, LineShape]
+
+    expect(left).toMatchObject({ x2: 350, y2: 50, bend: 10, endBind: 'ov' })
+    expect('startBind' in left).toBe(false)
+    // On the square's grown right side, where the bent line left it.
+    expect(left.x1).toBeCloseTo(100.5, 6)
+    expect(left.y1).not.toBeCloseTo(50, 1)
+    // A deleted line takes nothing from its boxes.
+    expect(deleteShapes([square, oval, bound], new Set(['l']))).toEqual([square, oval])
   })
 })

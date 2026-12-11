@@ -6,6 +6,7 @@ import { canvasTextMeasurer } from './canvas/canvasTextMeasurer'
 import { useFireLook } from './canvas/fireLook'
 import { useFontFamilies } from './canvas/fonts'
 import { applyView, paintGrid, paintGround, paintScene } from './canvas/paint'
+import { chosenLook, papersOf } from './canvas/papers'
 import type { Size } from './canvas/canvasSize'
 import { useFitView } from './canvas/useFitView'
 import { START_VIEW, visibleArea, type View } from './canvas/view'
@@ -18,6 +19,7 @@ import {
   initialEditorState,
   marqueeBox,
   sceneShapes,
+  snapTarget,
   unreportedChange,
   type Tool,
 } from './editor/editorState'
@@ -40,9 +42,11 @@ import type { Drawing } from './model/shape'
 import type { Arrowheads, Style } from './model/style'
 import { fontOf, type Font } from './model/text'
 import { LabelEditor } from './ui/LabelEditor'
+import { PaperPicker } from './ui/PaperPicker'
 import { StylePanel } from './ui/StylePanel'
 import { TextEditor } from './ui/TextEditor'
 import { Toolbar } from './ui/Toolbar'
+import { usePaper } from './ui/usePaper'
 import { ZoomControl } from './ui/ZoomControl'
 
 export interface DrawingEditorProps {
@@ -53,8 +57,9 @@ export interface DrawingEditorProps {
   /** Shows the drawing only: no tools, no style panel, no selection, no keys, so nothing changes. */
   readOnly?: boolean
   /**
-   * The signed-in user, handed to the text and Label editors for their finish hint's record (R149).
-   * The host reads it; the editor knows nothing of auth (R6).
+   * The signed-in user, for the records kept per account in this browser: the finish hint's (R149)
+   * and the chosen paper's (R159), read-only included (R163). The host reads it; the editor knows
+   * nothing of auth (R6).
    */
   userId?: string
 }
@@ -74,15 +79,26 @@ const clipboard = inMemoryClipboard()
  * and `ssr: false`. Remount it (a new `key`) to open other shapes.
  */
 export function DrawingEditor({ initial, onChange, readOnly = false, userId }: DrawingEditorProps) {
-  return readOnly ? <DrawingViewer drawing={initial} /> : <Editor initial={initial} onChange={onChange} userId={userId} />
+  return readOnly ? <DrawingViewer drawing={initial} userId={userId} /> : <Editor initial={initial} onChange={onChange} userId={userId} />
 }
 
 /**
- * The drawing, to look at only: the canvas painted with the shapes and nothing else, fitted as the
- * editor opens (R88). No view input, so a wheel over it scrolls the page.
+ * The shown theme's fire look on the account's chosen paper (FS-KP5R3 R158), and the choice. A pick
+ * repaints at once, as a theme switch does, and is never a change to the drawing.
  */
-function DrawingViewer({ drawing }: { drawing: Drawing }) {
-  const look = useFireLook()
+function useChosenLook(userId: string | undefined) {
+  const themeLook = useFireLook()
+  const choice = usePaper(userId)
+  const look = useMemo(() => chosenLook(choice.theme, themeLook, choice.paper), [choice.theme, themeLook, choice.paper])
+  return { themeLook, look, ...choice }
+}
+
+/**
+ * The drawing, to look at only: the canvas painted with the shapes and nothing else, on the chosen
+ * paper (R163), fitted as the editor opens (R88). No view input, so a wheel over it scrolls the page.
+ */
+function DrawingViewer({ drawing, userId }: { drawing: Drawing; userId?: string }) {
+  const { look } = useChosenLook(userId)
   const [view, setView] = useState<View>(START_VIEW)
   const { onResize } = useFitView(drawing, measurer, setView)
   const families = useFontFamilies()
@@ -106,7 +122,9 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
   // Tool and Selection always start fresh.
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditorState)
   const { tool, shapes, draft, selectedIds, move, marquee, resize, editing, labelEdit, currentStyle, currentArrowheads, currentCorners, remeasured } = state
-  const look = useFireLook()
+  // Everything the look goes to paints and decides its halo on the chosen paper (R158).
+  const { themeLook, look, theme, paper, pick: pickPaper } = useChosenLook(userId)
+  const papers = useMemo(() => papersOf(theme, themeLook), [theme, themeLook])
   // Each face's family, as the measurer resolves it, so text paints in the face it was measured in.
   // A face arriving repaints, and its texts are measured again in it (R109).
   const remeasure = useCallback((font: Font) => dispatch({ type: 'remeasureFont', font, measurer }), [])
@@ -179,8 +197,11 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
         // In the style the shape will be made with, so a pick mid-draw shows at once.
         preview: shape && { shape, style: currentStyle },
         selection: selectionBoxes(visible, selectedIds),
-        handles: owner ? shapeHandles(owner) : undefined,
+        // A bound line's end handles sit on its painted ends, found in the scene's shapes (R174).
+        handles: owner ? shapeHandles(owner, visible) : undefined,
         marquee: marqueeBox(marquee),
+        // The box a line end being drawn or dragged snaps to (R175).
+        snap: snapTarget(draft, visible, resize),
         measurer,
         families,
         labelEdit,
@@ -194,7 +215,7 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
   const cursorAt = useCallback(
     (point: Point) => {
       const owner = handleShape({ tool, selectedIds, editing, labelEdit }, shapes)
-      const handle = owner && handleAt(owner, point, view.zoom)
+      const handle = owner && handleAt(owner, point, view.zoom, shapes)
       return handle ? handleCursor(handle) : null
     },
     [tool, selectedIds, editing, labelEdit, shapes, view.zoom],
@@ -248,7 +269,7 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
   const commitLabel = useCallback(() => dispatch({ type: 'commitLabel' }), [])
   const cancelLabel = useCallback(() => dispatch({ type: 'cancelLabel' }), [])
   // A press hits a line's label box as laid out with the painter's measurer; a press, move or
-  // release reads its screen-size tolerances at the view's zoom (R85).
+  // release reads its screen-size tolerances at the view's zoom (R85), and a draw its snap reach (R169).
   const { zoom } = view
   const canvasDispatch = useCallback(
     (action: CanvasAction) => {
@@ -259,6 +280,10 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
           return dispatch({ ...action, measurer, zoom })
         case 'moveUpdate':
         case 'moveEnd':
+        case 'drawStart':
+        case 'drawMove':
+        case 'drawEnd':
+        case 'setShift':
           return dispatch({ ...action, zoom })
         default:
           return dispatch(action)
@@ -351,9 +376,11 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
           backdrop={look}
         />
       </div>
-      {/* The zoom control in the top-right corner, opposite the style panel (R82). */}
-      <div className="absolute right-2 top-16">
+      {/* The zoom control in the top-right corner, opposite the style panel (R82), and the paper
+          picker in its own tile directly below it (R161). */}
+      <div className="absolute right-2 top-16 flex flex-col items-end gap-2">
         <ZoomControl zoom={view.zoom} onZoom={zoomTo} onFit={fit} />
+        <PaperPicker papers={papers} current={paper} onPick={pickPaper} />
       </div>
     </div>
   )

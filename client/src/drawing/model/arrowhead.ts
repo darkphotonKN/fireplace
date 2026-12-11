@@ -1,7 +1,7 @@
 import { isZeroLength, type Segment } from './bounds'
-import { curveControl, curvePiece, curveTangent, isBent, type CurvePiece } from './curve'
+import { curveAsPiece, curveControl, isBent, subPiece, type CurvePiece } from './curve'
 import type { Point } from './geometry'
-import type { LineShape } from './shape'
+import type { ArrowFlags, LineShape } from './shape'
 
 /**
  * Arrowhead size: each side is `max(min, perStrokeWidth × strokeWidth)` px,
@@ -80,16 +80,39 @@ export function lineShaft(
  * when the heads take up the whole curve.
  */
 export function curveShaft(line: HeadedLine): CurvePiece | null {
-  const depth = headDepth(line.strokeWidth)
-  const intoStart = curveTangent(line, 0)
-  const atEnd = curveTangent(line, 1)
-  const intoEnd = { x: -atEnd.x, y: -atEnd.y }
+  return pieceShaft(curveAsPiece(line), line, line.strokeWidth)
+}
+
+/**
+ * The part of a piece of a curve painted as a stroke, as `curveShaft` paints a whole one: from its
+ * start, or the start head's base, to its end, or the end head's base (R173: a bound line's painted
+ * piece). Null when the heads take up the whole piece.
+ */
+export function pieceShaft(piece: CurvePiece, arrows: Readonly<ArrowFlags>, strokeWidth: number): CurvePiece | null {
+  const depth = headDepth(strokeWidth)
+  const { start, control, end } = piece
+  // The derivative at each end, turned to point into the piece: 2 × (control − start), 2 × (control − end).
+  const intoStart = { x: 2 * (control.x - start.x), y: 2 * (control.y - start.y) }
+  const intoEnd = { x: -(2 * (end.x - control.x)), y: -(2 * (end.y - control.y)) }
   // 2c − p0 − p2, the same seen from either end: how the curve turns away from its end tangent.
   const turn = { x: (intoStart.x + intoEnd.x) / 2, y: (intoStart.y + intoEnd.y) / 2 }
-  const from = line.startArrow ? baseCrossing(intoStart, turn, depth) : 0
-  const back = line.endArrow ? baseCrossing(intoEnd, turn, depth) : 0
+  const from = arrows.startArrow ? baseCrossing(intoStart, turn, depth) : 0
+  const back = arrows.endArrow ? baseCrossing(intoEnd, turn, depth) : 0
   if (from === null || back === null || from >= 1 - back) return null
-  return curvePiece(line, from, 1 - back)
+  return subPiece(piece, from, 1 - back)
+}
+
+/**
+ * The heads a piece of a curve paints (R173), start first, one at each flagged end: the tip on the
+ * piece's end, pointing along its tangent there, away from its control point (from its other end,
+ * where the control point sits on the tip). A zero-length piece has none.
+ */
+export function pieceArrowheads({ start, control, end }: CurvePiece, arrows: Readonly<ArrowFlags>, strokeWidth: number): Arrowhead[] {
+  const away = (tip: Point, other: Point) => (control.x === tip.x && control.y === tip.y ? other : control)
+  return [
+    arrows.startArrow ? arrowheadPoints(start, away(start, end), strokeWidth) : null,
+    arrows.endArrow ? arrowheadPoints(end, away(end, start), strokeWidth) : null,
+  ].filter((head): head is Arrowhead => head !== null)
 }
 
 /**

@@ -3,6 +3,7 @@ import type { Box, Point } from './geometry'
 import { containedIn, MARQUEE_THRESHOLD, marqueeRect, passesMarqueeThreshold, shapesInMarquee } from './marquee'
 import type { LineShape, Shape, TextShape } from './shape'
 import { DEFAULT_STYLE } from './style'
+import { boundFixture } from '../test/boundLine'
 
 describe('passesMarqueeThreshold', () => {
   const press = { x: 100, y: 100 }
@@ -103,5 +104,12 @@ describe('shapesInMarquee', () => {
 
   it('should pick nothing from an empty drawing', () => {
     expect(shapesInMarquee([], marquee)).toEqual([])
+  })
+})
+
+describe('shapesInMarquee with a bound line', () => {
+  it('should select a bound line by its painted piece, leaving the box out', () => {
+    const { drawing } = boundFixture()
+    expect(shapesInMarquee(drawing, { x: 95, y: 40, width: 215, height: 20 })).toEqual(['l'])
   })
 })

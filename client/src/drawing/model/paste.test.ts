@@ -81,3 +81,29 @@ describe('placeCopies', () => {
   })
 
 })
+
+describe('copies of bound lines (FS-KP5R3 R180)', () => {
+  // Centres (50, 50) and (350, 50), stroke 1: the line is painted from x = 100.5 to x = 299.5.
+  const square: BoxShape = { ...box, id: 'sq', type: 'rectangle', x: 0, y: 0, width: 100, height: 100, strokeWidth: 1 }
+  const oval: BoxShape = { ...box, id: 'ov', x: 300, y: 0, width: 100, height: 100, strokeWidth: 1 }
+  const bound: LineShape = {
+    id: 'l', type: 'line', x1: 50, y1: 50, x2: 350, y2: 50, startArrow: true, endArrow: true, startBind: 'sq', endBind: 'ov', stroke: '#1971c2', strokeWidth: 1, fontSize: 24,
+  }
+  const shapes: Shape[] = [square, oval, bound]
+
+  it('should keep a bind to a box copied with the line and free an end whose box is left out, where it is painted', () => {
+    const [, copy] = copiedShapes(shapes, new Set(['sq', 'l'])) as [BoxShape, LineShape]
+
+    expect(copy).toMatchObject({ x1: 50, y1: 50, y2: 50, startBind: 'sq' })
+    expect('endBind' in copy).toBe(false)
+    expect(copy.x2).toBeCloseTo(299.5, 6)
+    // The original is untouched.
+    expect(shapes[2]).toBe(bound)
+  })
+
+  it('should bind a placed copy to its box’s copy, by the new ids', () => {
+    const copied = copiedShapes(shapes, new Set(['sq', 'ov', 'l']))
+
+    expect(placeCopies(copied, ['n1', 'n2', 'n3'], 16)[2]).toEqual({ ...bound, id: 'n3', x1: 66, y1: 66, x2: 366, y2: 66, startBind: 'n1', endBind: 'n2' })
+  })
+})
