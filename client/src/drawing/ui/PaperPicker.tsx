@@ -72,7 +72,7 @@ export function PaperPicker({ papers, current, onPick }: PaperPickerProps) {
           id={popoverId}
           role="dialog"
           aria-label="Papers"
-          className="absolute right-full top-0 mr-2 grid grid-cols-3 gap-1.5 rounded-tile border border-border bg-card/95 p-2 shadow-tile backdrop-blur-sm"
+          className="absolute right-full top-0 mr-2 grid w-max grid-cols-[repeat(3,1.75rem)] gap-1.5 rounded-tile border border-border bg-card/95 p-2 shadow-tile backdrop-blur-sm"
         >
           {papers.map(({ id, name, value }) => (
             <button

@@ -47,6 +47,16 @@ describe('PaperPicker (FS-KP5R3 R161)', () => {
     ])
   })
 
+  it('should size the popover to its three swatch columns, not to the narrow tile it hangs off', () => {
+    const { paper } = renderPicker()
+    fireEvent.click(paper())
+    // Pinned beside a one-button tile, a shrink-to-fit popover collapses its columns and the
+    // swatches pile on top of each other; it takes its own width and fixed column tracks instead.
+    const popover = screen.getByRole('dialog', { name: 'Papers' })
+    expect(popover.className).toContain('w-max')
+    expect(popover.className).toContain('grid-cols-[repeat(3,1.75rem)]')
+  })
+
   it('should pick a swatch and close', () => {
     const { onPick, paper, swatches } = renderPicker()
     fireEvent.click(paper())
