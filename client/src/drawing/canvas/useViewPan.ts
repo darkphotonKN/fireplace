@@ -1,11 +1,19 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { panBy, type View } from './view'
 
-/** The middle button, as `PointerEvent.button` reports a press. */
-const MIDDLE = 1
-/** `PointerEvent.buttons` bits: the primary and the middle button. */
-const PRIMARY_HELD = 1
-const MIDDLE_HELD = 4
+/**
+ * The buttons that drag a pan whatever the tool, as `PointerEvent.button` reports a press, each with
+ * its `PointerEvent.buttons` bit: the middle and the secondary (right).
+ */
+const PAN_BUTTONS: ReadonlyMap<number, number> = new Map([
+  [1, 4],
+  [2, 2],
+])
+/**
+ * The primary button's `PointerEvent.buttons` bit: it pans only with Space held, and every draw and
+ * Select gesture is its.
+ */
+export const PRIMARY_HELD = 1
 
 /** A pan by dragging, while one is under way. */
 interface Pan {
@@ -25,20 +33,24 @@ export interface ViewPan {
   cursor: string | null
   /** A primary press now pans (Space is held), so it is nothing else: not a click, not a double-click. */
   primaryPans: boolean
-  /** A middle press, or a primary press with Space held, starts a pan. */
+  /**
+   * A middle or right press, or a primary press with Space held, starts a pan; while one is under
+   * way, every press is the pan's.
+   */
   onPointerDown: (event: PointerEvent<HTMLCanvasElement>) => boolean
   onPointerMove: (event: PointerEvent<HTMLCanvasElement>) => boolean
   /** A release, a cancel or a lost capture of the pan's pointer ends it. */
   onPointerEnd: (event: PointerEvent<HTMLCanvasElement>) => boolean
-  /** A middle press keeps its default from the page: no autoscroll, and focus stays put. */
+  /** A middle or right press keeps its default from the page: no autoscroll, and focus stays put. */
   onMouseDown: (event: MouseEvent<HTMLCanvasElement>) => void
 }
 
 /**
- * Dragging the view (FS-KP5R3 R80, R81, R86): a middle-button drag, or a primary drag while Space is
- * held (`panKeyHeld`), pans the view with the pointer. A pan touches nothing but the view: it never
- * starts, ends or cancels a shape gesture, nor finishes an open edit. Releasing Space ends a pan it
- * started. Only while `onViewChange` is present: absent, as in the read-only viewer, nothing pans.
+ * Dragging the view (FS-KP5R3 R80, R81, R86, R165): a middle- or right-button drag, or a primary
+ * drag while Space is held (`panKeyHeld`), pans the view with the pointer. A pan touches nothing but
+ * the view: it never starts, ends or cancels a shape gesture, nor finishes an open edit. Releasing
+ * Space ends a pan it started; pressing another button mid-pan does nothing (R167). Only while
+ * `onViewChange` is present: absent, as in the read-only viewer, nothing pans.
  */
 export function useViewPan(
   onViewChange: ((update: (view: View) => View) => void) | undefined,
@@ -67,12 +79,20 @@ export function useViewPan(
     cursor: panning ? 'grabbing' : primaryPans ? 'grab' : null,
     primaryPans,
     onPointerDown: (event) => {
+      const was = pan.current
+      // The pan's own pointer pressing with the pan's button up: its release was lost, so the pan is
+      // over and this press is taken afresh.
+      if (was && owns(event) && (event.buttons & was.held) === 0) stop()
+      // One gesture at a time (R81): while a pan is under way, another pointer's press is the pan's
+      // and does nothing, as is another button of its own pointer (R167).
+      else if (was) return true
       if (!canPan || !event.isPrimary) return false
       const byKey = event.button === 0 && primaryPans
-      if (event.button !== MIDDLE && !byKey) return false
+      const held = byKey ? PRIMARY_HELD : PAN_BUTTONS.get(event.button)
+      if (held === undefined) return false
       event.currentTarget.setPointerCapture(event.pointerId)
       const { pointerId, clientX, clientY } = event
-      pan.current = { pointerId, held: byKey ? PRIMARY_HELD : MIDDLE_HELD, byKey, clientX, clientY }
+      pan.current = { pointerId, held, byKey, clientX, clientY }
       setPanning(true)
       return true
     },
@@ -97,7 +117,7 @@ export function useViewPan(
       return true
     },
     onMouseDown: (event) => {
-      if (canPan && event.button === MIDDLE) event.preventDefault()
+      if (canPan && PAN_BUTTONS.has(event.button)) event.preventDefault()
     },
   }
 }

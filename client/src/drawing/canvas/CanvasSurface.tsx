@@ -3,7 +3,7 @@ import type { EditorAction, Tool } from '../editor/editorState'
 import type { Point } from '../model/geometry'
 import { canvasSize, type CanvasSize, type Size } from './canvasSize'
 import { screenPointOf } from './screenPoint'
-import { useViewPan } from './useViewPan'
+import { PRIMARY_HELD, useViewPan } from './useViewPan'
 import { useViewWheel } from './useViewWheel'
 import { START_VIEW, toDrawing, type View } from './view'
 
@@ -59,13 +59,14 @@ export interface CanvasSurfaceProps {
   /**
    * Changes the view, given how to change the one in force (a state setter's updater, so wheel
    * events between renders all count). Present, the wheel over the canvas zooms and pans and never
-   * reaches the page (R79, R80); absent, the wheel is left to the page (R88).
+   * reaches the page (R79, R80), and the browser's context menu is kept off the canvas (R166);
+   * absent, the wheel and the menu are left to the page (R88).
    */
   onViewChange?: (update: (view: View) => View) => void
   /**
    * Space is held for a pan (R80, R81): a primary drag pans the view instead of drawing, selecting
-   * or finishing an edit, under a `grab` cursor. A middle-button drag pans whatever this says. Both
-   * only where the view may change (`onViewChange`).
+   * or finishing an edit, under a `grab` cursor. A middle- or right-button drag pans whatever this
+   * says (R165). All only where the view may change (`onViewChange`).
    */
   panKeyHeld?: boolean
 }
@@ -73,6 +74,7 @@ export interface CanvasSurfaceProps {
 const noPaint = () => {}
 const noDispatch = () => {}
 const randomId = () => crypto.randomUUID()
+const preventDefault = (event: MouseEvent) => event.preventDefault()
 /** Pointer types that move while no button is pressed (touch only moves in contact). */
 const HOVERING_POINTERS = new Set(['mouse', 'pen'])
 /** Default under Select, a crosshair for drawing tools, the text cursor for Text. */
@@ -282,6 +284,12 @@ export function CanvasSurface({
       if (wanted !== hoverCursor) setHoverCursor(wanted)
       return
     }
+    // The primary went up with another button still held: browsers report that release as a move,
+    // and it is the gesture's own release all the same (R167).
+    if (event.buttons !== 0 && (event.buttons & PRIMARY_HELD) === 0) {
+      endGesture(event)
+      return
+    }
     if (isMoving(event)) {
       // Shift squares a resized corner or snaps a dragged line end.
       dispatch({ type: 'moveUpdate', point: trackedPointOf(event), shift: event.shiftKey })
@@ -293,6 +301,11 @@ export function CanvasSurface({
 
   const onPointerUp = (event: PointerEvent<HTMLCanvasElement>) => {
     if (pan.onPointerEnd(event)) return
+    endGesture(event)
+  }
+
+  /** The owning pointer's draw or move ends where it is: a draft commits, a move drops. */
+  const endGesture = (event: PointerEvent<HTMLCanvasElement>) => {
     if (isMoving(event)) {
       movingPointer.current = null
       lastPointer.current = null
@@ -325,13 +338,17 @@ export function CanvasSurface({
         style={{ display: 'block', touchAction: 'none', cursor: pan.cursor ?? (cursorAt && hoverCursor) ?? CURSORS[tool] }}
         onPointerDown={onPointerDown}
         // A Text press's mousedown would move focus to the page, stealing it from the text overlay
-        // that press just opened; while editing, a press only finishes the edit. A middle press
-        // pans (and leaves an open edit focused). Any other press keeps its default, so a focused
-        // toolbar or style-panel button loses focus.
+        // that press just opened; while editing, a press only finishes the edit. A middle or right
+        // press pans (and leaves an open edit focused). Any other press keeps its default, so a
+        // focused toolbar or style-panel button loses focus.
         onMouseDown={(event) => {
           pan.onMouseDown(event)
           if (tool === 'text' || onFinishEdit) event.preventDefault()
         }}
+        // Where the view can change, a right press pans, so the canvas opens no browser menu: not on
+        // the press, not on a right-drag's release, not from the menu key (R166). The read-only
+        // viewer keeps it.
+        onContextMenu={onViewChange ? preventDefault : undefined}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={cancelGesture}

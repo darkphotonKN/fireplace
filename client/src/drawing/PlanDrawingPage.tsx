@@ -90,6 +90,8 @@ function usePlanName(planId: string): string | null {
  * Client only: the route loads it with `next/dynamic` and `ssr: false`.
  */
 export function PlanDrawingPage({ planId, itemId }: { planId: string; itemId: string }) {
+  // The read-only paper under the line paints the account's chosen paper (FS-KP5R3 R163).
+  const userId = useAuth().user?.id
   const [load, setLoad] = useState<Load>({ phase: 'loading' })
   const sessions = useRef(0)
   const planName = usePlanName(planId)
@@ -146,7 +148,7 @@ export function PlanDrawingPage({ planId, itemId }: { planId: string; itemId: st
     >
       {/* The paper, inert, under the line: the editor never opens over an unread drawing. */}
       <div inert className="absolute inset-0">
-        <DrawingEditor initial={EMPTY} onChange={() => {}} readOnly />
+        <DrawingEditor initial={EMPTY} onChange={() => {}} readOnly userId={userId} />
       </div>
       <div className="absolute inset-0 flex items-center justify-center p-4">
         <div className={cn(chip, 'flex flex-wrap items-center gap-2 px-4 py-3 text-sm')}>
@@ -199,7 +201,8 @@ function DrawingSession({
   back: { href: string; label: string }
 }) {
   const router = useRouter()
-  // Handed to the editor for its finish hint's record (FS-KP5R3 R149); the editor itself knows nothing of auth.
+  // Handed to the editor for its per-account records, the finish hint's and the paper's (FS-KP5R3
+  // R149, R159); the editor itself knows nothing of auth.
   const userId = useAuth().user?.id
   /** A save or a read answered 404: the drawing was deleted or archived, or access went (R54). */
   const [deleted, setDeleted] = useState(false)
@@ -280,7 +283,7 @@ function DrawingSession({
       }
     >
       {deleted ? (
-        <DrawingEditor key="deleted" initial={autosave.drawing} onChange={() => {}} readOnly />
+        <DrawingEditor key="deleted" initial={autosave.drawing} onChange={() => {}} readOnly userId={userId} />
       ) : (
         <DrawingEditor key={autosave.editing.key} initial={autosave.editing.shapes} onChange={autosave.change} userId={userId} />
       )}

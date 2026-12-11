@@ -1,5 +1,6 @@
 import { isZeroLength } from './bounds'
-import { distanceToCurve } from './curve'
+import { trimmedPiece } from './bind'
+import { distanceToCurve, distanceToPiece } from './curve'
 import type { Box, Point } from './geometry'
 import { layoutLineLabel } from './label'
 import type { BoxShape, Drawing, LineShape, Shape, TextShape } from './shape'
@@ -13,19 +14,20 @@ export const LINE_HIT_TOLERANCE = 6
  * Topmost = latest in the list, across all types. A box shape is hit inside, edges inclusive,
  * no tolerance, and never when zero-width or zero-height. A line is hit near its stroke, within
  * LINE_HIT_TOLERANCE screen px at `zoom` (FS-KP5R3 R85) or half its stroke width, whichever is
- * more, and, given the `measurer` its Label is laid out with, anywhere in its label box.
+ * more, and, given the `measurer` its Label is laid out with, anywhere in its label box. A line with
+ * a bound end is measured to its painted piece (R174), so a press inside the box hits the box.
  */
 export function hitTest(shapes: Drawing, point: Point, measurer?: TextMeasurer, zoom = 1): string | null {
   for (let i = shapes.length - 1; i >= 0; i--) {
-    if (contains(shapes[i], point, measurer, zoom)) return shapes[i].id
+    if (contains(shapes[i], point, measurer, zoom, shapes)) return shapes[i].id
   }
   return null
 }
 
-function contains(shape: Shape, point: Point, measurer: TextMeasurer | undefined, zoom: number): boolean {
+function contains(shape: Shape, point: Point, measurer: TextMeasurer | undefined, zoom: number, shapes: Drawing): boolean {
   switch (shape.type) {
     case 'line':
-      return lineContains(shape, point, zoom) || (measurer !== undefined && lineLabelContains(shape, point, measurer))
+      return lineContains(shape, point, zoom, shapes) || (measurer !== undefined && lineLabelContains(shape, point, measurer))
     case 'text':
       return textContains(shape, point)
     default:
@@ -40,12 +42,15 @@ function textContains(shape: TextShape, point: Point): boolean {
 }
 
 /**
- * Near the curve (the segment while straight), boundary inclusive, never the arrowheads. Only a
- * zero-length line is degenerate; a horizontal or vertical one is hit normally.
+ * Near the curve (the segment while straight), or near its painted piece when a bound end trims it,
+ * boundary inclusive, never the arrowheads. Only a zero-length line is degenerate; a horizontal or
+ * vertical one is hit normally.
  */
-function lineContains(line: LineShape, point: Point, zoom: number): boolean {
+function lineContains(line: LineShape, point: Point, zoom: number, shapes: Drawing): boolean {
   if (isZeroLength(line)) return false
-  return distanceToCurve(point, line) <= Math.max(LINE_HIT_TOLERANCE / zoom, line.strokeWidth / 2)
+  const piece = trimmedPiece(line, shapes)
+  const distance = piece ? distanceToPiece(point, piece) : distanceToCurve(point, line)
+  return distance <= Math.max(LINE_HIT_TOLERANCE / zoom, line.strokeWidth / 2)
 }
 
 /** Inside a labelled line's label box, padding and edges included, even when the line has zero length. */

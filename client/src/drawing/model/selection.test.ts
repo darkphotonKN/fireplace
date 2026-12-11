@@ -3,6 +3,7 @@ import { selectionBox, selectionBoxes, toggleSelection } from './selection'
 import type { Box } from './geometry'
 import type { BoxShape, LineShape, Shape } from './shape'
 import { DEFAULT_STYLE } from './style'
+import { boundFixture } from '../test/boundLine'
 
 describe('selectionBox', () => {
   const cases: { name: string; shape: BoxShape }[] = [
@@ -12,7 +13,7 @@ describe('selectionBox', () => {
 
   for (const tc of cases) {
     it(`should sit 4px outside ${tc.name}`, () => {
-      expect(selectionBox(tc.shape)).toEqual({ x: 6, y: 16, width: 108, height: 58 })
+      expect(selectionBox(tc.shape, [])).toEqual({ x: 6, y: 16, width: 108, height: 58 })
     })
   }
 })
@@ -29,7 +30,7 @@ describe('selectionBox for a line', () => {
 
   for (const tc of cases) {
     it(`should pad the bounding box of ${tc.name} by 4px`, () => {
-      expect(selectionBox(tc.line)).toEqual(tc.want)
+      expect(selectionBox(tc.line, [])).toEqual(tc.want)
     })
   }
 
@@ -37,7 +38,7 @@ describe('selectionBox for a line', () => {
     const r: Shape = { id: 'r', type: 'rectangle', x: 10, y: 20, width: 100, height: 50, ...DEFAULT_STYLE }
     const l = line(0, 0, 20, 10)
 
-    expect(selectionBoxes([l, r], new Set(['r', 'l']))).toEqual([{ x: -4, y: -4, width: 28, height: 18 }, selectionBox(r)])
+    expect(selectionBoxes([l, r], new Set(['r', 'l']))).toEqual([{ x: -4, y: -4, width: 28, height: 18 }, selectionBox(r, [])])
   })
 })
 
@@ -47,9 +48,9 @@ describe('selectionBoxes', () => {
 
   const cases: { name: string; selected: string[]; want: ReturnType<typeof selectionBoxes> }[] = [
     { name: 'no box for an empty Selection', selected: [], want: [] },
-    { name: 'one box for one selected shape', selected: ['b'], want: [selectionBox(b)] },
+    { name: 'one box for one selected shape', selected: ['b'], want: [selectionBox(b, [])] },
     { name: 'nothing for a stale id', selected: ['gone'], want: [] },
-    { name: 'one box per selected shape, in list order', selected: ['b', 'a'], want: [selectionBox(a), selectionBox(b)] },
+    { name: 'one box per selected shape, in list order', selected: ['b', 'a'], want: [selectionBox(a, []), selectionBox(b, [])] },
   ]
 
   for (const tc of cases) {
@@ -80,5 +81,16 @@ describe('toggleSelection', () => {
     toggleSelection(selected, 'a')
 
     expect(selected).toEqual(new Set(['a']))
+  })
+})
+
+describe('selectionBox for a bound line', () => {
+  it('should wrap the painted piece', () => {
+    const { line, drawing } = boundFixture()
+    const box = selectionBox(line, drawing)
+    expect(box.x).toBeCloseTo(97, 6)
+    expect(box.width).toBeCloseTo(207, 6)
+    expect(box.y).toBeCloseTo(46, 6)
+    expect(selectionBoxes(drawing, new Set(['l']))).toEqual([box])
   })
 })

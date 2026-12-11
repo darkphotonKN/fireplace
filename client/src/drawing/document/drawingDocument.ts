@@ -1,3 +1,4 @@
+import { boundBox, withBinds } from '../model/bind'
 import type { BoxShape, BoxType, Drawing, LineShape, Shape, TextShape } from '../model/shape'
 import { isCorners, withCorners } from '../model/corners'
 import { capLabel } from '../model/label'
@@ -43,9 +44,15 @@ function withBend(bend: number | undefined): { bend?: number } {
   return bend ? { bend } : {}
 }
 
-/** Only a line's fields are written, in this order; another type's fields (e.g. `fill`) never are. */
-function lineFields({ id, type, x1, y1, x2, y2, startArrow, endArrow, bend, stroke, strokeWidth, fontSize, label }: LineShape): LineShape {
-  return withLabel({ id, type, x1, y1, x2, y2, startArrow, endArrow, ...withBend(bend), stroke, strokeWidth, fontSize }, label)
+/**
+ * Only a line's fields are written, in this order; another type's fields (e.g. `fill`) never are. A
+ * bound end's `startBind` or `endBind` comes after `bend`, only when set, so a drawing without
+ * binds serializes as before (FS-KP5R3 R179).
+ */
+function lineFields(line: LineShape): LineShape {
+  const { id, type, x1, y1, x2, y2, startArrow, endArrow, bend, stroke, strokeWidth, fontSize, label } = line
+  const ends = withBinds({ id, type, x1, y1, x2, y2, startArrow, endArrow, ...withBend(bend) }, line)
+  return withLabel({ ...ends, stroke, strokeWidth, fontSize }, label)
 }
 
 /** Only a text's fields are written, in this order, including its measured box. */
@@ -145,6 +152,11 @@ function hasValidBend(fields: Record<string, unknown>): boolean {
   return !('bend' in fields) || isFiniteNumber(fields.bend)
 }
 
+/** A line's `startBind` and `endBind`, when present, are non-empty strings (R179). */
+function hasValidBinds(fields: Record<string, unknown>): boolean {
+  return ['startBind', 'endBind'].every((key) => !(key in fields) || isNonEmptyString(fields[key]))
+}
+
 /**
  * Finite x/y; a non-empty string, no length cap, control characters allowed; a font size in px
  * that is any finite number > 0; a measured box that may be 0; a colour stroke.
@@ -169,7 +181,7 @@ function isValidShapeFields(value: unknown): value is Shape {
   const fields = value as Record<string, unknown>
   switch (fields.type) {
     case 'line':
-      return isValidLine(fields) && hasValidBend(fields)
+      return isValidLine(fields) && hasValidBend(fields) && hasValidBinds(fields)
     case 'text':
       return isValidText(fields)
     default:
@@ -220,7 +232,24 @@ function hasUniqueIds(shapes: readonly { id: unknown }[]): boolean {
  */
 function readShapes(shapes: unknown[]): Drawing | null {
   if (!shapes.every(isValidElement) || !hasUniqueIds(shapes)) return null
-  return shapes.map((shape) => elementFields(shape.type !== 'text' && shape.label !== undefined ? { ...shape, label: capLabel(shape.label) } : shape))
+  const drawing = shapes.map((shape) => elementFields(shape.type !== 'text' && shape.label !== undefined ? { ...shape, label: capLabel(shape.label) } : shape))
+  return drawing.map((shape) => (shape.type === 'line' ? withLiveBinds(shape, drawing) : shape))
+}
+
+/**
+ * `line` with only the binds that name a box in `drawing` (R179): a bind to no shape, a text or a
+ * line (itself included) is dropped, as is an `endBind` naming the `startBind`'s box, leaving that
+ * end free at its stored point. Nothing is re-aimed. The line itself when every bind holds.
+ */
+function withLiveBinds(line: LineShape, drawing: Drawing): LineShape {
+  const startBind = boundBox(drawing, line.startBind)?.id
+  const endBind = line.endBind === startBind ? undefined : boundBox(drawing, line.endBind)?.id
+  if (startBind === line.startBind && endBind === line.endBind) return line
+  const free = { ...line }
+  delete free.startBind
+  delete free.endBind
+  // Written back through the field order, so the next save puts every key where it always goes.
+  return elementFields(withBinds(free, { startBind, endBind })) as LineShape
 }
 
 /**

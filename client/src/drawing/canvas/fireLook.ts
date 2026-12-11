@@ -13,7 +13,8 @@ import type { Backdrop } from './ink'
  */
 export interface FireLook extends Backdrop {
   grid: string
-  glow: string
+  /** The ember glow over the paper, or `null` on a flat paper: every chosen paper but Warm (R157). */
+  glow: string | null
   accent: string
 }
 
@@ -22,7 +23,7 @@ export interface FireLook extends Backdrop {
  * `globals.css`, a test): the light theme's look. A test holds it equal to the tokens.
  */
 export const FALLBACK_LOOK: Readonly<FireLook> = Object.freeze({
-  paper: '#f5eee1',
+  paper: '#fbf8f3',
   grid: '#e07a5f47',
   glow: '#ec9b5f14',
   accent: '#d4573b',
@@ -35,7 +36,7 @@ export const FALLBACK_LOOK: Readonly<FireLook> = Object.freeze({
  * keeps its halo (R8) rather than taking the light look's none. A test holds it equal to the tokens.
  */
 export const DARK_FALLBACK_LOOK: Readonly<FireLook> = Object.freeze({
-  paper: '#26201b',
+  paper: '#1b1714',
   grid: '#ec9b5f38',
   glow: '#e07a5f1a',
   accent: '#f76f53',
@@ -90,14 +91,14 @@ function hexColour(css: string): string | null {
  */
 export function readFireLook(style: TokenSource, fallback: Readonly<FireLook> = FALLBACK_LOOK): FireLook {
   const reported = (name: string) => style.getPropertyValue(`--drawing-${name}`).trim()
-  const token = (name: 'paper' | 'grid' | 'glow' | 'accent') => hexColour(reported(name)) ?? fallback[name]
+  const token = (name: 'paper' | 'grid' | 'accent') => hexColour(reported(name)) ?? fallback[name]
   const inkPainted = hexColour(reported('ink-painted'))
   const paper = token('paper')
   const halo = reported('halo')
   return {
     paper: paper.length === 7 ? paper : fallback.paper,
     grid: token('grid'),
-    glow: token('glow'),
+    glow: hexColour(reported('glow')) ?? fallback.glow,
     accent: token('accent'),
     halo: halo === 'none' ? null : (hexColour(halo) ?? fallback.halo),
     // An ink is painted opaque: a translucent token falls back, as the paper does.

@@ -344,6 +344,64 @@ describe('parseDrawing', () => {
         expect(parseDrawing(raw)).toEqual({ kind: 'unreadable' })
       })
     })
+
+    describe('bound (FS-KP5R3 R179)', () => {
+      const bound: LineShape = { ...line, bend: 3, startBind: 'a', endBind: 'e' }
+
+      it('should write each bind after bend and before stroke, and read a bound line back the same', () => {
+        const raw = serializeDrawing([bottom, ellipse, bound])
+
+        expect(Object.keys(JSON.parse(raw).shapes[2])).toEqual([
+          'id', 'type', 'x1', 'y1', 'x2', 'y2', 'startArrow', 'endArrow', 'bend', 'startBind', 'endBind', 'stroke', 'strokeWidth', 'fontSize',
+        ])
+        expect(parseDrawing(raw)).toEqual({ kind: 'ok', shapes: [bottom, ellipse, bound] })
+        // Read as stored, never re-aimed at the boxes' centres.
+        const parsed = parseDrawing(raw)
+        if (parsed.kind !== 'ok') throw new Error('expected ok')
+        expect(serializeDrawing(parsed.shapes)).toBe(raw)
+      })
+
+      it('should write no bind on a free line, so a drawing without binds serializes as before', () => {
+        const raw = doc(bottom, line)
+        expect(serializeDrawing([bottom, line])).toBe(raw)
+      })
+
+      it.each<[string, string]>([
+        ['a number startBind', doc(bottom, { ...line, startBind: 5 })],
+        ['an empty startBind', doc(bottom, { ...line, startBind: '' })],
+        ['a null endBind', doc(bottom, { ...line, endBind: null })],
+      ])('should report a line with %s as unreadable', (_, raw) => {
+        expect(parseDrawing(raw)).toEqual({ kind: 'unreadable' })
+      })
+
+      it.each<[string, Record<string, unknown>]>([
+        ['a missing id', { startBind: 'nobody' }],
+        ['a text', { startBind: 't' }],
+        ['another line', { startBind: 'm' }],
+        ['itself', { endBind: 'l' }],
+      ])('should drop a bind to %s, leaving the end free at its stored point', (_, binds) => {
+        const other: LineShape = { ...line, id: 'm' }
+        const parsed = parseDrawing(doc(text, other, { ...line, ...binds }))
+
+        expect(parsed).toEqual({ kind: 'ok', shapes: [text, other, line] })
+        if (parsed.kind !== 'ok') throw new Error('expected ok')
+        expect(Object.keys(parsed.shapes[2])).toEqual(Object.keys(line))
+      })
+
+      it('should drop an endBind naming the startBind’s box, keeping the startBind, the font and the Label', () => {
+        const parsed = parseDrawing(doc(bottom, { ...line, startBind: 'a', endBind: 'a', label: 'x', font: 'hand' }))
+
+        expect(parsed).toEqual({ kind: 'ok', shapes: [bottom, { ...line, startBind: 'a', label: 'x', font: 'hand' }] })
+      })
+
+      it('should ignore a bind on a box or a text and not write it', () => {
+        const parsed = parseDrawing(doc({ ...bottom, startBind: 'e', endBind: 5 }, ellipse, { ...text, startBind: 'a' }))
+
+        expect(parsed).toEqual({ kind: 'ok', shapes: [bottom, ellipse, text] })
+        if (parsed.kind !== 'ok') throw new Error('expected ok')
+        expect(serializeDrawing(parsed.shapes)).toBe(doc(bottom, ellipse, text))
+      })
+    })
   })
 
   describe('a text', () => {

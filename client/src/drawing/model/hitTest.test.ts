@@ -3,6 +3,7 @@ import { hitTest, LINE_HIT_TOLERANCE } from './hitTest'
 import type { Drawing, LineShape, Shape, TextShape } from './shape'
 import { DEFAULT_STYLE } from './style'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
+import { boundFixture } from '../test/boundLine'
 
 const rect: Shape = { id: 'r', type: 'rectangle', x: 10, y: 20, width: 100, height: 50, ...DEFAULT_STYLE }
 // Centre (60, 50), rx 50, ry 25.
@@ -183,4 +184,13 @@ describe('hitTest text', () => {
       expect(hitTest(tc.shapes, tc.point)).toBe(tc.want)
     })
   }
+})
+
+describe('hitTest a bound line', () => {
+  it('should measure to the painted piece, so a press inside the box over the hidden part hits the box', () => {
+    const { drawing } = boundFixture()
+    expect(hitTest(drawing, { x: 80, y: 50 })).toBe('b')
+    expect(hitTest(drawing, { x: 104, y: 50 })).toBe('l')
+    expect(hitTest(drawing, { x: 200, y: 53 })).toBe('l')
+  })
 })

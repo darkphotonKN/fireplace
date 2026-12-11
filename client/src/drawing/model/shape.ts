@@ -46,6 +46,14 @@ export interface LineShape extends LineStyle {
    * straight; new lines never carry one.
    */
   bend?: number
+  /**
+   * The id of the box (a rectangle or an ellipse) the start is bound to (FS-KP5R3 R170, R179): the
+   * start is aimed at that box's centre and painted stopping at its outline (`model/bind.ts`). Absent
+   * is a free end.
+   */
+  startBind?: string
+  /** The id of the box the end is bound to, as `startBind`; never the start's box. Absent is free. */
+  endBind?: string
   label?: string
 }
 
@@ -71,11 +79,12 @@ export type Shape = BoxShape | LineShape | TextShape
 /**
  * The geometry of a shape still being drawn: no id and no style of its own (it paints in the style
  * the new shape will get). A box shape previews as its box, a rectangle with its corners (R133), a
- * line as its endpoints and arrowhead flags.
+ * line as its endpoints, arrowhead flags and the boxes its ends are bound to (R171), so it paints
+ * trimmed as the line will.
  */
 export type ShapePreview =
   | { type: BoxType; box: Box; corners?: Corners }
-  | Pick<LineShape, 'type' | 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow'>
+  | Pick<LineShape, 'type' | 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow' | 'startBind' | 'endBind'>
 
 /** Which ends of a line carry an arrowhead: set by the tool that draws it and by an Arrowheads pick. */
 export type ArrowFlags = Pick<LineShape, 'startArrow' | 'endArrow'>
@@ -83,7 +92,11 @@ export type ArrowFlags = Pick<LineShape, 'startArrow' | 'endArrow'>
 /** A plain Line: no arrowheads. */
 export const NO_ARROWS: Readonly<ArrowFlags> = Object.freeze({ startArrow: false, endArrow: false })
 
-/** The ordered list of shapes; list order is z-order, newest last. */
+/**
+ * The ordered list of shapes; list order is z-order, newest last. A Drawing is never mutated in
+ * place: every edit makes a new list (and a new object for each shape it changes), so a list can be
+ * kept and compared by identity. `model/bind.ts` relies on it to cache each list's shapes by id.
+ */
 export type Drawing = Shape[]
 
 /**

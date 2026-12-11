@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { contrastRatio, haloTextShadow, inkHalo, labelInk, paintedColour, paintedInk, type Backdrop } from './ink'
 import { DARK_FALLBACK_LOOK, FALLBACK_LOOK } from './fireLook'
+import { chosenLook } from './papers'
 
 // A dark paper that halos too-dark ink, and a light one that halos nothing. Arbitrary values: the
 // rule is under test here, the fire tokens in fireLook.test.ts.
@@ -84,15 +85,29 @@ describe('labelInk', () => {
 })
 
 // The fire look's real papers: the fallbacks, which fireLook.test.ts holds equal to the tokens.
-describe("on the fire look's papers (FS-KP5R3 R112)", () => {
+describe("on the fire look's papers (FS-KP5R3 R112, R154)", () => {
   it('should keep the contrasts the look was tuned to', () => {
-    expect(contrastRatio(FALLBACK_LOOK.accent, FALLBACK_LOOK.paper)).toBeCloseTo(3.48, 2)
-    expect(contrastRatio('#2B211C', FALLBACK_LOOK.paper)).toBeCloseTo(13.6, 1)
-    expect(contrastRatio('#B9583F', FALLBACK_LOOK.paper)).toBeCloseTo(4.0, 1)
-    expect(contrastRatio(DARK_FALLBACK_LOOK.accent, DARK_FALLBACK_LOOK.paper)).toBeCloseTo(5.64, 2)
+    expect(contrastRatio(FALLBACK_LOOK.accent, FALLBACK_LOOK.paper)).toBeCloseTo(3.79, 2)
+    expect(contrastRatio('#2B211C', FALLBACK_LOOK.paper)).toBeCloseTo(14.8, 1)
+    expect(contrastRatio('#B9583F', FALLBACK_LOOK.paper)).toBeCloseTo(4.38, 2)
+    expect(contrastRatio('#E07A5F', FALLBACK_LOOK.paper)).toBeCloseTo(2.78, 2)
+    expect(contrastRatio('#F2A98A', FALLBACK_LOOK.paper)).toBeCloseTo(1.83, 2)
+    expect(contrastRatio('#EC9B5F', FALLBACK_LOOK.paper)).toBeCloseTo(2.1, 2)
+    expect(contrastRatio(DARK_FALLBACK_LOOK.accent, DARK_FALLBACK_LOOK.paper)).toBeCloseTo(6.24, 2)
+    expect(contrastRatio(DARK_FALLBACK_LOOK.inkPainted, DARK_FALLBACK_LOOK.paper)).toBeCloseTo(13.5, 1)
     expect(contrastRatio('#2B211C', DARK_FALLBACK_LOOK.halo!)).toBeCloseTo(11.9, 1)
-    expect(contrastRatio('#2B211C', DARK_FALLBACK_LOOK.paper)).toBeCloseTo(1.02, 2)
-    expect(contrastRatio('#B9583F', DARK_FALLBACK_LOOK.paper)).toBeCloseTo(3.47, 2)
+    expect(contrastRatio('#2B211C', DARK_FALLBACK_LOOK.paper)).toBeCloseTo(1.13, 2)
+    expect(contrastRatio('#B9583F', DARK_FALLBACK_LOOK.paper)).toBeCloseTo(3.84, 2)
+  })
+
+  it.each([
+    ['ink', '#2B211C'],
+    ['coral', '#E07A5F'],
+    ['peach', '#F2A98A'],
+    ['rust', '#B9583F'],
+    ['amber', '#EC9B5F'],
+  ])('should paint %s (%s) in its painted colour (R137) at 3:1 or more on the dark paper, so it paints with no halo', (_, ink) => {
+    expect(contrastRatio(paintedColour(ink, DARK_FALLBACK_LOOK), DARK_FALLBACK_LOOK.paper)).toBeGreaterThanOrEqual(3)
   })
 
   it.each([
@@ -144,5 +159,22 @@ describe('the ink as painted (FS-KP5R3 R137–R140)', () => {
     ['white', '#ffffff', '#000000'],
   ])('should judge a %s Label on an ink fill against the painted #EADFCF on the dark paper', (_, stroke, colour) => {
     expect(labelInk(stroke, '#2B211C', DARK_FALLBACK_LOOK)).toEqual({ colour, halo: null })
+  })
+})
+
+// The chosen look keeps the theme's halo and painted ink; only the paper the rule judges against moves.
+describe('on a chosen paper (FS-KP5R3 R156, R158)', () => {
+  const black = chosenLook('dark', DARK_FALLBACK_LOOK, 'black')
+  const slate = chosenLook('dark', DARK_FALLBACK_LOOK, 'slate')
+
+  it('should halo a stored black on Black, paint the ink #EADFCF with none, and paint rust on Slate with none', () => {
+    expect(paintedInk('#000000', black)).toEqual({ colour: '#000000', halo: DARK_FALLBACK_LOOK.halo })
+    expect(paintedInk('#2B211C', black)).toEqual({ colour: '#eadfcf', halo: null })
+    expect(paintedInk('#B9583F', slate)).toEqual({ colour: '#B9583F', halo: null })
+  })
+
+  it('should decide an unfilled Label against the chosen paper as its stroke does', () => {
+    expect(labelInk('#000000', null, black)).toEqual({ colour: '#000000', halo: DARK_FALLBACK_LOOK.halo })
+    expect(labelInk('#B9583F', null, slate)).toEqual({ colour: '#B9583F', halo: null })
   })
 })

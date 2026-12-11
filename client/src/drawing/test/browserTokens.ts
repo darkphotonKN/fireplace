@@ -4,7 +4,7 @@
  * `globals.css`: the CSS pipeline lowercases hex and rewrites `#rrggbbaa` as `rgba(r, g, b, .a)`.
  */
 export const BROWSER_LIGHT_TOKENS: Readonly<Record<string, string>> = {
-  '--drawing-paper': '#f5eee1',
+  '--drawing-paper': '#fbf8f3',
   '--drawing-grid': 'rgba(224, 122, 95, .28)',
   '--drawing-glow': 'rgba(236, 155, 95, .08)',
   '--drawing-accent': '#d4573b',
@@ -13,7 +13,7 @@ export const BROWSER_LIGHT_TOKENS: Readonly<Record<string, string>> = {
 }
 
 export const BROWSER_DARK_TOKENS: Readonly<Record<string, string>> = {
-  '--drawing-paper': '#26201b',
+  '--drawing-paper': '#1b1714',
   '--drawing-grid': 'rgba(236, 155, 95, .22)',
   '--drawing-glow': 'rgba(224, 122, 95, .1)',
   '--drawing-accent': '#f76f53',

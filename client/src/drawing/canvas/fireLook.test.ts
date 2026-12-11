@@ -35,6 +35,13 @@ describe('the fire tokens in globals.css', () => {
     expect(palette(DARK)).toEqual(STYLE_PALETTE.strokes)
   })
 
+  it('should paint on papers nearer white and black, still warm (FS-KP5R3 R153)', () => {
+    expect(LIGHT['--drawing-paper']).toBe('#FBF8F3')
+    expect(DARK['--drawing-paper']).toBe('#1B1714')
+    expect(FALLBACK_LOOK.paper).toBe('#fbf8f3')
+    expect(DARK_FALLBACK_LOOK.paper).toBe('#1b1714')
+  })
+
   it('should be what paints before the tokens are read: the light look', () => {
     expect(readFireLook(styleOf(LIGHT))).toEqual(FALLBACK_LOOK)
   })

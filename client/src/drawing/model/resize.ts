@@ -1,8 +1,9 @@
+import { snappedLineEnd, trimmedPiece } from './bind'
 import { isZeroLength } from './bounds'
 import { curveMiddle, lineNormal } from './curve'
-import { MIN_SHAPE_SIZE, snapLineEnd, type Point } from './geometry'
+import { MIN_SHAPE_SIZE, type Point } from './geometry'
 import { selectionBox } from './selection'
-import type { BoxShape, LineShape, Shape } from './shape'
+import type { BoxShape, Drawing, LineShape, Shape } from './shape'
 
 /**
  * Resizing a box, dragging a line's ends and bending a line by their handles. Pure: the editor holds
@@ -55,27 +56,35 @@ const BOX_HANDLES: readonly { handle: BoxHandle; fx: number; fy: number }[] = [
  * The handles `shape` shows when it is the lone Selection: a box's eight on its selection
  * highlight box; a line's bend handle on its curve's middle, unless it has zero length (R99), then
  * one on each endpoint (bend, start, end, so an end wins where they overlap on a short line, and
- * the end where both ends meet); a text's none.
+ * the end where both ends meet); a text's none. A line with a bound end in `shapes` has its end
+ * handles on its painted ends, its bend handle still on the stored curve's middle (R174).
  */
-export function shapeHandles(shape: Shape): HandlePoint[] {
+export function shapeHandles(shape: Shape, shapes: Drawing): HandlePoint[] {
   if (shape.type === 'text') return []
   if (shape.type === 'line') {
+    const painted = paintedEnds(shape, shapes)
     const ends: HandlePoint[] = [
-      { handle: 'start', x: shape.x1, y: shape.y1 },
-      { handle: 'end', x: shape.x2, y: shape.y2 },
+      { handle: 'start', ...painted.start },
+      { handle: 'end', ...painted.end },
     ]
     return isZeroLength(shape) ? ends : [{ handle: 'bend', ...curveMiddle(shape) }, ...ends]
   }
-  const { x, y, width, height } = selectionBox(shape)
+  // A box's highlight is its stored box, whatever else the drawing holds.
+  const { x, y, width, height } = selectionBox(shape, [])
   return BOX_HANDLES.map(({ handle, fx, fy }) => ({ handle, x: x + fx * width, y: y + fy * height }))
+}
+
+/** Where `line`'s ends are painted (R173): its painted piece's ends when cut, else its stored ends. */
+function paintedEnds(line: LineShape, shapes: Drawing): { start: Point; end: Point } {
+  return trimmedPiece(line, shapes) ?? { start: { x: line.x1, y: line.y1 }, end: { x: line.x2, y: line.y2 } }
 }
 
 /**
  * The handle of `shape` a press at `point` grabs, within HANDLE_HIT screen px at `zoom`, the
- * later-listed winning an overlap, or null.
+ * later-listed winning an overlap, or null. `shapes` is the drawing a bound line's ends are found in.
  */
-export function handleAt(shape: Shape, point: Point, zoom = 1): Handle | null {
-  const handles = shapeHandles(shape)
+export function handleAt(shape: Shape, point: Point, zoom = 1, shapes: Drawing): Handle | null {
+  const handles = shapeHandles(shape, shapes)
   const reach = HANDLE_HIT / zoom
   for (let i = handles.length - 1; i >= 0; i--) {
     const { handle, x, y } = handles[i]
@@ -105,19 +114,48 @@ export function handleCursor(handle: Handle): string {
 }
 
 /**
- * `start` reshaped by dragging `handle`, grabbed at `press`, to `pointer`, however far (FS-KP5R3
- * R77): the part the handle controls moves by the pointer's displacement, so the grab never jumps,
- * and the rest stays. `shift` squares a box corner or snaps a line end to 45°; a bend ignores it.
- * `zoom` is the view's, for the bend's snap in screen px. Only geometry changes; with nothing
- * changed the result is `start` itself.
+ * A handle grabbed by a press: the shape as it was, the handle and the press, and for a line's end
+ * handle where that end is painted at the press (R174), which its drag starts from, so the grab
+ * never jumps (R172). Taken once at the press; every drag frame reads it.
  */
-export function reshape(start: Shape, handle: Handle, press: Point, pointer: Point, shift: boolean, zoom = 1): Shape {
+export interface Grab {
+  start: Shape
+  handle: Handle
+  press: Point
+  /** Where a grabbed line end is painted at the press. Absent for a box's or a bend handle. */
+  from?: Point
+}
+
+/** `handle` of `start` grabbed at `press`, its line end found painted in `shapes`. */
+export function grabHandle(start: Shape, handle: Handle, press: Point, shapes: Drawing): Grab {
+  if (start.type !== 'line' || (handle !== 'start' && handle !== 'end')) return { start, handle, press }
+  return { start, handle, press, from: paintedEnds(start, shapes)[handle] }
+}
+
+/**
+ * A reshaped shape, and the box a dragged line end snaps to there, which shows the snap outline
+ * (R175): absent before any movement, out of reach, and for a box's or a bend handle.
+ */
+export interface Reshaped {
+  shape: Shape
+  snap?: string
+}
+
+/**
+ * The grabbed shape reshaped by dragging its handle to `pointer`, however far (FS-KP5R3 R77): the
+ * part the handle controls moves by the pointer's displacement from the press, so the grab never
+ * jumps, and the rest stays. `shift` squares a box corner or snaps a line end to 45°; a bend ignores
+ * it. `zoom` is the view's, for the bend's snap and a line end's bind reach in screen px. `shapes` is
+ * the drawing a line end binds to (R172). Only geometry and a dragged end's bind change; with nothing
+ * changed the shape is the grabbed one itself.
+ */
+export function reshape({ start, handle, press, from }: Grab, pointer: Point, shift: boolean, zoom = 1, shapes: Drawing): Reshaped {
   const dx = pointer.x - press.x
   const dy = pointer.y - press.y
-  if (start.type === 'line' && handle === 'bend') return bendBy(start, dx, dy, zoom)
-  if (start.type === 'line') return dragEnd(start, handle as 'start' | 'end', dx, dy, shift)
-  if (start.type === 'text') return start
-  return resizeBox(start, handle as BoxHandle, dx, dy, shift)
+  if (start.type === 'line' && handle === 'bend') return { shape: bendBy(start, dx, dy, zoom) }
+  if (start.type === 'line') return dragEnd(start, handle as 'start' | 'end', from, dx, dy, shift, zoom, shapes)
+  if (start.type === 'text') return { shape: start }
+  return { shape: resizeBox(start, handle as BoxHandle, dx, dy, shift) }
 }
 
 /**
@@ -137,13 +175,35 @@ function bendBy(line: LineShape, dx: number, dy: number, zoom: number): LineShap
   return straight
 }
 
-function dragEnd(line: LineShape, handle: 'start' | 'end', dx: number, dy: number, shift: boolean): LineShape {
-  const fixed = handle === 'end' ? { x: line.x1, y: line.y1 } : { x: line.x2, y: line.y2 }
-  const moved = handle === 'end' ? { x: line.x2 + dx, y: line.y2 + dy } : { x: line.x1 + dx, y: line.y1 + dy }
-  const end = shift ? snapLineEnd(fixed, moved) : moved
-  const [x, y] = handle === 'end' ? ['x2', 'y2'] as const : ['x1', 'y1'] as const
-  if (line[x] === end.x && line[y] === end.y) return line
-  return { ...line, [x]: end.x, [y]: end.y }
+/**
+ * The line with its `handle` end dragged by (dx, dy) (R172) from `from`, where that end was painted
+ * at the grab (its stored point if not given), placed by `snappedLineEnd`: Shift's 45° around the
+ * other end's stored point, then onto the centre of a box in `shapes` in reach at `zoom`, bound, never
+ * the other end's box; else free where it was dropped, its bind gone. No displacement changes nothing
+ * and snaps nothing.
+ */
+function dragEnd(
+  line: LineShape,
+  handle: 'start' | 'end',
+  from: Point | undefined,
+  dx: number,
+  dy: number,
+  shift: boolean,
+  zoom: number,
+  shapes: Drawing,
+): Reshaped {
+  if (dx === 0 && dy === 0) return { shape: line }
+  const isEnd = handle === 'end'
+  const [x, y, bind] = isEnd ? (['x2', 'y2', 'endBind'] as const) : (['x1', 'y1', 'startBind'] as const)
+  const fixed = isEnd ? { x: line.x1, y: line.y1 } : { x: line.x2, y: line.y2 }
+  const grabbed = from ?? { x: line[x], y: line[y] }
+  const aimed = { x: grabbed.x + dx, y: grabbed.y + dy }
+  const end = snappedLineEnd(shapes, fixed, aimed, shift, zoom, isEnd ? line.startBind : line.endBind)
+  if (line[x] === end.point.x && line[y] === end.point.y && line[bind] === end.bind) return { shape: line, snap: end.bind }
+  const next: LineShape = { ...line, [x]: end.point.x, [y]: end.point.y }
+  if (end.bind) next[bind] = end.bind
+  else delete next[bind]
+  return { shape: next, snap: end.bind }
 }
 
 /** -1, 0 or +1: which way, on one axis, a handle sits from the box's centre. */

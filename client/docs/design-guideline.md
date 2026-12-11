@@ -135,10 +135,10 @@ shapes store the ink values. `grid` and `glow` carry their alpha as `#rrggbbaa`.
 
 | Role | Token | Light | Dark |
 |---|---|---|---|
-| Paper (canvas surface) | `--drawing-paper` | `#F5EEE1` | `#26201B` |
+| Paper (canvas surface) | `--drawing-paper` | `#FBF8F3` | `#1B1714` |
 | Ember dot grid | `--drawing-grid` | `#E07A5F47` | `#EC9B5F38` |
 | Ember glow (even, a little warmer toward the bottom) | `--drawing-glow` | `#EC9B5F14` | `#E07A5F1A` |
-| Selection, Marquee, handles | `--drawing-accent` | `#D4573B` (3.5:1) | `#F76F53` (5.6:1) |
+| Selection, Marquee, handles | `--drawing-accent` | `#D4573B` (3.8:1) | `#F76F53` (6.2:1) |
 | Halo under too-dark ink | `--drawing-halo` | `none` | `#EADFCF` |
 | Ink as painted (the ink swatch's colour on each paper) | `--drawing-ink-painted` | `#2B211C` | `#EADFCF` |
 | Ink palette: ink, coral, peach, rust, amber | `--drawing-ink`, `--drawing-ink-coral`, `-peach`, `-rust`, `-amber` | `#2B211C` `#E07A5F` `#F2A98A` `#B9583F` `#EC9B5F` | same |
@@ -154,9 +154,30 @@ shapes store the ink values. `grid` and `glow` carry their alpha as `#rrggbbaa`.
   paper has no halo. Thumbnails always paint on the light paper. `model/style.ts`
   `STYLE_PALETTE` holds the same values as the `--drawing-ink*` tokens, and a test holds the two
   equal: change both or neither.
-- On the light paper coral, peach and amber are under the 3:1 the ink rule asks (about 2.6:1,
-  1.7:1 and 1.9:1), and that paper has no halo to lift them. There they are accents and fills,
-  not the ink to write in; the ink and rust (about 13.6:1 and 4.0:1) read.
+- On the light paper coral, peach and amber are under the 3:1 the ink rule asks (about 2.8:1,
+  1.8:1 and 2.1:1), and that paper has no halo to lift them. There they are accents and fills,
+  not the ink to write in; the ink and rust (about 14.8:1 and 4.4:1) read.
+
+#### Paper choices
+
+Each theme offers six papers, picked from the Paper button below the zoom control. Warm is the
+`--drawing-paper` token; the others are fixed values in `client/src/drawing/canvas/papers.ts`
+(a menu, not theme tokens). The figure is the theme's accent on that paper, which stays at 3:1
+or more on every paper (a test holds it).
+
+| Light | Value | Accent | Dark | Value | Accent |
+|---|---|---|---|---|---|
+| Warm (default) | `#FBF8F3` | 3.79:1 | Warm (default) | `#1B1714` | 6.24:1 |
+| White | `#FFFFFF` | 4.02:1 | Black | `#000000` | 7.35:1 |
+| Snow | `#F7F8FA` | 3.78:1 | Midnight | `#121A2B` | 6.09:1 |
+| Ivory | `#F7F3EA` | 3.63:1 | Plum | `#1D1626` | 6.15:1 |
+| Mist | `#EEEFF0` | 3.49:1 | Slate | `#22262C` | 5.32:1 |
+| Stone | `#E3E3E1` | 3.13:1 | Umber | `#2B211A` | 5.51:1 |
+
+- Only Warm glows; every other paper is flat. The dot grid, accent, halo and painted ink stay the
+  theme's on every paper, and the halo rule judges the ink against the chosen paper. The choice is
+  a per-account browser preference, one per theme, never stored in a drawing. Thumbnails always
+  paint on the light Warm paper.
 
 ---
 

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Point } from '../model/geometry'
 import type { Corners } from '../model/corners'
 import type { BoxShape, BoxType, LineShape, Shape, TextShape } from '../model/shape'
+import { curvePoint } from '../model/curve'
+import { shapeHandles } from '../model/resize'
 import { DEFAULT_CURRENT_STYLE, DEFAULT_STYLE, type Arrowheads, type Style } from '../model/style'
 import { buildText, newTextStyle, type Font, type TextMeasurer } from '../model/text'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
@@ -12,6 +14,7 @@ import {
   initialEditorState,
   marqueeBox,
   sceneShapes,
+  snapTarget,
   type EditorAction,
   type EditorState,
   type Tool,
@@ -20,6 +23,11 @@ import {
 import { canUndo, EMPTY_HISTORY, HISTORY_DEPTH } from './history'
 
 const existing: Shape = { id: 'old', type: 'rectangle', x: 0, y: 0, width: 10, height: 10, ...DEFAULT_STYLE }
+/**
+ * `existing`, far beyond any line end these tests draw: a box's centre within 24 px would bind the
+ * end (FS-KP5R3 R169), and these lines are drawn free.
+ */
+const existingOutOfReach: Shape = { ...existing, x: -1000, y: -1000 }
 
 /** Every shape tool shares the same draw rules; each case runs once per type. */
 const BOX_TYPES: BoxType[] = ['rectangle', 'ellipse']
@@ -1098,6 +1106,7 @@ describe('editorReducer selectAll', () => {
 })
 
 describe('editorReducer drawing with line', () => {
+  const existing = existingOutOfReach
   const lineTool = () => run(initialEditorState([existing]), [chooseTool('line')])
   const drawLine = (from: Point, to: Point): EditorState =>
     run(lineTool(), [
@@ -1198,6 +1207,7 @@ describe('editorReducer drawing with line', () => {
 })
 
 describe('editorReducer drawing with arrow', () => {
+  const existing = existingOutOfReach
   const arrowTool = () => run(initialEditorState([existing]), [chooseTool('arrow')])
 
   it('should clear the Selection when Arrow is chosen', () => {
@@ -3495,3 +3505,337 @@ describe('editorReducer resizing and dragging line ends', () => {
     })
   })
 })
+
+describe.each(['line', 'arrow'] as const)('editorReducer: a drawn %s’s ends snap to box centres (FS-KP5R3 R171)', (tool) => {
+  // Centres (50, 50) and (350, 50).
+  const square: BoxShape = { id: 'sq', type: 'rectangle', x: 0, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
+  const oval: BoxShape = { id: 'ov', type: 'ellipse', x: 300, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
+  const boxes = () => run(initialEditorState([square, oval]), [chooseTool(tool)])
+  const arrows = { startArrow: false, endArrow: tool === 'arrow' }
+  const drawn = (state: EditorState) => state.shapes[2] as LineShape
+
+  it('should bind a press 20 screen px from one centre and a release 10 from another, stored on both centres', () => {
+    const next = run(boxes(), [
+      { type: 'drawStart', point: { x: 70, y: 50 }, shift: false, zoom: 1 },
+      { type: 'drawMove', point: { x: 200, y: 50 }, shift: false, zoom: 1 },
+      { type: 'drawEnd', point: { x: 350, y: 60 }, shift: false, id: 'new', zoom: 1 },
+    ])
+
+    expect(drawn(next)).toEqual({
+      id: 'new', type: 'line', x1: 50, y1: 50, x2: 350, y2: 50, ...arrows, startBind: 'sq', endBind: 'ov',
+      stroke: DEFAULT_STYLE.stroke, strokeWidth: 1, fontSize: 16,
+    })
+  })
+
+  it('should keep the reach 24 screen px at any zoom: 12 drawing px at 200%', () => {
+    const near = run(boxes(), [
+      { type: 'drawStart', point: { x: 62, y: 50 }, shift: false, zoom: 2 },
+      { type: 'drawEnd', point: { x: 200, y: 50 }, shift: false, id: 'new', zoom: 2 },
+    ])
+    const far = run(boxes(), [
+      { type: 'drawStart', point: { x: 63, y: 50 }, shift: false, zoom: 2 },
+      { type: 'drawEnd', point: { x: 200, y: 50 }, shift: false, id: 'new', zoom: 2 },
+    ])
+
+    expect(drawn(near)).toMatchObject({ x1: 50, y1: 50, startBind: 'sq' })
+    expect(drawn(far)).toMatchObject({ x1: 63, y1: 50 })
+    expect('startBind' in drawn(far)).toBe(false)
+  })
+
+  it('should leave an end 30 screen px from every centre free where it was', () => {
+    const next = run(boxes(), [
+      { type: 'drawStart', point: { x: 80, y: 50 }, shift: false, zoom: 1 },
+      { type: 'drawEnd', point: { x: 320, y: 50 }, shift: false, id: 'new', zoom: 1 },
+    ])
+
+    expect(drawn(next)).toMatchObject({ x1: 80, y1: 50, x2: 320, y2: 50 })
+    expect('startBind' in drawn(next) || 'endBind' in drawn(next)).toBe(false)
+  })
+
+  it('should never bind the end to the start’s box, measuring the minimum on the final ends', () => {
+    // The start binds to the square's centre; the release, 2 px from it, can't bind there too.
+    const tooShort = run(boxes(), [
+      { type: 'drawStart', point: { x: 52, y: 50 }, shift: false, zoom: 1 },
+      { type: 'drawEnd', point: { x: 52, y: 50 }, shift: false, id: 'new', zoom: 1 },
+    ])
+    const kept = run(boxes(), [
+      { type: 'drawStart', point: { x: 70, y: 50 }, shift: false, zoom: 1 },
+      { type: 'drawEnd', point: { x: 71, y: 50 }, shift: false, id: 'new', zoom: 1 },
+    ])
+
+    expect(tooShort.shapes).toHaveLength(2)
+    expect(drawn(kept)).toMatchObject({ x1: 50, y1: 50, x2: 71, y2: 50, startBind: 'sq' })
+    expect('endBind' in drawn(kept)).toBe(false)
+  })
+
+  it('should apply Shift’s 45° before the snap, the bound end then on the centre', () => {
+    // Raw, (340, 90) is 41 px from the oval's centre; snapped to 0° from (50, 50) it is (342.7, 50).
+    const next = run(boxes(), [
+      { type: 'drawStart', point: { x: 50, y: 50 }, shift: true, zoom: 1 },
+      { type: 'drawEnd', point: { x: 340, y: 90 }, shift: true, id: 'new', zoom: 1 },
+    ])
+
+    expect(drawn(next)).toMatchObject({ x1: 50, y1: 50, x2: 350, y2: 50, startBind: 'sq', endBind: 'ov' })
+  })
+
+  it('should snap the preview live and show the target, re-found when Shift toggles, gone out of reach, at release and cancel', () => {
+    const pressed = run(boxes(), [{ type: 'drawStart', point: { x: 60, y: 50 }, shift: false, zoom: 1 }])
+    // The start's own box is never the end's target, so a press shows no outline.
+    expect(snapTarget(pressed.draft, pressed.shapes)).toBeNull()
+
+    const snapping = editorReducer(pressed, { type: 'drawMove', point: { x: 340, y: 60 }, shift: false, zoom: 1 })
+    expect(draftPreview(snapping.draft)).toEqual({ type: 'line', x1: 50, y1: 50, x2: 350, y2: 50, ...arrows, startBind: 'sq', endBind: 'ov' })
+    expect(snapTarget(snapping.draft, snapping.shapes)).toBe(oval)
+
+    const raw = run(pressed, [
+      { type: 'drawMove', point: { x: 340, y: 90 }, shift: false, zoom: 1 },
+    ])
+    expect(snapTarget(raw.draft, raw.shapes)).toBeNull()
+    const shifted = editorReducer(raw, { type: 'setShift', shift: true, zoom: 1 })
+    expect(snapTarget(shifted.draft, shifted.shapes)).toBe(oval)
+    const unshifted = editorReducer(shifted, { type: 'setShift', shift: false, zoom: 1 })
+    expect(draftPreview(unshifted.draft)).toEqual({ type: 'line', x1: 50, y1: 50, x2: 340, y2: 90, ...arrows, startBind: 'sq' })
+
+    const left = editorReducer(snapping, { type: 'drawMove', point: { x: 200, y: 200 }, shift: false, zoom: 1 })
+    expect(snapTarget(left.draft, left.shapes)).toBeNull()
+    expect(snapTarget(editorReducer(snapping, { type: 'drawCancel' }).draft, snapping.shapes)).toBeNull()
+    const released = editorReducer(snapping, { type: 'drawEnd', point: { x: 340, y: 60 }, shift: false, id: 'new', zoom: 1 })
+    expect(snapTarget(released.draft, released.shapes)).toBeNull()
+  })
+
+  it('should never snap a box being drawn', () => {
+    const next = run(initialEditorState([square]), [
+      chooseTool('rectangle'),
+      { type: 'drawStart', point: { x: 52, y: 50 }, shift: false, zoom: 1 },
+      { type: 'drawEnd', point: { x: 152, y: 150 }, shift: false, id: 'new', zoom: 1 },
+    ])
+
+    expect(next.shapes[1]).toMatchObject({ x: 52, y: 50, width: 100, height: 100 })
+  })
+})
+
+describe('editorReducer: dragging a line’s end binds, rebinds or frees it (FS-KP5R3 R172)', () => {
+  // Centres (50, 50), (50, 350) and (350, 350). The line's end is bound to the square, painted where
+  // it leaves the square's outline grown by half its stroke: x = 100.5.
+  const square: BoxShape = { id: 'sq', type: 'rectangle', x: 0, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
+  const oval: BoxShape = { id: 'ov', type: 'ellipse', x: 0, y: 300, width: 100, height: 100, ...DEFAULT_STYLE }
+  const line: LineShape = { id: 'l', type: 'line', x1: 300, y1: 50, x2: 50, y2: 50, startArrow: false, endArrow: true, endBind: 'sq', ...DEFAULT_STYLE }
+  const painted = { x: 100.5, y: 50 }
+  const start = (shapes: Shape[] = [square, oval, line]): EditorState => ({ ...initialEditorState(shapes), selectedIds: new Set(['l']) })
+  const press = (point: Point): EditorAction => ({ type: 'pressAt', point, shift: false, zoom: 1 })
+  const moveTo = (point: Point): EditorAction => ({ type: 'moveUpdate', point, shift: false, zoom: 1 })
+  const release = (point: Point): EditorAction => ({ type: 'moveEnd', point, shift: false, zoom: 1 })
+  const dragged = (state: EditorState) => state.shapes.find((s) => s.id === 'l') as LineShape
+
+  it('should free a bound end dropped beyond reach, where its painted end moved to', () => {
+    const done = run(start(), [press(painted), release({ x: 100.5, y: 150 })])
+
+    expect(dragged(done).x2).toBeCloseTo(100.5, 6)
+    expect(dragged(done).y2).toBeCloseTo(150, 6)
+    expect('endBind' in dragged(done)).toBe(false)
+  })
+
+  it('should show the end on a target’s centre and its outline while in reach, gone out of reach, at release and cancel', () => {
+    const pressed = run(start(), [press(painted)])
+    // A press alone snaps nothing, though the end is bound.
+    expect(snapTarget(pressed.draft, pressed.shapes, pressed.resize)).toBeNull()
+
+    const snapping = editorReducer(pressed, moveTo({ x: 60, y: 340 }))
+    expect(sceneShapes(snapping)[2]).toMatchObject({ x2: 50, y2: 350, endBind: 'ov' })
+    expect(snapTarget(snapping.draft, snapping.shapes, snapping.resize)).toBe(oval)
+
+    const left = editorReducer(snapping, moveTo({ x: 200, y: 200 }))
+    expect(snapTarget(left.draft, left.shapes, left.resize)).toBeNull()
+    const cancelled = editorReducer(snapping, { type: 'moveCancel' })
+    expect(snapTarget(cancelled.draft, cancelled.shapes, cancelled.resize)).toBeNull()
+    expect(sceneShapes(cancelled)).toBe(cancelled.shapes)
+    const released = editorReducer(snapping, release({ x: 60, y: 340 }))
+    expect(snapTarget(released.draft, released.shapes, released.resize)).toBeNull()
+    expect(dragged(released)).toMatchObject({ x2: 50, y2: 350, endBind: 'ov' })
+  })
+
+  it('should rebind in one undo step, and add no step for a click on the handle', () => {
+    const before = start()
+    const clicked = run(before, [press(painted), release(painted)])
+    expect(clicked.shapes).toBe(before.shapes)
+    expect(clicked.history).toBe(before.history)
+
+    const rebound = run(before, [press(painted), moveTo({ x: 120, y: 200 }), release({ x: 60, y: 340 })])
+    expect(dragged(rebound)).toMatchObject({ x2: 50, y2: 350, endBind: 'ov' })
+    expect(editorReducer(rebound, { type: 'undo' }).shapes).toBe(before.shapes)
+  })
+
+  it('should keep the reach 24 screen px at 200%: an end dropped 30 screen px from every centre comes free', () => {
+    // 15 drawing px above the oval's centre at zoom 2; at 100% it would bind.
+    const at2 = (type: 'pressAt' | 'moveEnd', point: Point): EditorAction => ({ type, point, shift: false, zoom: 2 })
+
+    const done = run(start(), [at2('pressAt', painted), at2('moveEnd', { x: 50, y: 335 })])
+
+    expect(dragged(done).x2).toBeCloseTo(50, 6)
+    expect(dragged(done).y2).toBeCloseTo(335, 6)
+    expect('endBind' in dragged(done)).toBe(false)
+  })
+})
+
+describe('editorReducer: bound ends follow box edits and come loose (FS-KP5R3 R176–R178, R180)', () => {
+  // Centres (50, 50) and (350, 50); the line runs between them, bound at both ends, painted from
+  // x = 100.5 to x = 299.5 (each box's outline grown by half its stroke).
+  const square: BoxShape = { id: 'sq', type: 'rectangle', x: 0, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
+  const oval: BoxShape = { id: 'ov', type: 'ellipse', x: 300, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
+  const line: LineShape = {
+    id: 'l', type: 'line', x1: 50, y1: 50, x2: 350, y2: 50, startArrow: false, endArrow: true, startBind: 'sq', endBind: 'ov', ...DEFAULT_STYLE,
+  }
+  const start = (ids: string[], shapes: Shape[] = [square, oval, line]): EditorState => ({ ...initialEditorState(shapes), selectedIds: new Set(ids) })
+  const press = (point: Point): EditorAction => ({ type: 'pressAt', point, shift: false, zoom: 1 })
+  const moveTo = (point: Point): EditorAction => ({ type: 'moveUpdate', point, shift: false, zoom: 1 })
+  const release = (point: Point): EditorAction => ({ type: 'moveEnd', point, shift: false, zoom: 1 })
+  const lineIn = (shapes: readonly Shape[]) => shapes.find((s) => s.id === 'l') as LineShape
+
+  it('should move a bound end with its box live, the line unselected, and commit box and line as one undo step', () => {
+    const before = start(['sq'])
+
+    const dragging = run(before, [press({ x: 20, y: 20 }), moveTo({ x: 70, y: 20 })])
+    expect(lineIn(sceneShapes(dragging))).toEqual({ ...line, x1: 100 })
+
+    const done = editorReducer(dragging, release({ x: 70, y: 20 }))
+    expect(lineIn(done.shapes)).toEqual({ ...line, x1: 100 })
+    expect(done.shapes[0]).toMatchObject({ x: 50 })
+    expect(editorReducer(done, { type: 'undo' }).shapes).toBe(before.shapes)
+  })
+
+  it('should re-aim a bound end at a resized box’s new centre, live and in one undo step', () => {
+    const before = start(['sq'])
+    const east = shapeHandles(square, []).find((h) => h.handle === 'e')!
+
+    const dragging = run(before, [press(east), moveTo({ x: east.x + 100, y: east.y })])
+    expect(lineIn(sceneShapes(dragging))).toEqual({ ...line, x1: 100 })
+
+    const done = editorReducer(dragging, release({ x: east.x + 100, y: east.y }))
+    expect(lineIn(done.shapes)).toEqual({ ...line, x1: 100 })
+    expect(editorReducer(done, { type: 'undo' }).shapes).toBe(before.shapes)
+  })
+
+  it('should keep a bent line’s bend as it follows its box', () => {
+    const bent = { ...line, bend: 40 }
+
+    const done = run(start(['sq'], [square, oval, bent]), [press({ x: 20, y: 20 }), release({ x: 20, y: 60 })])
+
+    expect(lineIn(done.shapes)).toEqual({ ...bent, y1: 90 })
+  })
+
+  /** `actual` equals `want`, its ends to within float error. */
+  function expectLine(actual: LineShape, want: LineShape) {
+    const ends = ({ x1, y1, x2, y2 }: LineShape) => [x1, y1, x2, y2]
+    const rest = (shape: LineShape) => ({ ...shape, x1: 0, y1: 0, x2: 0, y2: 0 })
+    expect(rest(actual)).toEqual(rest(want))
+    ends(actual).forEach((value, i) => expect(value).toBeCloseTo(ends(want)[i], 6))
+  }
+  const freed = (fields: Partial<LineShape>, binds: Partial<LineShape> = {}): LineShape => {
+    const next: LineShape = { ...line, ...fields, ...binds }
+    if (!('startBind' in binds)) delete next.startBind
+    if (!('endBind' in binds)) delete next.endBind
+    return next
+  }
+  // On the line, off its middle, where a lone selected line's bend handle sits.
+  const onLine = { x: 150, y: 50 }
+
+  it('should free both ends of a line moved alone at their painted places, live, and move them with it', () => {
+    const before = start(['l'])
+    const want = freed({ x1: 100.5, y1: 100, x2: 299.5, y2: 100 })
+
+    const dragging = run(before, [press(onLine), moveTo({ x: 150, y: 100 })])
+    expectLine(lineIn(sceneShapes(dragging)), want)
+
+    const done = editorReducer(dragging, release({ x: 150, y: 100 }))
+    expectLine(lineIn(done.shapes), want)
+    expect(editorReducer(done, { type: 'undo' }).shapes).toBe(before.shapes)
+  })
+
+  it('should keep both binds when the line moves with both its boxes, and only the moved box’s with one', () => {
+    const both = run(start(['sq', 'ov', 'l']), [press(onLine), release({ x: 150, y: 100 })])
+    expect(lineIn(both.shapes)).toEqual({ ...line, y1: 100, y2: 100 })
+
+    const one = run(start(['sq', 'l']), [press(onLine), release({ x: 150, y: 100 })])
+    expectLine(lineIn(one.shapes), freed({ y1: 100, x2: 299.5, y2: 100 }, { startBind: 'sq' }))
+  })
+
+  it('should keep a bent line’s bend when it comes loose, its ends on the boxes’ outlines where they were painted', () => {
+    const bent = { ...line, bend: 20 }
+    const grab = curvePoint(bent, 0.3)
+
+    const done = run(start(['l'], [square, oval, bent]), [press(grab), release({ x: grab.x, y: grab.y + 1 })])
+    const moved = lineIn(done.shapes)
+
+    expect(moved).toMatchObject({ bend: 20 })
+    expect('startBind' in moved || 'endBind' in moved).toBe(false)
+    // Moved down 1: the square's grown right side, and the oval's grown outline (radius 50.5).
+    expect(moved.x1).toBeCloseTo(100.5, 6)
+    expect(Math.hypot(moved.x2 - 350, moved.y2 - 51)).toBeCloseTo(50.5, 6)
+    // Off the straight line's y = 50 (+ 1): the curve left the boxes above or below it.
+    expect(Math.abs(moved.y1 - 51)).toBeGreaterThan(1)
+  })
+
+  it('should show a bound bent line as stored once the pointer comes back to the press, as release commits', () => {
+    const bent = { ...line, bend: 20 }
+    const grab = curvePoint(bent, 0.3)
+
+    const back = run(start(['l'], [square, oval, bent]), [press(grab), moveTo({ x: grab.x, y: grab.y + 30 }), moveTo(grab)])
+
+    expect(sceneShapes(back)).toBe(back.shapes)
+    expect(editorReducer(back, release(grab)).shapes).toBe(back.shapes)
+  })
+
+ it('should keep both binds when the bend handle of a bound line is dragged', () => {
+    // A lone selected line's bend handle sits at its stored curve's middle, (200, 50).
+    const done = run(start(['l']), [press({ x: 200, y: 50 }), moveTo({ x: 200, y: 90 }), release({ x: 200, y: 90 })])
+
+    expect(lineIn(done.shapes)).toEqual({ ...line, bend: 40 })
+  })
+
+  it('should put a pressed and moved bound line back as it was on cancel, binds included', () => {
+    const before = start(['l'])
+
+    const cancelled = run(before, [press(onLine), moveTo({ x: 150, y: 100 }), { type: 'moveCancel' }])
+
+    expect(cancelled.shapes).toBe(before.shapes)
+    expect(sceneShapes(cancelled)).toBe(before.shapes)
+    expect(lineIn(cancelled.shapes)).toBe(line)
+  })
+
+  it('should change nothing and add no step for a click on a bound line', () => {
+    const before = start([])
+
+    const clicked = run(before, [press({ x: 200, y: 50 }), release({ x: 200, y: 50 })])
+
+    expect(clicked.shapes).toBe(before.shapes)
+    expect(clicked.history).toBe(before.history)
+  })
+
+  it('should free a deleted box’s bound end at its painted place in one undo step, Undo restoring both', () => {
+    const before = start(['sq'])
+
+    const deleted = editorReducer(before, { type: 'deleteShapes', ids: new Set(['sq']) })
+
+    expectLine(lineIn(deleted.shapes), freed({ x1: 100.5 }, { endBind: 'ov' }))
+    expect(editorReducer(deleted, { type: 'undo' }).shapes).toBe(before.shapes)
+  })
+
+  it('should duplicate a box and its bound arrow as a copy bound to the copy box, the arrow alone as a free copy at its painted end', () => {
+    const withBox = editorReducer(start(['sq', 'l']), { type: 'duplicate', ids: ['sq2', 'l2'] })
+    expectLine(withBox.shapes[4] as LineShape, freed({ id: 'l2', x1: 66, y1: 66, x2: 315.5, y2: 66 }, { startBind: 'sq2' }))
+    expect(lineIn(withBox.shapes)).toBe(line)
+
+    const alone = editorReducer(start(['l']), { type: 'duplicate', ids: ['l2'] })
+    expectLine(alone.shapes[3] as LineShape, freed({ id: 'l2', x1: 116.5, y1: 66, x2: 315.5, y2: 66 }))
+  })
+
+  it('should paste a box and its bound arrow as an arrow bound to the new box, in one undo step', () => {
+    const before = start([])
+
+    const pasted = editorReducer(before, { type: 'paste', shapes: [square, line], ids: ['sq2', 'l2'], count: 1 })
+
+    expectLine(pasted.shapes[4] as LineShape, freed({ id: 'l2', x1: 66, y1: 66, x2: 366, y2: 66 }, { startBind: 'sq2' }))
+    expect(editorReducer(pasted, { type: 'undo' }).shapes).toBe(before.shapes)
+  })
+})
+
