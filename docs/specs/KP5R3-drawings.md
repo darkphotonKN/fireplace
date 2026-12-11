@@ -2334,7 +2334,7 @@ below. The keys and how an edit finishes (R127–R129) are unchanged.
 - Hints for anything other than finishing an edit.
 
 ## Change: Paper colours
-Status: work-order
+Status: shipped
 Date: 2026-12-12
 
 The paper today is `--drawing-paper` `#F5EEE1` (light) and `#26201B` (dark) in
@@ -2535,7 +2535,7 @@ unchanged.
 - The clip note, the plan mini-map, and any page or card surface outside the drawing canvas.
 
 ## Change: Right-drag to pan
-Status: work-order
+Status: shipped
 Date: 2026-12-12
 
 Today a pan by dragging is a middle-button drag or a primary drag with Space held
@@ -2630,7 +2630,7 @@ owner; *gap default* marks a detail picked here, with its reason.
 - Touch pans, pan inertia, a hand tool.
 
 ## Change: Arrows stick to boxes
-Status: work-order
+Status: shipped
 Date: 2026-12-12
 
 Today a line's ends are two free points (`model/shape.ts LineShape`: `x1`, `y1`, `x2`, `y2`, an
