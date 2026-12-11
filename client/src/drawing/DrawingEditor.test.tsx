@@ -432,8 +432,9 @@ describe('DrawingEditor', () => {
       expect(last()![0]).toMatchObject({ x: expect.closeTo(410), y: expect.closeTo(280) })
     })
 
-    it('should snap a drawn arrow’s ends to box centres within 24 screen px at 200%, outlining the target while it snaps (FS-KP5R3 R171, R175)', () => {
-      // Centres (250, 300) and (550, 300); the pair is centred, so the editor opens at 100%.
+    it('should snap a drawn arrow’s ends to box centres within 24 screen px of their outlines at 200%, outlining the target while it snaps (FS-KP5R3 R171, R175, R182)', () => {
+      // Centres (250, 300) and (550, 300); the left box spans x 200 to 300, the right 500 to 600.
+      // The pair is centred, so the editor opens at 100%.
       const left: BoxShape = { ...box, id: 'left', x: 200, y: 260, width: 100, height: 80 }
       const right: BoxShape = { ...box, id: 'right', x: 500, y: 260, width: 100, height: 80 }
       const { onChange, canvas, last } = renderEditor([left, right])
@@ -441,17 +442,17 @@ describe('DrawingEditor', () => {
       ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [400, 300])
       fireEvent.click(screen.getByRole('button', { name: 'Arrow' }))
 
-      // 26 screen px (13 drawing px) from the left centre: out of reach at 200%, so free.
-      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 126, clientY: 300 })
-      // 20 screen px (10 drawing px) from the right centre: it snaps, and the right box is outlined
-      // 2 drawing px (4 screen px) out.
-      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 680, clientY: 300 })
+      // 26 screen px (13 drawing px) right of the left box's outline: out of reach at 200%, so free.
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 226, clientY: 300 })
+      // 20 screen px (10 drawing px) left of the right box's outline: it snaps, and the right box is
+      // outlined 2 drawing px (4 screen px) out.
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 580, clientY: 300 })
       expect(ctx.strokeRect).toHaveBeenLastCalledWith(498, 258, 104, 84)
-      fireEvent.pointerUp(canvas, { ...primary, clientX: 680, clientY: 300 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 580, clientY: 300 })
 
       expect(onChange).toHaveBeenCalledTimes(1)
       const arrow = last()![2] as LineShape
-      expect(arrow).toMatchObject({ type: 'line', x1: expect.closeTo(263), y1: expect.closeTo(300), x2: 550, y2: 300, endBind: 'right' })
+      expect(arrow).toMatchObject({ type: 'line', x1: expect.closeTo(313), y1: expect.closeTo(300), x2: 550, y2: 300, endBind: 'right' })
       expect('startBind' in arrow).toBe(false)
       // Released, the outline is gone: the last outline painted is the new arrow's highlight.
       expect(ctx.strokeRect).not.toHaveBeenLastCalledWith(498, 258, 104, 84)

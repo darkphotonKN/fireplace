@@ -21,13 +21,33 @@ describe('bindTarget', () => {
   })
 
   it.each([
-    { name: '20 px off the centre', point: { x: 70, y: 50 }, zoom: 1, want: 'sq' },
-    { name: 'exactly 24 px off', point: { x: 50, y: 74 }, zoom: 1, want: 'sq' },
-    { name: '30 px off', point: { x: 80, y: 50 }, zoom: 1, want: null },
-    { name: '12 drawing px off at 200%', point: { x: 62, y: 50 }, zoom: 2, want: 'sq' },
-    { name: '13 drawing px off at 200%', point: { x: 63, y: 50 }, zoom: 2, want: null },
-  ])('should find a box whose centre is in reach: $name', ({ point, zoom, want }) => {
+    { name: 'on the centre', point: { x: 50, y: 50 }, zoom: 1, want: 'sq' },
+    { name: 'inside, near a corner', point: { x: 95, y: 5 }, zoom: 1, want: 'sq' },
+    { name: '23 px outside the outline', point: { x: 123, y: 50 }, zoom: 1, want: 'sq' },
+    { name: 'exactly 24 px outside the outline', point: { x: 50, y: 124 }, zoom: 1, want: 'sq' },
+    { name: '24 px outside a corner on both axes', point: { x: -24, y: -24 }, zoom: 1, want: 'sq' },
+    { name: '25 px outside the outline', point: { x: 125, y: 50 }, zoom: 1, want: null },
+    { name: '30 px outside the outline', point: { x: 50, y: -30 }, zoom: 1, want: null },
+    { name: '12 drawing px outside at 200%', point: { x: 112, y: 50 }, zoom: 2, want: 'sq' },
+    { name: '13 drawing px outside at 200%', point: { x: 113, y: 50 }, zoom: 2, want: null },
+  ])('should find a rectangle whose outline is in reach: $name', ({ point, zoom, want }) => {
     expect(bindTarget([square], point, zoom)?.id ?? null).toBe(want)
+  })
+
+  // The oval's radii 50 and 25 grown by the reach: 74 and 49 at 100%, 62 and 37 at 200%.
+  it.each([
+    { name: 'on the centre', point: { x: 350, y: 50 }, zoom: 1, want: 'ov' },
+    { name: 'inside, near its right end', point: { x: 398, y: 50 }, zoom: 1, want: 'ov' },
+    { name: 'exactly 24 px right of its outline', point: { x: 424, y: 50 }, zoom: 1, want: 'ov' },
+    { name: 'exactly 24 px above its outline', point: { x: 350, y: 1 }, zoom: 1, want: 'ov' },
+    { name: '25 px right of its outline', point: { x: 425, y: 50 }, zoom: 1, want: null },
+    { name: '25 px above its outline', point: { x: 350, y: 0 }, zoom: 1, want: null },
+    // (60/74)² + (40/49)² ≈ 1.32: inside the grown bounding box, outside the grown ellipse.
+    { name: 'off its grown outline, inside its grown bounding box', point: { x: 410, y: 90 }, zoom: 1, want: null },
+    { name: '12 drawing px right of its outline at 200%', point: { x: 412, y: 50 }, zoom: 2, want: 'ov' },
+    { name: '13 drawing px right of its outline at 200%', point: { x: 413, y: 50 }, zoom: 2, want: null },
+  ])('should find an ellipse whose outline is in reach: $name', ({ point, zoom, want }) => {
+    expect(bindTarget([oval], point, zoom)?.id ?? null).toBe(want)
   })
 
   it('should never take a text or a line', () => {

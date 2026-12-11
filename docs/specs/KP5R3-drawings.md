@@ -2842,3 +2842,58 @@ refused (R179, charter default B5).
   arrows that avoid other shapes.
 - Trimming to a rounded rectangle's curve or leaving a gap between the tip and the box.
 - Re-aiming stored points on read, or any server-side reading of binds (ADR-0022).
+
+## Change: Snap anywhere near the box
+Status: work-order
+Date: 2026-12-12
+
+Shipped, §Change: Arrows stick to boxes snaps a line end only when it comes within 24 screen px of
+a box's **centre** (R169). On any box bigger than about 50 px that is a small spot in the middle, so
+an end dragged onto or next to a box doesn't snap, and the owner reported the feature as not
+working: "the arrows still don't snap to the center of the shapes when dragged close". "Close"
+means close to the box, not to its centre. This section amends R169's reach; everything else in
+that section (the end is stored on and aimed at the centre, painted to the outline, follows the
+box, comes loose) is unchanged. Client only. *Owner report* marks the owner's words; *gap default*
+a detail picked here.
+
+### Requirements
+
+- **R182.** **Reach is the box, not its centre.** A target (a rectangle or an ellipse) is in reach
+  of a point that is over it or within 24 screen px outside its outline: the rectangle grown by 24
+  screen px on every side, or the ellipse with 24 screen px added to both radii, in drawing px at
+  the view's zoom (24 / zoom). Of the targets in reach, the one whose centre is nearest wins, and on
+  a tie the topmost; the other end's box is never a target (R169). The snapped end still goes to
+  the target's centre. Replaces R169's "within 24 screen px of its centre". *(owner report: snap
+  when dragged close; 24 px margin and nearest-centre among overlaps are gap defaults kept from
+  R169)*
+- **R183.** **A bound end's handle no longer frees on a slip.** Because a bound end is painted on
+  its box's outline, it is always in its own box's reach, so a small slip while pressing its handle
+  keeps it bound (R172's free-on-any-movement no longer bites). It comes loose when dropped more
+  than 24 screen px outside the outline. *(follows from R182)*
+
+### Acceptance Criteria
+
+- [ ] An end drawn or dragged anywhere over a rectangle or ellipse snaps to its centre and binds,
+      outlining the box while it snaps.
+- [ ] An end 24 screen px outside a rectangle's edge snaps; 25 or more doesn't. At 200% that is 12
+      and 12.5 drawing px.
+- [ ] A point just outside an ellipse's grown outline but inside its grown bounding box doesn't
+      snap.
+- [ ] Of two overlapping boxes both in reach, the one with the nearer centre wins.
+- [ ] A 1 px slip on a bound end's handle keeps it bound; dropping it 30 screen px outside the
+      outline frees it.
+- [ ] Tests in `model/bind.test.ts`, `model/resize.test.ts`, `editor/editorState.test.ts` and
+      `DrawingEditor.test.tsx` pin the new reach; nothing else changes.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Box under the pointer, centre far away | Snaps to the centre (R182; was no snap under R169). |
+| Drawing starts inside a box | The start binds to that box (R171 with R182's reach). |
+| Small box nested in a big one | Whichever centre is nearer wins (R182). |
+| Pointer in the corner gap of an ellipse's bounding box | No snap: reach follows the ellipse (R182). |
+
+### Out of Scope
+
+- Edge anchors or binding to a point other than the centre; a key that suspends snapping.

@@ -233,8 +233,9 @@ export type EditorAction =
   /** A toolbar choice; it commits an open edit first, hence the TextCommit. */
   | ({ type: 'chooseTool'; tool: Tool } & TextCommit)
   /**
-   * `shift` is the pointer event's `shiftKey`. A line's ends snap to a box's centre within a reach
-   * that is a screen size, hence the zoom on every draw action (R169).
+   * `shift` is the pointer event's `shiftKey`. A line's ends snap to the centre of a box they are
+   * over or within a reach of its outline that is a screen size, hence the zoom on every draw action
+   * (R169, R182).
    */
   | ({ type: 'drawStart'; point: Point; shift: boolean } & ViewZoom)
   | ({ type: 'drawMove'; point: Point; shift: boolean } & ViewZoom)
