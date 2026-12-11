@@ -3,7 +3,8 @@ import type { BoxShape, Drawing, LineShape, Shape, TextShape } from '../model/sh
 import { DEFAULT_STYLE } from '../model/style'
 import { parseDrawing, serializeDrawing } from './drawingDocument'
 
-const bottom: Shape = { id: 'a', type: 'rectangle', x: 10, y: 20, width: 30, height: 40, ...DEFAULT_STYLE }
+// A stored 2px shape, given 2px explicitly: stored widths read and re-save as stored (FS-KP5R3 R145).
+const bottom: Shape = { id: 'a', type: 'rectangle', x: 10, y: 20, width: 30, height: 40, ...DEFAULT_STYLE, strokeWidth: 2 }
 const top: Shape = { id: 'b', type: 'rectangle', x: -5.5, y: 0, width: 1, height: 2.25, stroke: '#e03131', fill: '#ffc9c9', strokeWidth: 4, fontSize: 36 }
 const ellipse: Shape = { id: 'e', type: 'ellipse', x: 0, y: 0, width: 5, height: 6, stroke: '#1971c2', fill: null, strokeWidth: 1, fontSize: 16 }
 

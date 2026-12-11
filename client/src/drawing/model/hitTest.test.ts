@@ -71,6 +71,8 @@ describe('hitTest lines', () => {
   const diagonal: LineShape = { ...line, id: 'd', x1: 0, y1: 0, x2: 100, y2: 100 }
   const vertical: LineShape = { ...line, id: 'v', x1: 50, y1: 0, x2: 50, y2: 80 }
   const thick: LineShape = { ...line, id: 't', strokeWidth: 20 }
+  // The default width (FS-KP5R3 R144): the 6px margin is unchanged for it (R146).
+  const thin: LineShape = { ...line, id: 'th', strokeWidth: 1 }
   const zero: LineShape = { ...line, id: 'z', x1: 40, y1: 40, x2: 40, y2: 40 }
 
   it('should name a 6px tunable', () => {
@@ -80,6 +82,8 @@ describe('hitTest lines', () => {
   const cases: { name: string; shapes: Drawing; point: { x: number; y: number }; want: string | null }[] = [
     { name: '6px beside a horizontal line (inclusive)', shapes: [line], point: { x: 50, y: 6 }, want: 'l' },
     { name: '7px beside a horizontal line', shapes: [line], point: { x: 50, y: 7 }, want: null },
+    { name: '6px beside a thin 1px line (inclusive)', shapes: [thin], point: { x: 50, y: 6 }, want: 'th' },
+    { name: '7px beside a thin 1px line', shapes: [thin], point: { x: 50, y: 7 }, want: null },
     { name: '6px beyond the end (inclusive)', shapes: [line], point: { x: 106, y: 0 }, want: 'l' },
     { name: '7px beyond the end', shapes: [line], point: { x: 107, y: 0 }, want: null },
     { name: 'on a vertical line', shapes: [vertical], point: { x: 52, y: 40 }, want: 'v' },

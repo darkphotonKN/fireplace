@@ -1,13 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { LabelEditorLayout } from '../model/label'
 import { cssFontFamily } from '../canvas/fonts'
 import { TEXT_FONT_FAMILY } from '../model/text'
 import { LabelEditor } from './LabelEditor'
 import type { Backdrop } from '../canvas/ink'
+import { DARK_FALLBACK_LOOK, FALLBACK_LOOK } from '../canvas/fireLook'
 
 // A dark paper that halos too-dark ink, as the canvas paints on in the dark theme.
-const DARK: Backdrop = { paper: '#0b0d17', halo: '#cfd3e3' }
+const DARK: Backdrop = { paper: '#0b0d17', halo: '#cfd3e3', inkPainted: '#eadfcf' }
 
 describe('LabelEditor', () => {
   const layout: LabelEditorLayout = { box: { x: 9, y: 10, width: 82, height: 40 }, fontSize: 16, lineHeight: 20, scroll: false, wrap: true }
@@ -82,7 +83,22 @@ describe('LabelEditor', () => {
   })
 
   it('should give a too-dark ink no halo on a paper that has none', () => {
-    expect(renderEditor({ backdrop: { paper: '#fbf7f0', halo: null } }).textarea.style.textShadow).toBe('')
+    expect(renderEditor({ backdrop: { paper: '#fbf7f0', halo: null, inkPainted: '#2B211C' } }).textarea.style.textShadow).toBe('')
+  })
+
+  it('should show an unfilled ink Label off-white with no halo on the dark paper, and as stored on the light (FS-KP5R3 R139)', () => {
+    const dark = renderEditor({ stroke: '#2b211c', backdrop: DARK_FALLBACK_LOOK }).textarea
+    expect(dark.style.color).toBe('rgb(234, 223, 207)')
+    expect(dark.style.textShadow).toBe('')
+    cleanup()
+
+    const light = renderEditor({ stroke: '#2B211C', backdrop: FALLBACK_LOOK }).textarea
+    expect(light.style.color).toBe('rgb(43, 33, 28)')
+    expect(light.style.textShadow).toBe('')
+  })
+
+  it('should show an ink Label on an ink fill in black on the dark paper, judged on the painted fill', () => {
+    expect(renderEditor({ stroke: '#2B211C', fill: '#2B211C', backdrop: DARK_FALLBACK_LOOK }).textarea.style.color).toBe('rgb(0, 0, 0)')
   })
 
   it('should give a readable ink no halo', () => {
@@ -186,5 +202,40 @@ describe('LabelEditor', () => {
     expect(hint.style.transform).toBe('translateX(-50%)')
     expect(hint.style.top).toBe('100px')
     expect(hint.style.fontSize).toBe('')
+  })
+
+  describe('the finish hint, shown on a first edit or when stuck (FS-KP5R3 R148–R151)', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("should show none on open once the user's account has seen it, and show it again at two combinations that do nothing, neither prevented nor kept from the page", () => {
+      vi.useFakeTimers()
+      window.localStorage.setItem('drawingFinishHintSeen:u1', '1')
+      render(<LabelEditor layout={layout} text="hi" stroke="#1e1e1e" fill={null} backdrop={DARK} onChange={vi.fn()} onCommit={vi.fn()} onCancel={vi.fn()} userId="u1" />)
+      const textarea = screen.getByRole('textbox', { name: 'Label' }) as HTMLTextAreaElement
+      expect(screen.queryByText(/↵ to finish$/)).toBeNull()
+      expect(textarea).not.toHaveAttribute('aria-describedby')
+
+      for (const init of [{ key: 's', metaKey: true }, { key: 'j', ctrlKey: true }]) {
+        expect(press(textarea, init)).toEqual({ notCancelled: true, reachedPage: true })
+        act(() => vi.advanceTimersByTime(0))
+      }
+      expect(textarea).toHaveAccessibleDescription(screen.getByText(/↵ to finish$/).textContent!)
+    })
+
+    it('should not count a combination that typed into the Label', () => {
+      vi.useFakeTimers()
+      window.localStorage.setItem('drawingFinishHintSeen', '1')
+      const { textarea } = renderEditor()
+
+      press(textarea, { key: 's', metaKey: true })
+      act(() => vi.advanceTimersByTime(0))
+      press(textarea, { key: 'ß', altKey: true })
+      fireEvent.change(textarea, { target: { value: 'hiß' } })
+      act(() => vi.advanceTimersByTime(0))
+
+      expect(screen.queryByText(/↵ to finish$/)).toBeNull()
+    })
   })
 })

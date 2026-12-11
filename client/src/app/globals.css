@@ -75,6 +75,7 @@
   --drawing-glow: #EC9B5F14;
   --drawing-accent: #D4573B;
   --drawing-halo: none;
+  --drawing-ink-painted: #2B211C;
   --drawing-ink: #2B211C;
   --drawing-ink-coral: #E07A5F;
   --drawing-ink-peach: #F2A98A;
@@ -121,6 +122,7 @@
   --drawing-glow: #E07A5F1A;
   --drawing-accent: #F76F53;
   --drawing-halo: #EADFCF;
+  --drawing-ink-painted: #EADFCF;
   --drawing-ink: #2B211C;
   --drawing-ink-coral: #E07A5F;
   --drawing-ink-peach: #F2A98A;

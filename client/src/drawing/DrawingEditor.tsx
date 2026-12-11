@@ -52,6 +52,11 @@ export interface DrawingEditorProps {
   onChange: (next: Drawing) => void
   /** Shows the drawing only: no tools, no style panel, no selection, no keys, so nothing changes. */
   readOnly?: boolean
+  /**
+   * The signed-in user, handed to the text and Label editors for their finish hint's record (R149).
+   * The host reads it; the editor knows nothing of auth (R6).
+   */
+  userId?: string
 }
 
 /** Measures text as the canvas paints it. One for every editor; it makes its context on first use. */
@@ -68,8 +73,8 @@ const clipboard = inMemoryClipboard()
  * A client component that touches the canvas and the document: hosts load it with `next/dynamic`
  * and `ssr: false`. Remount it (a new `key`) to open other shapes.
  */
-export function DrawingEditor({ initial, onChange, readOnly = false }: DrawingEditorProps) {
-  return readOnly ? <DrawingViewer drawing={initial} /> : <Editor initial={initial} onChange={onChange} />
+export function DrawingEditor({ initial, onChange, readOnly = false, userId }: DrawingEditorProps) {
+  return readOnly ? <DrawingViewer drawing={initial} /> : <Editor initial={initial} onChange={onChange} userId={userId} />
 }
 
 /**
@@ -97,7 +102,7 @@ function DrawingViewer({ drawing }: { drawing: Drawing }) {
   )
 }
 
-function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onChange'>) {
+function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial' | 'onChange' | 'userId'>) {
   // Tool and Selection always start fresh.
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditorState)
   const { tool, shapes, draft, selectedIds, move, marquee, resize, editing, labelEdit, currentStyle, currentArrowheads, currentCorners, remeasured } = state
@@ -302,6 +307,7 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
           backdrop={look}
           onChange={editText}
           onCommit={commitText}
+          userId={userId}
           view={view}
         />
       )}
@@ -317,6 +323,7 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
           onChange={editLabel}
           onCommit={commitLabel}
           onCancel={cancelLabel}
+          userId={userId}
           view={view}
         />
       )}
@@ -341,6 +348,7 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
           onPickArrowheads={pickArrowheads}
           corners={panelCorners}
           onPickCorners={pickCorners}
+          backdrop={look}
         />
       </div>
       {/* The zoom control in the top-right corner, opposite the style panel (R82). */}

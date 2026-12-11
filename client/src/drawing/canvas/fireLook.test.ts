@@ -22,7 +22,7 @@ const DARK = drawingTokens('.dark')
 
 describe('the fire tokens in globals.css', () => {
   it('should define every look token in both themes', () => {
-    for (const name of ['--drawing-paper', '--drawing-grid', '--drawing-glow', '--drawing-accent', '--drawing-halo']) {
+    for (const name of ['--drawing-paper', '--drawing-grid', '--drawing-glow', '--drawing-accent', '--drawing-halo', '--drawing-ink-painted']) {
       expect(LIGHT[name], `:root ${name}`).toBeDefined()
       expect(DARK[name], `.dark ${name}`).toBeDefined()
     }
@@ -65,6 +65,18 @@ describe('readFireLook', () => {
     const reported = readFireLook(styleOf({ ...BROWSER_DARK_TOKENS, '--drawing-halo': 'oklch(90% 0.02 70)', '--drawing-accent': 'ember' }), DARK_FALLBACK_LOOK)
     expect(reported).toEqual({ ...readFireLook(styleOf(BROWSER_DARK_TOKENS)), halo: DARK_FALLBACK_LOOK.halo, accent: DARK_FALLBACK_LOOK.accent })
     expect(reported.halo).not.toBeNull()
+  })
+
+  it('should paint the ink as itself on the light paper and warm off-white on the dark paper (FS-KP5R3 R137, R141)', () => {
+    expect(LIGHT['--drawing-ink-painted']).toBe('#2B211C')
+    expect(DARK['--drawing-ink-painted']).toBe('#EADFCF')
+    expect(readFireLook(styleOf(LIGHT)).inkPainted).toBe('#2b211c')
+    expect(readFireLook(styleOf(DARK), DARK_FALLBACK_LOOK).inkPainted).toBe('#eadfcf')
+  })
+
+  it("should fall back to the theme's painted ink where its token is missing or unreadable", () => {
+    expect(readFireLook(styleOf({})).inkPainted).toBe(FALLBACK_LOOK.inkPainted)
+    expect(readFireLook(styleOf({ '--drawing-ink-painted': 'oklch(90% 0.02 70)' }), DARK_FALLBACK_LOOK).inkPainted).toBe('#eadfcf')
   })
 
   it('should read a halo of none as no halo, and trim what the browser reports', () => {

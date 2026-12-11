@@ -11,6 +11,7 @@ import { drawingSpotHref, neighbourOf, type Neighbour } from '@/lib/margin'
 import { itemName } from '@/lib/noteText'
 import { clippedItemIn, useBoardLink } from '@/lib/useBoardLink'
 import { listPlans } from '@/api/plans'
+import { useAuth } from '@/context/AuthContext'
 import { useLeaveGuard } from '@/lib/useLeaveGuard'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { FOCUS_RING } from '@/lib/chrome'
@@ -198,6 +199,8 @@ function DrawingSession({
   back: { href: string; label: string }
 }) {
   const router = useRouter()
+  // Handed to the editor for its finish hint's record (FS-KP5R3 R149); the editor itself knows nothing of auth.
+  const userId = useAuth().user?.id
   /** A save or a read answered 404: the drawing was deleted or archived, or access went (R54). */
   const [deleted, setDeleted] = useState(false)
   /** A leave the save stopped: where it was going (G22). */
@@ -279,7 +282,7 @@ function DrawingSession({
       {deleted ? (
         <DrawingEditor key="deleted" initial={autosave.drawing} onChange={() => {}} readOnly />
       ) : (
-        <DrawingEditor key={autosave.editing.key} initial={autosave.editing.shapes} onChange={autosave.change} />
+        <DrawingEditor key={autosave.editing.key} initial={autosave.editing.shapes} onChange={autosave.change} userId={userId} />
       )}
 
       <div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-end gap-2">

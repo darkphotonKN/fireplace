@@ -21,14 +21,15 @@ vi.mock('@/api/plans', () => plans)
 vi.mock('@/api/checklists', () => checklists)
 vi.mock('./thumbnail', () => ({ makeThumbnail: async () => ({ base64: 'UklGRg==', type: 'image/webp', bytes: 6 }) }))
 vi.mock('next/navigation', () => ({ useRouter: () => router }))
+vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }))
 
 /** The editor, stood in for: it shows how many shapes it opened on and draws one more on a click. */
 vi.mock('./DrawingEditor', () => ({
-  DrawingEditor: ({ initial, onChange, readOnly }: { initial: Drawing; onChange: (d: Drawing) => void; readOnly?: boolean }) =>
+  DrawingEditor: ({ initial, onChange, readOnly, userId }: { initial: Drawing; onChange: (d: Drawing) => void; readOnly?: boolean; userId?: string }) =>
     readOnly ? (
       <div data-testid="paper" />
     ) : (
-      <div data-testid="editor">
+      <div data-testid="editor" data-user-id={userId}>
         <span>{initial.length} shapes</span>
         <button type="button" onClick={() => onChange([...initial, box(`s${initial.length}`)])}>
           Draw
@@ -142,6 +143,11 @@ describe('BoardPage — loading (R20, R4)', () => {
   it('should open an empty board when none is stored', async () => {
     await open({ document: null, version: 0, updatedAt: null, link: null })
     expect(screen.getByText('0 shapes')).toBeTruthy()
+  })
+
+  it("should hand the editor the signed-in user's id, for its finish hint (FS-KP5R3 R149)", async () => {
+    await open({ document: null, version: 0, updatedAt: null, link: null })
+    expect(screen.getByTestId('editor').dataset.userId).toBe('u1')
   })
 })
 

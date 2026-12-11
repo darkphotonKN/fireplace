@@ -1,11 +1,12 @@
 import { useId, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent } from 'react'
 import { cssFontFamily } from '../canvas/fonts'
-import { haloTextShadow, inkHalo, type Backdrop } from '../canvas/ink'
+import { haloTextShadow, paintedInk, type Backdrop } from '../canvas/ink'
 import { START_VIEW, toScreen, type View } from '../canvas/view'
 import type { TextEdit } from '../editor/editorState'
 import { fontOf, measureTextBox, textLineHeight, type TextMeasurer } from '../model/text'
 import { FinishHint } from './FinishHint'
 import { isComposing, isFinishKey } from './finishKey'
+import { useFinishHint } from './useFinishHint'
 
 export interface TextEditorProps {
   edit: TextEdit
@@ -16,6 +17,8 @@ export interface TextEditorProps {
   onChange: (text: string) => void
   /** Finish the edit. */
   onCommit: () => void
+  /** The signed-in user, whose record says whether the finish hint shows on open (R149). Absent is no user known. */
+  userId?: string
   /** The view the canvas paints through: the overlay sits on the text's paint and follows it (R86). */
   view?: View
 }
@@ -26,11 +29,13 @@ export interface TextEditorProps {
  * its colour, sized to its content so it never scrolls. A pan or zoom only moves it: it stays
  * open and focused (FS-KP5R3 R86). The caret, selection, IME and paste
  * are the browser's. Enter is a new line; Enter with ⌘, Ctrl, Alt or Shift finishes, as Escape does
- * (R127–R129), and a hint below the text says so (R130).
+ * (R127–R129), and a hint below the text says so on a first edit or when the user seems stuck
+ * (R130, R147–R150).
  */
-export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, view = START_VIEW }: TextEditorProps) {
+export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, userId, view = START_VIEW }: TextEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const hintId = useId()
+  const hint = useFinishHint(userId)
 
   // Focused on open, caret at the end.
   useLayoutEffect(() => {
@@ -42,6 +47,8 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, view 
   }, [])
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Counted for the finish hint (R150) before anything else sees it; never prevented or stopped there.
+    hint.keyDown(event.nativeEvent)
     // Delete and Backspace edit the text; they never reach the page's shape handlers.
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.stopPropagation()
@@ -66,6 +73,8 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, view 
 
   const { at, text, fontSize, stroke, font } = edit
   const { width, height } = measureTextBox(text, fontSize, measurer, font)
+  // The ink the canvas paints the finished text in.
+  const ink = paintedInk(stroke, backdrop)
   const { zoom } = view
   const screen = toScreen(view, at)
 
@@ -74,11 +83,17 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, view 
       <textarea
         ref={ref}
         aria-label="Text"
-        aria-describedby={hintId}
+        aria-describedby={hint.phase ? hintId : undefined}
         value={text}
         wrap="off"
         spellCheck={false}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          hint.changed()
+          onChange(event.target.value)
+        }}
+        onPaste={hint.interrupted}
+        onCut={hint.interrupted}
+        onCompositionStart={hint.interrupted}
         onKeyDown={onKeyDown}
         onBlur={onBlur}
         style={{
@@ -102,12 +117,12 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, view 
           fontSize: fontSize * zoom,
           lineHeight: `${textLineHeight(fontSize) * zoom}px`,
           // The text's own ink and, when too dark, its halo, as the canvas paints it after the edit.
-          color: stroke,
-          textShadow: haloTextShadow(inkHalo(stroke, backdrop), zoom),
+          color: ink.colour,
+          textShadow: haloTextShadow(ink.halo, zoom),
         }}
       />
-      {/* Left-aligned with the text, just below its last line. */}
-      <FinishHint id={hintId} left={screen.x} top={screen.y + height * zoom} />
+      {/* Left-aligned with the text, just below its last line, while it shows (R148). */}
+      {hint.phase && <FinishHint id={hintId} left={screen.x} top={screen.y + height * zoom} fading={hint.phase === 'fading'} />}
     </>
   )
 }

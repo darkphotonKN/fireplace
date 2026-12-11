@@ -2035,3 +2035,300 @@ reason.
 - Corners on ellipses, lines or text, or a free radius input. *(charter default D4)*
 - Rounded hit-testing, bounds or Label clipping. *(charter default D4)*
 - Per-corner radii.
+
+## Change: Light ink on dark paper
+Status: work-order
+Date: 2026-12-11
+
+The ink, the first palette swatch (`#2B211C`, `model/style.ts PALETTE_COLOURS[0]`, the
+`--drawing-ink` token in both themes), paints its stored colour on both papers today. On the dark
+paper `#26201B` it is 1.02:1, so the ink rule puts it on the `--drawing-halo` `#EADFCF`
+(`canvas/ink.ts inkHalo`, painted by `canvas/paint.ts withHalo`; in the text and Label editors'
+overlays by `haloTextShadow`). A Label's colour comes from `labelInk` on the stored stroke and
+fill. The style panel paints each swatch its stored colour (`ui/StylePanel.tsx swatch`). This
+change paints that one ink warm off-white on the dark paper, with no halo. Client only:
+`src/app/globals.css`, `canvas/fireLook.ts`, `canvas/ink.ts`, `canvas/paint.ts`,
+`ui/StylePanel.tsx`, `ui/TextEditor.tsx`, `ui/LabelEditor.tsx`, `DrawingEditor.tsx` (handing the
+look to the panel), `client/docs/design-guideline.md`. No document change. Decisions marked *owner
+decision* are the owner's, asked for directly and approved. *Gap default* marks a detail picked
+here, with its reason.
+
+**This amends R8 for the ink alone.** R8 says "a shape's stored colour is the palette value, so a
+drawing reads the same in either theme". The stored colour is still the palette value, and every
+other ink still paints that value in both themes, but the ink no longer paints the same in both:
+it paints dark on the light paper and light on the dark paper. A drawing still reads right in
+either theme, because the stored value never changes. *(owner decision)*
+
+### Requirements
+
+- **R137.** **The ink paints by theme.** A stroke, fill or text colour equal to the ink
+  `#2B211C` (in either case, as `sameColour` compares) paints in the paper's **painted ink**: on
+  the light paper the ink itself, `#2B211C`, as today; on the dark paper **`#EADFCF`**, a warm
+  off-white (the dark halo's colour). Every other colour, palette or not, paints its stored value
+  as today. *(owner decision)*
+- **R138.** **The stored value never changes.** What a shape stores, what a pick stores, the
+  Current style, the clipboard and the document hold the ink as `#2B211C`, as today. Painting
+  reads it; nothing rewrites it, so there is no migration and a re-save is byte-identical.
+  Existing drawings follow in either theme, and switching the theme repaints them as it does
+  today. *(owner decision)*
+- **R139.** **Wherever the ink is painted.** The painted ink is used for the ink's strokes
+  (rectangles, ellipses, lines and arrowheads), fills, text and Labels, on the canvas, in the
+  draw preview, in the read-only view, and in the text and Label editors' overlays, which show the
+  colour the canvas paints after the edit. A Label's readable-ink rule (`labelInk`: the stroke
+  colour where it reads at 4.5:1 on the fill, else black or white) is decided on the painted
+  colours, so on the dark paper a Label on an ink fill is judged against `#EADFCF`. *(owner
+  decision: strokes, fills and text and Label colour; deciding the Label rule on painted colours
+  is a gap default: it must read on what is shown)*
+- **R140.** **No halo for the ink.** The ink rule (R8, R112: a colour under 3:1 on its paper gets
+  the halo) is applied to the painted colour, so on the dark paper the ink (`#EADFCF`, 11.9:1 on
+  `#26201B`) paints with no halo, on the canvas and in the overlays. The rule itself is unchanged:
+  coral, peach, rust and amber keep their class as R112 states (none of them needs the halo on the
+  dark paper), any other stored colour too dark for the paper still gets it, and the light paper
+  still has none. *(owner decision: no halo; other inks unchanged)*
+- **R141.** **A token, mirrored.** The painted ink is a new token, **`--drawing-ink-painted`**:
+  `#2B211C` in light and `#EADFCF` in dark. `readFireLook` reads it with the rest of the look,
+  and `FALLBACK_LOOK` and `DARK_FALLBACK_LOOK` mirror it (the test that holds them equal to the
+  tokens covers it), so a missing or unreadable token falls back per theme. `--drawing-ink` stays
+  `#2B211C` in both themes (the stored value, which its test holds equal to `PALETTE_COLOURS`),
+  and `--drawing-halo` is unchanged. *(owner decision: the halo's colour, as a token; the name and
+  a separate token are gap defaults: the stored ink's token can't change, and the halo token is
+  `none` on the light paper)*
+- **R142.** **The panel's ink swatch** in the Stroke group and in the Fill group paints the
+  painted ink of the shown theme (`#2B211C` light, `#EADFCF` dark) and follows a theme switch. Its
+  name stays "Stroke ink" or "Fill ink", and a pick stores `#2B211C`. The other swatches paint
+  their stored colour as today. *(owner decision: it shows the colour it paints; both groups is a
+  gap default: a fill paints the ink too, R139)*
+- **R143.** **Thumbnails and the guideline.** Thumbnails paint with the light look
+  (`FALLBACK_LOOK`, R116), so the ink is dark in them whatever theme is shown, as today. In
+  `client/docs/design-guideline.md` the "Drawing paper and ink" table gains a row "Ink as painted
+  (the ink swatch's colour on each paper)" for `--drawing-ink-painted` (`#2B211C` / `#EADFCF`), and
+  the bullet on the ink palette says that the stored palette is the same in both themes, that the
+  ink alone paints light on the dark paper (with no halo), and that the halo remains for any
+  stored colour too dark for the paper. *(owner decision: thumbnails unchanged; the guideline's
+  words are a gap default)*
+
+### Acceptance Criteria
+
+- [ ] `globals.css` has `--drawing-ink-painted: #2B211C` in light and `#EADFCF` in dark;
+      `--drawing-ink` and `--drawing-halo` are unchanged.
+- [ ] `FALLBACK_LOOK` and `DARK_FALLBACK_LOOK` carry the painted ink and equal the tokens; the
+      existing test that holds them equal passes.
+- [ ] In the dark theme, an ink rectangle, ellipse, line with arrowheads and text paint
+      `#EADFCF` with no halo pass; `#2b211c` in lower case does the same.
+- [ ] In the light theme, the same shapes paint `#2B211C` with no halo, as today.
+- [ ] In the dark theme, an ink-filled rectangle fills `#EADFCF`; its unfilled ink Label paints
+      `#EADFCF` with no halo; a Label on an ink fill takes black or white by contrast with
+      `#EADFCF`.
+- [ ] In the dark theme, a coral, peach, rust or amber shape paints its stored colour with the
+      same halo decision as before; a stored `#000000` stroke still gets the halo.
+- [ ] Opening the text editor on an ink text, and the Label editor on an ink Label, in the dark
+      theme shows `#EADFCF` text with no `text-shadow`.
+- [ ] Switching the theme repaints ink shapes, the open overlay and the ink swatch in the new
+      theme's painted ink.
+- [ ] The Stroke and Fill groups' ink swatch paints `#EADFCF` in the dark theme and `#2B211C` in
+      light; it is still named "Stroke ink" or "Fill ink", and picking it stores `#2B211C`.
+- [ ] A drawing with ink shapes re-saves byte-identical in either theme.
+- [ ] A new thumbnail made in the dark theme paints the ink `#2B211C`.
+- [ ] `client/docs/design-guideline.md` has the painted-ink row and the reworded ink bullet.
+- [ ] Tests in `canvas/ink.test.ts`, `canvas/fireLook.test.ts`, `canvas/paint.test.ts`,
+      `ui/StylePanel.test.tsx`, `ui/TextEditor.test.tsx`, `ui/LabelEditor.test.tsx` and
+      `thumbnail.test.ts` cover the above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Existing drawing opened in the dark theme | Its ink paints `#EADFCF` with no halo; nothing stored changes (R138). |
+| `#2b211c` stored in lower case | Paints as the ink (R137). |
+| Ink stroke on an ink fill, dark paper | Both paint `#EADFCF`; the Label takes black, decided on the painted colours (R139). |
+| Ink stroke on an ink fill, light paper | Both paint `#2B211C`; the Label takes white, as today (R139). |
+| Off-palette dark stroke on the dark paper | Paints its stored colour on the halo, as today (R140). |
+| Theme switched with an editor open | The overlay repaints in the new painted ink; the edit stays open (R139). |
+| `--drawing-ink-painted` missing or unreadable | The theme's fallback look's painted ink (R141). |
+| Thumbnail made in the dark theme | Light paper, dark ink, as today (R143). |
+| Stale tab on the build before this change | Paints the ink dark on its halo; stored values are the same, so saves agree (R138). |
+
+### Out of Scope
+
+- Changing the stored ink, or storing a per-theme ink.
+- Theme-aware painting for coral, peach, rust or amber, or new inks.
+- Dark-paper thumbnails, or regenerating stored thumbnails.
+- Retuning the halo or the ink rule's 3:1.
+- A user setting for ink colours.
+
+## Change: Thin by default
+Status: work-order
+Date: 2026-12-11
+
+The Current style starts each mount at the medium stroke width, 2px (`model/style.ts
+DEFAULT_STYLE.strokeWidth: 2`, copied into `DEFAULT_CURRENT_STYLE`, which `editor/editorState.ts`
+starts from). The panel offers thin 1, medium 2 and thick 4 (`STYLE_PALETTE.widths`). A shape
+stores its width as px (R4). This change makes new shapes thin. Client only: `model/style.ts`,
+and tests that assumed a 2px default. No document change. Decisions marked *owner decision* are
+the owner's, asked for directly and approved. *Gap default* marks a detail picked here, with its
+reason.
+
+### Requirements
+
+- **R144.** **Thin is the default.** The Current style starts at **thin, 1px**
+  (`STYLE_PALETTE.widths` thin) on every mount instead of medium (2px), so new rectangles,
+  ellipses, lines and arrows are 1px until a width is picked, and the panel's Width group presses
+  thin on a fresh mount. The width choices themselves (thin 1, medium 2, thick 4) are unchanged.
+  *(owner decision)*
+- **R145.** **Stored drawings keep their widths.** No migration and no document change: a stored
+  `strokeWidth` paints, hit-tests and lays out its Label as stored, and a re-save is
+  byte-identical. A selected 2px shape still presses medium. *(owner decision)*
+- **R146.** **What follows from the width is unchanged.** A thin line keeps the same hit margin
+  (`LINE_HIT_TOLERANCE`, 6 screen px, R85), its arrowheads keep their 10px floor
+  (`ARROWHEAD_LENGTH.min`, which already wins at 2px), and corner radii don't change with the width
+  (R135). A box Label's inset is half the stroke width, as today, so a thin box's Label has half a
+  pixel more room. *(gap default: no rule is retuned for the new default; these are what the
+  existing rules already give)*
+
+### Acceptance Criteria
+
+- [ ] `DEFAULT_STYLE.strokeWidth` is 1, and so is the Current style on a fresh mount.
+- [ ] With nothing selected, the Width group presses thin on a fresh mount.
+- [ ] A new rectangle, ellipse, line and arrow are stored with `strokeWidth: 1`.
+- [ ] Picking medium, then drawing, stores 2px; a remount starts at thin again.
+- [ ] A stored drawing with 2px and 4px shapes paints them at 2 and 4px, presses medium and thick
+      when each is selected, and re-saves byte-identical.
+- [ ] A new 1px line is hit within 6 screen px, and a new 1px arrow's heads are 10px long.
+- [ ] Tests in `model/style.test.ts`, `editor/editorState.test.ts` and `ui/StylePanel.test.tsx`
+      cover the above, and tests that assumed a 2px default are moved to 1px; `npm test`,
+      `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Old drawing with 2px shapes | Painted and read as stored; medium pressed when selected (R145). |
+| Selection mixing 1px and 2px | No width pressed (`MIXED`), as today. |
+| Text | Has no stroke width; unchanged. |
+| Stale tab on the build before this change | Draws new shapes at 2px; stored widths read the same both ways. |
+
+### Out of Scope
+
+- Migrating stored widths, or new width choices.
+- Remembering the last picked width across mounts.
+- Retuning the line hit margin, arrowhead size or Label padding.
+
+## Change: A quieter finish hint
+Status: work-order
+Date: 2026-12-11
+
+The finish hint (R130) shows for as long as either editor is open: "⌘↵ to finish" on a Mac,
+"Alt↵ to finish" elsewhere, `text-xs` (12px), muted, below the editor's box, and always the
+textarea's `aria-describedby` (`ui/FinishHint.tsx`, rendered by `ui/TextEditor.tsx` and
+`ui/LabelEditor.tsx`; the words come from `ui/finishKey.ts finishHint`). This change makes it
+smaller, has it fade, and shows it only on an account's first edit or when the user seems stuck.
+Client only: `ui/FinishHint.tsx`, `ui/finishKey.ts` (or a pure helper beside it), the two editors,
+`DrawingEditor.tsx`, and `BoardPage.tsx` and `PlanDrawingPage.tsx`, which read the signed-in user
+from `AuthContext` (`useAuth().user`). No server, API or document change. Decisions marked *owner
+decision* are the owner's, asked for directly and approved. *Gap default* marks a detail picked
+here, with its reason. **This amends R130**: its words, place, colour, platform test and
+`pointer-events` stay, its size becomes 11px, and "while either editor is open" becomes the rules
+below. The keys and how an edit finishes (R127–R129) are unchanged.
+
+### Requirements
+
+- **R147.** **Smaller.** The hint is **11px** (`text-[0.6875rem]`, the drawing surface's existing
+  small size, as the toolbar's corner numbers use), still fixed whatever the zoom, muted and
+  taking no pointer events, with the same words and place as R130. *(owner decision)*
+- **R148.** **It fades.** Each time the hint shows, it is fully visible for **2.5 s**, then fades
+  out over 0.5 s and is gone. With `prefers-reduced-motion: reduce` it is gone at 2.5 s without
+  the fade. It is the textarea's `aria-describedby` only while it is shown (through the fade);
+  once gone, the textarea has no description. *(owner decision: smaller, fades after about
+  2.5 s, described only while visible; the 0.5 s fade and the reduced-motion rule are gap
+  defaults: a short fade that reads as one, and no motion for those who ask for none)*
+- **R149.** **On an account's first edit only.** When a text or Label editor opens, the hint shows
+  only if this browser has no record that this account has seen it; showing it writes that
+  record at once. The record is in `localStorage` only, under **`drawingFinishHintSeen:<user
+  id>`** for the signed-in user (`AuthContext`'s `user.id`), or the one shared key
+  **`drawingFinishHintSeen`** when no user is known. The pages that host the editor read the
+  user and hand the editor its id; the editor itself knows nothing of auth (R6). If storage can't
+  be read or written, the hint doesn't show on open (R150 still applies). *(owner decision:
+  first edit only, browser storage only, a key per user id, one shared key otherwise, no server
+  change; the key's name, writing it at first show, the host pages passing the id and the
+  storage-failure rule are gap defaults: the smallest record, never shown twice on open for one
+  account, R6 kept, and quiet when nothing can be remembered)*
+- **R150.** **Again when the user seems stuck.** Within one edit, the hint shows again (at full
+  visibility, fading again per R148, and described again) when either happens:
+  - **three plain Enters in a row**: three presses of Enter with no ⌘, Ctrl, Alt or Shift, not
+    part of an IME composition, with nothing typed between. Any other key pressed (a lone ⌘,
+    Ctrl, Alt or Shift aside), a paste, a cut or a composition between them starts the count
+    again. Each of those Enters still types its new line (R127).
+  - **two ⌘, Ctrl or Alt combinations that do nothing in the editor**: a key pressed with ⌘, Ctrl
+    or Alt held, the key not itself a modifier, not part of a composition, not a finishing Enter
+    (R128), not an ordinary editing shortcut, and leaving the text unchanged. The ordinary
+    editing shortcuts are select all (A), copy (C), cut (X), paste (V), undo (Z), redo (Shift+Z
+    and Y), arrow keys, Home, End, Page Up and Page Down (navigation by word or line included),
+    and Backspace and Delete (deleting by word or line). The two need not be in a row.
+
+  A key held down counts once: repeats (`event.repeat`) count toward neither. When the hint shows
+  again, both counts start from zero; if it is already showing, its 2.5 s starts again. Counting
+  never prevents or stops a key, so the browser and the OS keep every combination. Counts belong
+  to one edit: a new edit starts at zero. This works whether or not the account has seen the hint
+  before. *(owner decision: the two triggers and the excluded shortcuts; counting repeats once,
+  resetting on paste, cut or composition, the editing-delete keys and "leaving the text
+  unchanged" are gap defaults: a held key is one press, those all type something, and Option or
+  AltGr type characters on many layouts)*
+- **R151.** **Both editors, the same rules.** The text editor and the Label editor (box and line
+  Labels) show, fade, remember and reappear by R147–R150 alike, and share one record: a first
+  Label edit uses up the first-edit showing for text too. *(owner decision: text and Label
+  edits; one shared record is a gap default: it is one hint)*
+- **R152.** **Unchanged.** The keys and the finish (R127–R129), the hint's words and platform
+  test, its place (left-aligned under a text, centred under a Label) and its not scaling with
+  the zoom are as R130 states. *(owner decision)*
+
+### Acceptance Criteria
+
+- [ ] The hint renders at 11px (`text-[0.6875rem]`), muted, `pointer-events: none`, with R130's
+      words and place; at 200% zoom it keeps its size.
+- [ ] With no record for the user, opening the text editor shows the hint, writes
+      `drawingFinishHintSeen:<id>`, and the textarea's `aria-describedby` names it.
+- [ ] After 2.5 s the hint fades and, at 3 s, is gone and the textarea has no
+      `aria-describedby`; with reduced motion it is gone at 2.5 s with no fade.
+- [ ] With the record present, opening either editor shows no hint and no `aria-describedby`.
+- [ ] A first Label edit writes the record; a later text edit shows no hint on open.
+- [ ] With no user known, the record is `drawingFinishHintSeen`; signing in as another account
+      shows the hint once more for that account's first edit.
+- [ ] With `localStorage` throwing on read or write, opening an editor shows no hint, and the
+      stuck triggers below still show it.
+- [ ] Three plain Enters in a row show the hint again and type three new lines; Enter, a letter,
+      Enter, Enter doesn't; holding Enter down counts as one press.
+- [ ] Two presses of ⌘S (or Ctrl+S, or ⌘K then Ctrl+J) in one edit show the hint again; ⌘A, ⌘C,
+      ⌘X, ⌘V, ⌘Z, ⌘⇧Z, Ctrl+Y, Alt+Left, ⌘Right, Alt+Backspace and an Alt combination that types a
+      character don't count.
+- [ ] A trigger firing while the hint shows restarts its 2.5 s; after it shows again, a single
+      further combination or two further Enters don't show it.
+- [ ] No counted key is prevented or stopped; ⌘/Ctrl/Alt/Shift+Enter still finish, Escape and
+      clicking outside behave as R129 states.
+- [ ] Counts don't carry from one edit to the next.
+- [ ] `BoardPage` and `PlanDrawingPage` hand the editor the signed-in user's id.
+- [ ] Tests in `ui/finishKey.test.ts` (or the new helper's test), `ui/TextEditor.test.tsx`,
+      `ui/LabelEditor.test.tsx`, `DrawingEditor.test.tsx`, `BoardPage.test.tsx` and
+      `PlanDrawingPage.test.tsx`, with fake timers and a stubbed `localStorage`, cover the
+      above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| First edit for this account in this browser | Hint shows, fades at 2.5 s, record written (R148, R149). |
+| Same account in another browser or after clearing storage | Shown once more there (R149). |
+| Edit finished before 2.5 s | Hint goes with the editor; the record stays written (R149). |
+| Signed out, or the user not yet loaded | The shared key (R149). |
+| Storage blocked or full | No hint on open; stuck triggers still work (R149, R150). |
+| Label at its 200-character cap, plain Enter | No new line is added, but the press counts (R150). |
+| AltGr or Option typing a character | Changes the text, so it doesn't count (R150). |
+| Combination the browser keeps for itself (⌘T, ⌘W) | The page may never receive it; only keys the editor receives count (R150). |
+| Trigger while the hint is still showing | Its 2.5 s starts again (R150). |
+| Read-only viewer | No editor, no hint (as today). |
+
+### Out of Scope
+
+- Storing that the hint was seen on the server, or syncing it across browsers.
+- A setting to turn the hint off or always show it.
+- Changing the finishing keys, the hint's words, or a shortcuts help sheet.
+- Hints for anything other than finishing an edit.

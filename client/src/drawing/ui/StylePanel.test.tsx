@@ -3,13 +3,23 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MIXED } from '../model/restyle'
 import { DEFAULT_CURRENT_STYLE, STYLE_PALETTE } from '../model/style'
 import { cssFontFamily } from '../canvas/fonts'
+import { DARK_FALLBACK_LOOK, FALLBACK_LOOK } from '../canvas/fireLook'
 import { StylePanel } from './StylePanel'
 
 const COLOURS = ['#2B211C', '#E07A5F', '#F2A98A', '#B9583F', '#EC9B5F']
 const NAMES = ['ink', 'coral', 'peach', 'rust', 'amber']
 
 /** The default choices with no font size: what the panel gets when no group but these three shows. */
-const NO_FONT_SIZE = { stroke: '#2B211C', fill: null, strokeWidth: 2 }
+const NO_FONT_SIZE = { stroke: '#2B211C', fill: null, strokeWidth: 1 }
+
+/** A `#rrggbb` as the DOM reports a background colour. */
+const rgb = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+  return `rgb(${r}, ${g}, ${b})`
+}
+
+/** The colour the named button's swatch is painted. */
+const shown = (name: string) => (screen.getByRole('button', { name }).querySelector('.swatch') as HTMLElement).style.backgroundColor
 
 const pressedNames = () =>
   screen
@@ -131,7 +141,7 @@ describe('StylePanel', () => {
   it('should mark exactly the default choices pressed for the default style', () => {
     render(<StylePanel style={NO_FONT_SIZE} onPick={() => {}} />)
 
-    expect(pressedNames()).toEqual(['Stroke ink', 'Fill none', 'Stroke width medium'])
+    expect(pressedNames()).toEqual(['Stroke ink', 'Fill none', 'Stroke width thin'])
   })
 
   it("should mark exactly the given style's choices pressed", () => {
@@ -141,9 +151,9 @@ describe('StylePanel', () => {
   })
 
   it('should treat a colour in lower case as the same palette choice (colours are kept as given)', () => {
-    render(<StylePanel style={{ stroke: '#e07a5f', fill: '#b9583f', strokeWidth: 1 }} onPick={() => {}} />)
+    render(<StylePanel style={{ stroke: '#e07a5f', fill: '#b9583f', strokeWidth: 2 }} onPick={() => {}} />)
 
-    expect(pressedNames()).toEqual(['Stroke coral', 'Fill rust', 'Stroke width thin'])
+    expect(pressedNames()).toEqual(['Stroke coral', 'Fill rust', 'Stroke width medium'])
   })
 
   it("should title each swatch with its colour's name, and the no-fill mark No fill", () => {
@@ -178,7 +188,7 @@ describe('StylePanel', () => {
 
     const sizes = within(screen.getByRole('group', { name: 'Font size' })).getAllByRole('button')
     expect(sizes.map((b) => b.getAttribute('aria-label'))).toEqual(['Font size S', 'Font size M', 'Font size L', 'Font size XL'])
-    expect(pressedNames()).toEqual(['Stroke ink', 'Fill none', 'Stroke width medium', 'Font size M', 'Font Plain'])
+    expect(pressedNames()).toEqual(['Stroke ink', 'Fill none', 'Stroke width thin', 'Font size M', 'Font Plain'])
   })
 
   it('should offer a Font group after the size group, Fireplace, Plain and Hand, each word in its own face', () => {
@@ -257,17 +267,32 @@ describe('StylePanel', () => {
   it('should show every stroke and fill swatch in its stored colour', () => {
     render(<StylePanel style={NO_FONT_SIZE} onPick={() => {}} />)
 
-    const rgb = (hex: string) => {
-      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
-      return `rgb(${r}, ${g}, ${b})`
-    }
-    const shown = (name: string) =>
-      (screen.getByRole('button', { name }).querySelector('.swatch') as HTMLElement).style.backgroundColor
     COLOURS.forEach((c, i) => {
       expect(shown(`Stroke ${NAMES[i]}`), `Stroke ${c}`).toBe(rgb(c))
       expect(shown(`Fill ${NAMES[i]}`), `Fill ${c}`).toBe(rgb(c))
     })
     expect(new Set(NAMES.map((n) => shown(`Stroke ${n}`))).size).toBe(COLOURS.length)
+  })
+
+  it('should paint the Stroke and Fill ink swatches in the ink as painted on the shown paper, following a theme switch (FS-KP5R3 R142)', () => {
+    const onPick = vi.fn()
+    const { rerender } = render(<StylePanel style={NO_FONT_SIZE} onPick={onPick} backdrop={DARK_FALLBACK_LOOK} />)
+
+    expect(shown('Stroke ink')).toBe('rgb(234, 223, 207)')
+    expect(shown('Fill ink')).toBe('rgb(234, 223, 207)')
+    COLOURS.slice(1).forEach((c, i) => {
+      expect(shown(`Stroke ${NAMES[i + 1]}`)).toBe(rgb(c))
+      expect(shown(`Fill ${NAMES[i + 1]}`)).toBe(rgb(c))
+    })
+    // Still the ink, by name and by what a pick stores.
+    fireEvent.click(screen.getByRole('button', { name: 'Stroke ink' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fill ink' }))
+    expect(onPick.mock.calls).toEqual([[{ stroke: '#2B211C' }], [{ fill: '#2B211C' }]])
+
+    rerender(<StylePanel style={NO_FONT_SIZE} onPick={onPick} backdrop={FALLBACK_LOOK} />)
+
+    expect(shown('Stroke ink')).toBe(rgb('#2B211C'))
+    expect(shown('Fill ink')).toBe(rgb('#2B211C'))
   })
 
   const clicks: { name: string; want: object }[] = [
@@ -279,6 +304,7 @@ describe('StylePanel', () => {
     { name: 'Fill peach', want: { fill: '#F2A98A' } },
     { name: 'Fill none', want: { fill: null } },
     { name: 'Stroke width thick', want: { strokeWidth: 4 } },
+    { name: 'Stroke width medium', want: { strokeWidth: 2 } },
     { name: 'Stroke width thin', want: { strokeWidth: 1 } },
     { name: 'Font Hand', want: { font: 'hand' } },
     { name: 'Font Fireplace', want: { font: 'fireplace' } },

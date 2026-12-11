@@ -8,6 +8,7 @@ import { deleteBoard, getBoard, saveBoard, type DrawingBoard, type DrawingBoardL
 import { listChecklists, type ChecklistItem } from '@/api/checklists'
 import { listPlans, type Plan } from '@/api/plans'
 import { onPlansChanged } from '@/lib/plansChanged'
+import { useAuth } from '@/context/AuthContext'
 import { useLeaveGuard } from '@/lib/useLeaveGuard'
 import { FOCUS_RING } from '@/lib/chrome'
 import { cn } from '@/lib/utils'
@@ -203,6 +204,8 @@ function BoardSession({
   onStartOver: () => void
 }) {
   const router = useRouter()
+  // Handed to the editor for its finish hint's record (FS-KP5R3 R149); the editor itself knows nothing of auth.
+  const userId = useAuth().user?.id
   const [link, setLink] = useState(openedLink)
   /** A leave the save stopped: where it was going (G22). */
   const [stopped, setStopped] = useState<string | null>(null)
@@ -263,7 +266,7 @@ function BoardSession({
 
   return (
     <div className="relative h-full w-full">
-      <DrawingEditor key={autosave.editing.key} initial={autosave.editing.shapes} onChange={autosave.change} />
+      <DrawingEditor key={autosave.editing.key} initial={autosave.editing.shapes} onChange={autosave.change} userId={userId} />
 
       <div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-end gap-2">
         {autosave.conflict && (

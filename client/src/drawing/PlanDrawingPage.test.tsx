@@ -28,14 +28,15 @@ vi.mock('@/api/board', () => ({ getBoardLink: api.getBoardLink, getBoard: api.ge
 vi.mock('@/api/plans', () => ({ listPlans: api.listPlans }))
 vi.mock('./thumbnail', () => ({ makeThumbnail: api.makeThumbnail }))
 vi.mock('next/navigation', () => ({ useRouter: () => router }))
+vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }))
 
 /** The editor, stood in for: it shows how many shapes it opened on and draws one more on a click. */
 vi.mock('./DrawingEditor', () => ({
-  DrawingEditor: ({ initial, onChange, readOnly }: { initial: Drawing; onChange: (d: Drawing) => void; readOnly?: boolean }) =>
+  DrawingEditor: ({ initial, onChange, readOnly, userId }: { initial: Drawing; onChange: (d: Drawing) => void; readOnly?: boolean; userId?: string }) =>
     readOnly ? (
       <div data-testid="paper">{initial.length} shapes shown</div>
     ) : (
-      <div data-testid="editor">
+      <div data-testid="editor" data-user-id={userId}>
         <span>{initial.length} shapes</span>
         <button type="button" onClick={() => onChange([...initial, box(`s${initial.length}`)])}>
           Draw
@@ -110,6 +111,11 @@ describe('PlanDrawingPage — opening (R51, R53)', () => {
     expect(screen.getByText('1 shapes')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Back to Ship the thing' }).getAttribute('href')).toBe('/plan/plan-1')
     expect(screen.getByRole('button', { name: 'Flow sketch' })).toBeTruthy()
+  })
+
+  it("should hand the editor the signed-in user's id, for its finish hint (FS-KP5R3 R149)", async () => {
+    await open()
+    expect(screen.getByTestId('editor').dataset.userId).toBe('u1')
   })
 
   it('should say Back to plan when the plan is not in the plans list or the list fails', async () => {

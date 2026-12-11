@@ -9,7 +9,7 @@ import type { Style } from '../model/style'
 import { fontOf, textFont, textLineHeight, textLines, type Font, type FontFamilies, type TextMeasurer } from '../model/text'
 import type { Size } from './canvasSize'
 import type { FireLook } from './fireLook'
-import { HALO_BLUR, HALO_PASSES, inkHalo, labelInk, type Backdrop, type LabelInk } from './ink'
+import { HALO_BLUR, HALO_PASSES, labelInk, paintedColour, paintedInk, type Backdrop, type PaintedInk } from './ink'
 import { GRID_SPACING, gridSpacing, type View } from './view'
 
 /**
@@ -146,8 +146,9 @@ export function paintGrid(ctx: CanvasRenderingContext2D, area: Box, zoom: number
  * Paints the scene onto a context already scaled to CSS pixels and cleared.
  * Canvas code only paints: shapes in list order, newest on top, each in its
  * own style as stored, then the preview in its style; then the selection
- * boxes, then the Marquee, on top. Ink (strokes, arrowheads, text) and fills paint as stored;
- * ink too dark for the paper sits on the look's halo, where the paper has one.
+ * boxes, then the Marquee, on top. Ink (strokes, arrowheads, text) and fills paint as stored, but
+ * the ink itself paints in the look's painted ink (FS-KP5R3 R137); a painted ink too dark for the
+ * paper sits on the look's halo, where the paper has one.
  */
 export function paintScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   const { look, zoom = 1, families } = scene
@@ -213,17 +214,12 @@ function strokeSelection(ctx: CanvasRenderingContext2D, boxes: readonly Box[], a
 
 type LineGeometry = Pick<LineShape, 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow' | 'bend'>
 /**
- * Runs `paintInk` so that `ink`, when too dark for the canvas, stands out on a soft halo:
+ * Runs `paintInk` so that an ink too dark for the canvas (`halo` given) stands out on a soft halo:
  * `HALO_PASSES` times with a zero-offset shadow in the halo colour, blurred `HALO_BLUR` CSS px
  * (scaled by the transform), then once with the shadow off, so the ink itself is crisp on top
- * and the next paint has no shadow. Readable ink is painted once, with no halo.
+ * and the next paint has no shadow. `null` paints readable ink once, with no halo.
  */
-function withHalo(ctx: CanvasRenderingContext2D, ink: string, backdrop: Backdrop, paintInk: () => void): void {
-  withHaloOf(ctx, inkHalo(ink, backdrop), paintInk)
-}
-
-/** `withHalo` with the halo already decided: `null` paints the ink once, with none. */
-function withHaloOf(ctx: CanvasRenderingContext2D, halo: string | null, paintInk: () => void): void {
+function withHalo(ctx: CanvasRenderingContext2D, halo: string | null, paintInk: () => void): void {
   if (halo) {
     ctx.shadowColor = halo
     ctx.shadowBlur = HALO_BLUR * ctx.getTransform().a
@@ -234,11 +230,12 @@ function withHaloOf(ctx: CanvasRenderingContext2D, halo: string | null, paintInk
   paintInk()
 }
 
-/** Strokes the current outline (`stroke`) in `ink` at `width`, on its halo when too dark. */
+/** Strokes the current outline (`stroke`) in stored `ink`'s painted colour at `width`, on its halo when too dark. */
 function strokeInk(ctx: CanvasRenderingContext2D, ink: string, width: number, backdrop: Backdrop, stroke: () => void): void {
+  const { colour, halo } = paintedInk(ink, backdrop)
   ctx.lineWidth = width
-  ctx.strokeStyle = ink
-  withHalo(ctx, ink, backdrop, stroke)
+  ctx.strokeStyle = colour
+  withHalo(ctx, halo, stroke)
 }
 
 /**
@@ -257,10 +254,11 @@ function paintLine(
   const curve = bent ? curveShaft({ ...line, strokeWidth }) : null
   const shaft = bent ? null : lineShaft({ ...line, strokeWidth })
   const heads = lineArrowheads({ ...line, strokeWidth })
+  const { colour, halo } = paintedInk(stroke, backdrop)
   ctx.lineWidth = strokeWidth
-  ctx.strokeStyle = stroke
-  ctx.fillStyle = stroke
-  withHalo(ctx, stroke, backdrop, () => {
+  ctx.strokeStyle = colour
+  ctx.fillStyle = colour
+  withHalo(ctx, halo, () => {
     if (curve) {
       traceCurve(ctx, curve)
       ctx.stroke()
@@ -307,8 +305,9 @@ function paintText(ctx: CanvasRenderingContext2D, shape: TextShape, families: Fo
   const lineHeight = textLineHeight(fontSize)
   const baselineOffset = setTextFont(ctx, fontSize, fontOf(shape), families)
   const lines = textLines(text)
-  ctx.fillStyle = stroke
-  withHalo(ctx, stroke, backdrop, () => lines.forEach((line, i) => ctx.fillText(line, x, y + i * lineHeight + baselineOffset)))
+  const { colour, halo } = paintedInk(stroke, backdrop)
+  ctx.fillStyle = colour
+  withHalo(ctx, halo, () => lines.forEach((line, i) => ctx.fillText(line, x, y + i * lineHeight + baselineOffset)))
 }
 
 /**
@@ -361,11 +360,11 @@ function fillLabel(
   ctx: CanvasRenderingContext2D,
   { fontSize, lines }: Pick<BoxLabelLayout, 'fontSize' | 'lines'>,
   { font, families }: TextFace,
-  ink: LabelInk,
+  ink: PaintedInk,
 ): void {
   const baselineOffset = setTextFont(ctx, fontSize, font, families)
   ctx.fillStyle = ink.colour
-  withHaloOf(ctx, ink.halo, () => lines.forEach((line) => ctx.fillText(line.text, line.x, line.y + baselineOffset)))
+  withHalo(ctx, ink.halo, () => lines.forEach((line) => ctx.fillText(line.text, line.x, line.y + baselineOffset)))
 }
 
 /**
@@ -427,12 +426,12 @@ function clipInsideStroke(ctx: CanvasRenderingContext2D, { type, x, y, width, he
 type PaintedBox = Box & { corners?: Corners }
 
 /**
- * The fill (if any, as stored) goes under the stroke, so a wide stroke is never half-covered by it.
+ * The fill (if any, in its painted colour) goes under the stroke, so a wide stroke is never half-covered by it.
  * A rectangle's fill and stroke follow one path, its box with rounded corners, the stroke centred on
  * the edge (FS-KP5R3 R135).
  */
 function paintShape(ctx: CanvasRenderingContext2D, type: BoxType, box: PaintedBox, style: Readonly<PaintedStyle>, backdrop: Backdrop): void {
-  if (style.fill !== null) ctx.fillStyle = style.fill
+  if (style.fill !== null) ctx.fillStyle = paintedColour(style.fill, backdrop)
   switch (type) {
     case 'rectangle':
       ctx.beginPath()

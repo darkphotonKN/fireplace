@@ -6,7 +6,7 @@ import { toScreen, type View } from './view'
 import { DEFAULT_STYLE } from '../model/style'
 import { arrowheadLength } from '../model/arrowhead'
 import type { Corners } from '../model/corners'
-import { readFireLook, type FireLook } from './fireLook'
+import { DARK_FALLBACK_LOOK, FALLBACK_LOOK, readFireLook, type FireLook } from './fireLook'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
 import { fakeGradient, rejectingInvalidColours } from '../test/fakeCanvasContext'
 import { BROWSER_DARK_TOKENS, BROWSER_LIGHT_TOKENS, styleOf } from '../test/browserTokens'
@@ -22,7 +22,9 @@ const paintScene = (ctx: CanvasRenderingContext2D, scene: Omit<Scene, 'families'
 const textFont = (size: number) => faceFont(size, 'plain', PLAIN_FAMILIES)
 
 // A dark look whose paper halos too-dark ink. Arbitrary values: the tokens are fireLook.test.ts's.
-const look: FireLook = { paper: '#0b0d17', grid: '#e07a5f40', glow: '#ec9b5f33', accent: '#a78bfa', halo: '#cfd3e3' }
+// Its painted ink is the ink itself, so the ink is the too-dark ink the halo tests paint; the real
+// dark look's off-white ink is under test in "the ink on the dark paper".
+const look: FireLook = { paper: '#0b0d17', grid: '#e07a5f40', glow: '#ec9b5f33', accent: '#a78bfa', halo: '#cfd3e3', inkPainted: '#2B211C' }
 
 // A solid stroke records nothing extra; a dashed one appends its dash pattern.
 const dashed = (dash: number[]) => (dash.length ? [dash] : [])
@@ -109,8 +111,11 @@ function recordingContext(fontBox?: { ascent: number; descent: number }, scale =
   return { ctx: rejectingInvalidColours(ctx) as unknown as CanvasRenderingContext2D, calls }
 }
 
-const a: Shape = { id: 'a', type: 'rectangle', x: 1, y: 2, width: 10, height: 20, ...DEFAULT_STYLE }
-const b: Shape = { id: 'b', type: 'rectangle', x: 5, y: 6, width: 30, height: 40, ...DEFAULT_STYLE }
+// The ink at a stored 2px, given explicitly rather than through DEFAULT_STYLE (thin 1px, FS-KP5R3 R144):
+// the recording context starts at lineWidth 1, so a 1px stroke would pass even if paint never set the width.
+const INK_2PX = { ...DEFAULT_STYLE, strokeWidth: 2 }
+const a: Shape = { id: 'a', type: 'rectangle', x: 1, y: 2, width: 10, height: 20, ...INK_2PX }
+const b: Shape = { id: 'b', type: 'rectangle', x: 5, y: 6, width: 30, height: 40, ...INK_2PX }
 // The default stroke, the ink, is too dark for the dark paper: it paints as stored on a soft halo, the
 // ink itself painted three times with a blurred silver shadow, then once crisp on top.
 const BLACK = DEFAULT_STYLE.stroke
@@ -130,10 +135,10 @@ const ACCENT = look.accent
 const MARQUEE_FILL = `${ACCENT}14`
 
 describe('paintScene', () => {
-  it('should stroke shapes in list order then the preview, 2px in the default ink on its halo, unfilled', () => {
+  it('should stroke shapes in list order then the preview, 2px in the ink on its halo, unfilled', () => {
     const { ctx, calls } = recordingContext()
 
-    paintScene(ctx, { measurer, look, shapes: [a, b], preview: { shape: { type: 'rectangle', box: { x: 7, y: 8, width: 9, height: 10 } }, style: DEFAULT_STYLE }, selection: [] })
+    paintScene(ctx, { measurer, look, shapes: [a, b], preview: { shape: { type: 'rectangle', box: { x: 7, y: 8, width: 9, height: 10 } }, style: INK_2PX }, selection: [] })
 
     expect(calls).toEqual([
       ...haloedRect(1, 2, 10, 20, 5),
@@ -142,11 +147,11 @@ describe('paintScene', () => {
     ])
   })
 
-  it('should stroke ellipses inscribed in their box, in list order with rectangles, 2px in the default ink on its halo, unfilled', () => {
+  it('should stroke ellipses inscribed in their box, in list order with rectangles, 2px in the ink on its halo, unfilled', () => {
     const { ctx, calls } = recordingContext()
-    const e: Shape = { id: 'e', type: 'ellipse', x: 10, y: 20, width: 40, height: 60, ...DEFAULT_STYLE }
+    const e: Shape = { id: 'e', type: 'ellipse', x: 10, y: 20, width: 40, height: 60, ...INK_2PX }
 
-    paintScene(ctx, { measurer, look, shapes: [a, e, b], preview: { shape: { type: 'ellipse', box: { x: 0, y: 0, width: 8, height: 4 } }, style: DEFAULT_STYLE }, selection: [] })
+    paintScene(ctx, { measurer, look, shapes: [a, e, b], preview: { shape: { type: 'ellipse', box: { x: 0, y: 0, width: 8, height: 4 } }, style: INK_2PX }, selection: [] })
 
     expect(calls).toEqual([
       ...haloedRect(1, 2, 10, 20, 5),
@@ -325,7 +330,7 @@ describe('paintScene', () => {
 
   it('should paint the selection box last, dashed in the accent, then leave the stroke solid', () => {
     const { ctx, calls } = recordingContext()
-    const e: Shape = { id: 'e', type: 'ellipse', x: 10, y: 20, width: 40, height: 60, ...DEFAULT_STYLE }
+    const e: Shape = { id: 'e', type: 'ellipse', x: 10, y: 20, width: 40, height: 60, ...INK_2PX }
 
     paintScene(ctx, { measurer, look, shapes: [a, e], preview: null, selection: [{ x: 6, y: 16, width: 48, height: 68 }] })
     paintScene(ctx, { measurer, look, shapes: [a], preview: null, selection: [] })
@@ -492,7 +497,7 @@ describe('paintScene', () => {
     it('should paint nothing for a zero-length line preview (a press with no movement)', () => {
       const { ctx, calls } = recordingContext()
 
-      paintScene(ctx, { measurer, look, shapes: [], preview: { shape: { type: 'line', x1: 3, y1: 3, x2: 3, y2: 3, ...NO_ARROWS }, style: DEFAULT_STYLE }, selection: [] })
+      paintScene(ctx, { measurer, look, shapes: [], preview: { shape: { type: 'line', x1: 3, y1: 3, x2: 3, y2: 3, ...NO_ARROWS }, style: INK_2PX }, selection: [] })
 
       expect(calls).toEqual([])
     })
@@ -642,7 +647,7 @@ describe('paintScene', () => {
   })
 
   describe('rounded boxes (FS-KP5R3 R135)', () => {
-    const big: Shape = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 200, height: 100, ...DEFAULT_STYLE, stroke: '#e03131', fill: '#ffffff' }
+    const big: Shape = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 200, height: 100, ...INK_2PX, stroke: '#e03131', fill: '#ffffff' }
     const pathOf = (shape: Shape) => {
       const { ctx, calls } = recordingContext()
       paintScene(ctx, { measurer, look, shapes: [shape], preview: null, selection: [] })
@@ -676,7 +681,7 @@ describe('paintScene', () => {
     it('should fill the laid-out lines over the outline, in the stroke colour when it reads on the fill, clipped inside the stroke', () => {
       const { ctx, calls } = recordingContext()
       const boxed: Shape = {
-        id: 'r', type: 'rectangle', x: 0, y: 0, width: 100, height: 60, ...DEFAULT_STYLE, fontSize: 24, stroke: '#e03131', fill: '#ffffff', label: 'hello world',
+        id: 'r', type: 'rectangle', x: 0, y: 0, width: 100, height: 60, ...INK_2PX, fontSize: 24, stroke: '#e03131', fill: '#ffffff', label: 'hello world',
       }
 
       paintScene(ctx, { measurer, look, shapes: [boxed], preview: null, selection: [] })
@@ -699,7 +704,7 @@ describe('paintScene', () => {
 
     it("should paint a too-dark ellipse's label on its halo, inside the curve", () => {
       const { ctx, calls } = recordingContext()
-      const ring: Shape = { id: 'e', type: 'ellipse', x: 0, y: 0, width: 200, height: 100, ...DEFAULT_STYLE, fontSize: 24, label: 'hi' }
+      const ring: Shape = { id: 'e', type: 'ellipse', x: 0, y: 0, width: 200, height: 100, ...INK_2PX, fontSize: 24, label: 'hi' }
 
       paintScene(ctx, { measurer, look, shapes: [ring], preview: null, selection: [] })
 
@@ -718,7 +723,7 @@ describe('paintScene', () => {
     describe('on a fill it does not read on', () => {
       const labelCalls = (stroke: string, fill: string | null, painted: FireLook = look) => {
         const { ctx, calls } = recordingContext()
-        const box: Shape = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 100, height: 60, ...DEFAULT_STYLE, fontSize: 24, stroke, fill, label: 'hi' }
+        const box: Shape = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 100, height: 60, ...INK_2PX, fontSize: 24, stroke, fill, label: 'hi' }
         paintScene(ctx, { measurer, look: painted, shapes: [box], preview: null, selection: [] })
         return calls
       }
@@ -887,6 +892,53 @@ describe('paintScene', () => {
   })
 })
 
+describe('paintScene: the ink on the dark paper (FS-KP5R3 R137–R140)', () => {
+  const OFF_WHITE = DARK_FALLBACK_LOOK.inkPainted
+  const isHalo = (part: unknown) => Array.isArray(part) && part[0] === 'halo'
+  /** Each stroke, fill and fillText, as the colour it paints in, and whether any paints on a halo. */
+  function painted(shapes: Shape[], painted: FireLook, preview: Scene['preview'] = null) {
+    const { ctx, calls } = recordingContext()
+    paintScene(ctx, { measurer, look: painted, shapes, preview, selection: [] })
+    const inked = calls.filter(([name]) => name === 'stroke' || name === 'fill' || name === 'fillText')
+    const colourOf = (call: unknown[]) => (call[0] === 'stroke' ? call[2] : call[0] === 'fill' ? call[1] : call[6])
+    return { colours: inked.map(colourOf), haloed: calls.some((call) => call.some(isHalo)) }
+  }
+  const inkShapes = (ink: string): Shape[] => [
+    { ...a, stroke: ink },
+    { id: 'e', type: 'ellipse', x: 10, y: 20, width: 40, height: 60, ...INK_2PX, stroke: ink },
+    { id: 'l', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...INK_2PX, stroke: ink, startArrow: true, endArrow: true },
+    { id: 't', type: 'text', x: 0, y: 0, text: 'hi', fontSize: 20, width: 20, height: 25, stroke: ink },
+  ]
+  const preview: Scene['preview'] = { shape: { type: 'rectangle', box: { x: 7, y: 8, width: 9, height: 10 } }, style: INK_2PX }
+
+  it.each(['#2B211C', '#2b211c'])('should paint an ink (%s) rectangle, ellipse, arrow, text and preview off-white, once, with no halo', (ink) => {
+    // Rectangle, ellipse, the arrow's shaft and two heads, the text's line, the preview.
+    expect(painted(inkShapes(ink), DARK_FALLBACK_LOOK, preview)).toEqual({ colours: Array(7).fill(OFF_WHITE), haloed: false })
+  })
+
+  it('should paint the same shapes in the stored ink, with no halo, on the light paper, as today', () => {
+    expect(painted(inkShapes('#2B211C'), FALLBACK_LOOK, preview)).toEqual({ colours: Array(7).fill('#2B211C'), haloed: false })
+  })
+
+  it('should fill an ink fill off-white, and paint an unfilled ink Label off-white with no halo', () => {
+    const filled: Shape = { ...a, width: 100, height: 60, fill: '#2B211C', label: 'hi', fontSize: 24 }
+    const unfilled: Shape = { ...a, width: 100, height: 60, label: 'hi', fontSize: 24 }
+    const line: Shape = { id: 'l', type: 'line', x1: 0, y1: 300, x2: 200, y2: 300, ...NO_ARROWS, ...INK_2PX, fontSize: 24, label: 'go' }
+
+    // Fill, outline, then the Label: on the painted ink fill, the stroke does not read, so black.
+    expect(painted([filled], DARK_FALLBACK_LOOK)).toEqual({ colours: [OFF_WHITE, OFF_WHITE, '#000000'], haloed: false })
+    expect(painted([unfilled, line], DARK_FALLBACK_LOOK)).toEqual({ colours: Array(4).fill(OFF_WHITE), haloed: false })
+  })
+
+  it('should judge a coral Label on an ink fill against the painted fill, and still halo a stored black stroke', () => {
+    const coralOnInk: Shape = { ...a, width: 100, height: 60, stroke: '#E07A5F', fill: '#2B211C', label: 'hi', fontSize: 24 }
+    expect(painted([coralOnInk], DARK_FALLBACK_LOOK).colours).toEqual([OFF_WHITE, '#E07A5F', '#000000'])
+
+    const black = painted([{ ...a, stroke: '#000000' }], DARK_FALLBACK_LOOK)
+    expect(black).toEqual({ colours: Array(4).fill('#000000'), haloed: true })
+  })
+})
+
 describe('paintGround', () => {
   function paperContext() {
     const gradient = fakeGradient()
@@ -1023,8 +1075,8 @@ describe('paintScene faces (FS-KP5R3 R108)', () => {
   it('should paint a text, a box Label and a line Label each in its own face from the families', () => {
     const { ctx, calls } = recordingContext()
     const text: TextShape = { id: 't', type: 'text', x: 0, y: 0, text: 'hi', fontSize: 20, width: 16, height: 25, stroke: '#e03131', font: 'hand' }
-    const box: Shape = { id: 'r', type: 'rectangle', x: 0, y: 100, width: 200, height: 60, ...DEFAULT_STYLE, fontSize: 24, label: 'box', font: 'fireplace' }
-    const line: LineShape = { id: 'l', type: 'line', x1: 0, y1: 300, x2: 200, y2: 300, ...NO_ARROWS, ...DEFAULT_STYLE, fontSize: 24, label: 'go' }
+    const box: Shape = { id: 'r', type: 'rectangle', x: 0, y: 100, width: 200, height: 60, ...INK_2PX, fontSize: 24, label: 'box', font: 'fireplace' }
+    const line: LineShape = { id: 'l', type: 'line', x1: 0, y1: 300, x2: 200, y2: 300, ...NO_ARROWS, ...INK_2PX, fontSize: 24, label: 'go' }
 
     paintScene(ctx, { measurer, look, families, shapes: [text, box, line], preview: null, selection: [] })
 

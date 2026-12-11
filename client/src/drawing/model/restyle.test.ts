@@ -95,7 +95,7 @@ describe('restyle', () => {
   })
 
   const unchanged: { name: string; shapes: Drawing; ids: string[]; pick: Parameters<typeof restyle>[2] }[] = [
-    { name: 'the shape already has the picked value', shapes: [rect], ids: ['r'], pick: { strokeWidth: 2 } },
+    { name: 'the shape already has the picked value', shapes: [rect], ids: ['r'], pick: { strokeWidth: 1 } },
     { name: 'the shape already has no fill', shapes: [rect], ids: ['r'], pick: { fill: null } },
     {
       name: 'the stored colour differs only in case (colours are kept as given)',
@@ -120,9 +120,9 @@ describe('restyle', () => {
   })
 
   it('should restyle every selected shape in one list', () => {
-    expect(restyle([rect, ellipse], new Set(['r', 'e']), { strokeWidth: 1 }, measurer)).toEqual([
-      { ...rect, strokeWidth: 1 },
-      { ...ellipse, strokeWidth: 1 },
+    expect(restyle([rect, ellipse], new Set(['r', 'e']), { strokeWidth: 4 }, measurer)).toEqual([
+      { ...rect, strokeWidth: 4 },
+      { ...ellipse, strokeWidth: 4 },
     ])
   })
 })
@@ -160,7 +160,7 @@ describe('selectionStyle', () => {
 
     expect(selectionStyle([{ ...text, fontSize: 20 }], new Set(['t']))?.fontSize).toBe(20)
     expect(selectionStyle([text, big], new Set(['t', 'b']))?.fontSize).toBe(MIXED)
-    expect(selectionStyle([rect, text], new Set(['r', 't']))).toEqual({ stroke: MIXED, fill: null, strokeWidth: 2, fontSize: 24, font: 'plain' })
+    expect(selectionStyle([rect, text], new Set(['r', 't']))).toEqual({ stroke: MIXED, fill: null, strokeWidth: 1, fontSize: 24, font: 'plain' })
   })
 
   it('should mark the font size MIXED across a box, a line and a text with differing sizes', () => {
