@@ -61,6 +61,7 @@ export function fakeCanvasContext() {
     strokeStyle: '',
     fillStyle: '',
     lineJoin: 'miter',
+    lineCap: 'butt',
     shadowColor: 'rgba(0, 0, 0, 0)',
     shadowBlur: 0,
   })

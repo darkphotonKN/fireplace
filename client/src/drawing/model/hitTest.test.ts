@@ -194,3 +194,39 @@ describe('hitTest a bound line', () => {
     expect(hitTest(drawing, { x: 200, y: 53 })).toBe('l')
   })
 })
+
+describe('hitTest Pen strokes (FS-KP5R3 R191)', () => {
+  const pen = (points: number[], strokeWidth = 1): Shape => ({ id: 'p', type: 'pen', points, stroke: DEFAULT_STYLE.stroke, strokeWidth })
+
+  it('should hit within half the width plus the tolerance in screen px of the path, at any zoom', () => {
+    const thin = [pen([0, 0, 100, 0])]
+
+    expect(hitTest(thin, { x: 50, y: 6 })).toBe('p')
+    expect(hitTest(thin, { x: 50, y: 7 })).toBeNull()
+    expect(hitTest(thin, { x: 50, y: 10 })).toBeNull()
+    expect(hitTest(thin, { x: 50, y: 3.5 }, undefined, 2)).toBe('p')
+    expect(hitTest(thin, { x: 50, y: 4 }, undefined, 2)).toBeNull()
+    // Half of a 4 px width on top of the tolerance.
+    expect(hitTest([pen([0, 0, 100, 0], 4)], { x: 50, y: 8 })).toBe('p')
+  })
+
+  it('should measure to every segment between stored points, not the chord of the stroke', () => {
+    const corner = [pen([0, 0, 100, 0, 100, 100])]
+
+    expect(hitTest(corner, { x: 104, y: 50 })).toBe('p')
+    // On the chord from the first point to the last, far from both segments.
+    expect(hitTest(corner, { x: 50, y: 50 })).toBeNull()
+  })
+
+  it('should hit a dot within that distance of its point', () => {
+    const dot = [pen([10, 10], 4)]
+
+    expect(hitTest(dot, { x: 18, y: 10 })).toBe('p')
+    expect(hitTest(dot, { x: 18, y: 11 })).toBeNull()
+  })
+
+  it('should let the topmost shape win', () => {
+    expect(hitTest([pen([0, 50, 200, 50]), rect], { x: 50, y: 50 })).toBe('r')
+    expect(hitTest([rect, pen([0, 50, 200, 50])], { x: 50, y: 50 })).toBe('p')
+  })
+})

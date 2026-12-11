@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Point } from '../model/geometry'
 import type { Corners } from '../model/corners'
-import type { BoxShape, BoxType, LineShape, Shape, TextShape } from '../model/shape'
+import type { BoxShape, BoxType, LineShape, PenShape, Shape, TextShape } from '../model/shape'
 import { curvePoint } from '../model/curve'
 import { shapeHandles } from '../model/resize'
 import { DEFAULT_CURRENT_STYLE, DEFAULT_STYLE, type Arrowheads, type Style } from '../model/style'
@@ -420,10 +420,11 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
 
   describe('group move', () => {
     /** `shape` shifted by (dx, dy), per type. */
-    const shift = (shape: Shape, dx: number, dy: number): Shape =>
-      shape.type === 'line'
-        ? { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy }
-        : { ...shape, x: shape.x + dx, y: shape.y + dy }
+    const shift = (shape: Shape, dx: number, dy: number): Shape => {
+      if (shape.type === 'line') return { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy }
+      if (shape.type === 'pen') throw new Error('these fixtures hold no Pen stroke')
+      return { ...shape, x: shape.x + dx, y: shape.y + dy }
+    }
 
     it.each(['rect', 'line', 'text'])('should move every selected shape by the same delta when the %s is dragged, committing once', (id) => {
       const start = withSelection(['rect', 'line', 'text'])
@@ -1257,6 +1258,186 @@ describe('editorReducer drawing with arrow', () => {
   })
 })
 
+describe('editorReducer drawing with pen (FS-KP5R3 R185, R187, R188)', () => {
+  const penTool = () => run(initialEditorState([existingOutOfReach]), [chooseTool('pen')])
+  const stroke = (start: EditorState, id: string, points: Point[]): EditorState => {
+    const [first, ...rest] = points
+    const last = rest.pop() ?? first
+    return run(start, [
+      { type: 'drawStart', point: first, shift: false },
+      ...rest.map((point): EditorAction => ({ type: 'drawMove', point, shift: false })),
+      { type: 'drawEnd', point: last, shift: false, id },
+    ])
+  }
+  const pen = (id: string, points: number[], style: Pick<Style, 'stroke' | 'strokeWidth'> = DEFAULT_CURRENT_STYLE): PenShape => ({
+    id, type: 'pen', points, stroke: style.stroke, strokeWidth: style.strokeWidth,
+  })
+
+  it('should add one stroke in the Current style, simplified, and stay on Pen with nothing selected', () => {
+    const next = stroke(penTool(), 'p', [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }, { x: 30, y: 0 }])
+
+    expect(next.shapes).toEqual([existingOutOfReach, pen('p', [0, 0, 30, 0])])
+    expect(next.tool).toBe('pen')
+    expect(next.selectedIds).toEqual(new Set())
+    expect(next.draft).toBeNull()
+  })
+
+  it('should make three strokes in a row three shapes and three undo steps, undo leaving the Tool Pen', () => {
+    let next = penTool()
+    for (const id of ['a', 'b', 'c']) next = stroke(next, id, [{ x: 0, y: 0 }, { x: 40, y: 40 }])
+
+    expect(next.shapes.map((s) => s.id)).toEqual(['old', 'a', 'b', 'c'])
+    const undone = run(next, [{ type: 'undo' }, { type: 'undo' }, { type: 'undo' }])
+    expect(undone.shapes).toEqual([existingOutOfReach])
+    expect(undone.tool).toBe('pen')
+  })
+
+  it('should make a click with no movement a one-point dot', () => {
+    const next = stroke(penTool(), 'dot', [{ x: 5.04, y: 7 }])
+
+    expect(next.shapes[1]).toEqual(pen('dot', [5, 7]))
+  })
+
+  it('should preview the points sampled so far, every coalesced position of a move taken in order', () => {
+    const next = run(penTool(), [
+      { type: 'drawStart', point: { x: 0, y: 0 }, shift: false },
+      { type: 'drawMove', point: { x: 30, y: 0 }, points: [{ x: 10, y: 5 }, { x: 20, y: 0 }, { x: 30, y: 0 }], shift: false },
+    ])
+
+    expect(next.shapes).toEqual([existingOutOfReach])
+    expect(draftPreview(next.draft)).toEqual({ type: 'pen', points: [0, 0, 10, 5, 20, 0, 30, 0] })
+  })
+
+  it('should drop a point under 1 screen px from the last kept one: at 200%, under 0.5 drawing px', () => {
+    const next = run(penTool(), [
+      { type: 'drawStart', point: { x: 0, y: 0 }, shift: false, zoom: 2 },
+      { type: 'drawMove', point: { x: 0.4, y: 0 }, shift: false, zoom: 2 },
+      { type: 'drawMove', point: { x: 0.5, y: 0 }, shift: false, zoom: 2 },
+    ])
+
+    expect(draftPreview(next.draft)).toEqual({ type: 'pen', points: [0, 0, 0.5, 0] })
+  })
+
+  it('should let Shift do nothing to a stroke', () => {
+    const drawn = run(penTool(), [
+      { type: 'drawStart', point: { x: 0, y: 0 }, shift: true },
+      { type: 'drawMove', point: { x: 10, y: 0 }, shift: true },
+    ])
+
+    expect(editorReducer(drawn, { type: 'setShift', shift: false })).toBe(drawn)
+    expect(editorReducer(drawn, { type: 'drawEnd', point: { x: 10, y: 10 }, shift: true, id: 'p' }).shapes[1]).toEqual(pen('p', [0, 0, 10, 0, 10, 10]))
+  })
+
+  it('should discard the stroke on cancel', () => {
+    const next = run(penTool(), [
+      { type: 'drawStart', point: { x: 0, y: 0 }, shift: false },
+      { type: 'drawMove', point: { x: 10, y: 3 }, shift: false },
+      { type: 'drawCancel' },
+    ])
+
+    expect(next.shapes).toEqual([existingOutOfReach])
+    expect(next.draft).toBeNull()
+    expect(next.tool).toBe('pen')
+  })
+
+  it('should keep a stroke of 6,000 moves, grown to 5,000 points and no further', () => {
+    const zigzag = Array.from({ length: 6001 }, (_, i) => ({ x: i, y: (i % 2) * 5 }))
+
+    const added = stroke(penTool(), 'long', zigzag).shapes[1]
+
+    expect(added.type === 'pen' && added.points.length).toBe(2 * 5000)
+  })
+
+  it('should open nothing on a lone selected stroke by Enter: it has no Label', () => {
+    const selected = run(stroke(penTool(), 'p', [{ x: 0, y: 0 }, { x: 40, y: 40 }]), [{ type: 'selectAll' }, chooseTool('select')])
+    const only = { ...selected, selectedIds: new Set(['p']) }
+
+    expect(editorReducer(only, { type: 'editSelected' })).toBe(only)
+  })
+
+  it('should draw in the Current style a pick set: thick stores strokeWidth 4', () => {
+    const picked = run(penTool(), [{ type: 'pickStyle', style: { strokeWidth: 4, stroke: '#E07A5F' }, id: 'unused', measurer: fakeTextMeasurer() }])
+
+    expect(stroke(picked, 'p', [{ x: 0, y: 0 }, { x: 9, y: 9 }]).shapes[1]).toEqual(pen('p', [0, 0, 9, 9], { stroke: '#E07A5F', strokeWidth: 4 }))
+  })
+})
+
+describe('editorReducer Pen strokes under Select (FS-KP5R3 R191, R192, R193)', () => {
+  const stroke: PenShape = { id: 'p', type: 'pen', points: [100, 100, 150, 120, 200, 200], stroke: '#2B211C', strokeWidth: 1 }
+  const start = () => initialEditorState([stroke])
+  const selected = () => ({ ...start(), selectedIds: new Set(['p']) })
+
+  it('should select a stroke pressed near its path and move every point, one undo step; a press 10 px off selects nothing', () => {
+    // 6 px above the stroke's first point; (100, 90) is 10 px above it.
+    const moved = run(start(), [
+      { type: 'pressAt', point: { x: 100, y: 94 }, shift: false },
+      { type: 'moveUpdate', point: { x: 110, y: 104 } },
+      { type: 'moveEnd', point: { x: 110, y: 104 }, shift: false },
+    ])
+
+    expect(moved.selectedIds).toEqual(new Set(['p']))
+    expect(moved.shapes).toEqual([{ ...stroke, points: [110, 110, 160, 130, 210, 210] }])
+    expect(editorReducer(moved, { type: 'undo' }).shapes).toEqual([stroke])
+    const missed = run(start(), [{ type: 'pressAt', point: { x: 100, y: 90 }, shift: false }, { type: 'moveEnd', point: { x: 100, y: 90 }, shift: false }])
+    expect(missed.selectedIds).toEqual(new Set())
+  })
+
+  it('should scale a lone selected stroke by its south-east handle, one undo step; a press on it without movement is no step', () => {
+    const scaled = run(selected(), [
+      { type: 'pressAt', point: { x: 204, y: 204 }, shift: false },
+      { type: 'moveUpdate', point: { x: 304, y: 304 } },
+      { type: 'moveEnd', point: { x: 304, y: 304 }, shift: false },
+    ])
+
+    expect(scaled.shapes).toEqual([{ ...stroke, points: [100, 100, 200, 140, 300, 300] }])
+    expect(scaled.selectedIds).toEqual(new Set(['p']))
+    expect(editorReducer(scaled, { type: 'undo' }).shapes).toEqual([stroke])
+    const before = selected()
+    const still = run(before, [{ type: 'pressAt', point: { x: 204, y: 204 }, shift: false }, { type: 'moveEnd', point: { x: 204, y: 204 }, shift: false }])
+    expect(still.shapes).toBe(before.shapes)
+    expect(canUndo(still.history)).toBe(false)
+  })
+
+  it('should revert a scale on cancel', () => {
+    const cancelled = run(selected(), [
+      { type: 'pressAt', point: { x: 204, y: 204 }, shift: false },
+      { type: 'moveUpdate', point: { x: 304, y: 304 } },
+      { type: 'moveCancel' },
+    ])
+
+    expect(cancelled.shapes).toEqual([stroke])
+    expect(sceneShapes(cancelled)).toEqual([stroke])
+  })
+
+  it('should toggle a stroke in and out of the Selection by Shift-press', () => {
+    const box: BoxShape = { id: 'b', type: 'rectangle', x: 300, y: 300, width: 50, height: 50, ...DEFAULT_STYLE }
+    const shiftPress = (state: EditorState) => editorReducer(state, { type: 'pressAt', point: { x: 150, y: 124 }, shift: true })
+    const withBox = { ...initialEditorState([stroke, box]), selectedIds: new Set(['b']) }
+
+    const added = shiftPress(withBox)
+    expect(added.selectedIds).toEqual(new Set(['b', 'p']))
+    expect(shiftPress(added).selectedIds).toEqual(new Set(['b']))
+  })
+
+  it('should cut and duplicate a stroke as one undo step each', () => {
+    const cut = editorReducer(selected(), { type: 'deleteShapes', ids: new Set(['p']) })
+    expect(cut.shapes).toEqual([])
+    expect(cut.history.past).toHaveLength(1)
+    expect(editorReducer(cut, { type: 'undo' }).shapes).toEqual([stroke])
+
+    const duplicated = editorReducer(selected(), { type: 'duplicate', ids: ['d'] })
+    expect(duplicated.shapes).toEqual([stroke, { ...stroke, id: 'd', points: [116, 116, 166, 136, 216, 216] }])
+    expect(duplicated.history.past).toHaveLength(1)
+    expect(editorReducer(duplicated, { type: 'undo' }).shapes).toEqual([stroke])
+  })
+
+  it('should open nothing and make no text on a double-click on a stroke, which stays selected', () => {
+    const clicked = selected()
+
+    expect(editorReducer(clicked, { type: 'doubleClickAt', point: { x: 150, y: 124 }, measurer: fakeTextMeasurer() })).toBe(clicked)
+  })
+})
+
 describe.each(['line', 'arrow'] as const)('editorReducer Shift snap with %s', (tool) => {
   const lineTool = () => run(initialEditorState([existing]), [chooseTool(tool)])
   const arrows = { startArrow: false, endArrow: tool === 'arrow' }
@@ -1656,8 +1837,8 @@ describe('editorReducer the Current font (FS-KP5R3 R106)', () => {
         { type: 'drawEnd', point: { x: 60, y: 60 }, shift: false, id: 'n' },
       ]).shapes[0]
 
-    expect(draw('rectangle', 'fireplace').font).toBe('fireplace')
-    expect(draw('line', 'fireplace').font).toBe('fireplace')
+    expect((draw('rectangle', 'fireplace') as BoxShape).font).toBe('fireplace')
+    expect((draw('line', 'fireplace') as LineShape).font).toBe('fireplace')
     expect(draw('rectangle', 'plain')).not.toHaveProperty('font')
   })
 

@@ -26,7 +26,8 @@ function union(boxes: readonly Box[]): Box | null {
 
 /**
  * The boxes `shape` paints in, laid out as `paint` lays it out: a box shape's stroke reaches half its
- * width outside the box (its Label is clipped inside); a text fills its measured box; a line paints
+ * width outside the box (its Label is clipped inside), as a Pen stroke's reaches half its width
+ * outside its points' box, a dot included (FS-KP5R3 R189); a text fills its measured box; a line paints
  * its stroke (the curve's, when bent), its arrowheads' corners (along the curve at its ends) and its
  * Label, which may run past the line's ends.
  */

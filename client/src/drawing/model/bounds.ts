@@ -21,9 +21,25 @@ export function lineBounds(line: Curve): Box {
 
 /**
  * The axis-aligned bounding box of any shape: a box shape is its own box, a text its stored measured
- * box; a line spans its curve.
+ * box; a line spans its curve; a Pen stroke spans its points, its width left out (FS-KP5R3 R189).
  */
 export function shapeBounds(shape: Shape): Box {
   if (shape.type === 'line') return lineBounds(shape)
+  if (shape.type === 'pen') return pointsBox(shape.points)
   return { x: shape.x, y: shape.y, width: shape.width, height: shape.height }
+}
+
+/** The box spanned by flat x, y `points` (at least one point): zero-sized for one point. */
+function pointsBox(points: readonly number[]): Box {
+  let left = Infinity
+  let top = Infinity
+  let right = -Infinity
+  let bottom = -Infinity
+  for (let i = 0; i < points.length; i += 2) {
+    left = Math.min(left, points[i])
+    right = Math.max(right, points[i])
+    top = Math.min(top, points[i + 1])
+    bottom = Math.max(bottom, points[i + 1])
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top }
 }

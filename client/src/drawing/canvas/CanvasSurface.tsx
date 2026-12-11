@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type P
 import type { EditorAction, Tool } from '../editor/editorState'
 import type { Point } from '../model/geometry'
 import { canvasSize, type CanvasSize, type Size } from './canvasSize'
-import { screenPointOf } from './screenPoint'
+import { screenPointIn, screenPointOf } from './screenPoint'
 import { PRIMARY_HELD, useViewPan } from './useViewPan'
 import { useViewWheel } from './useViewWheel'
 import { START_VIEW, toDrawing, type View } from './view'
@@ -85,6 +85,7 @@ const CURSORS: Readonly<Record<Tool, string>> = {
   line: 'crosshair',
   arrow: 'crosshair',
   text: 'text',
+  pen: 'crosshair',
 }
 
 /**
@@ -220,10 +221,14 @@ export function CanvasSurface({
   /** The drawing point under the event's pointer, through the view; the model never sees screen space. */
   const pointOf = (event: MouseEvent<HTMLCanvasElement>): Point => toDrawing(view, screenPointOf(event, event.currentTarget))
 
-  /** Notes where the gesture's pointer is on screen, then gives its drawing point. */
-  const trackedPointOf = (event: PointerEvent<HTMLCanvasElement>): Point => {
-    lastPointer.current = { screen: screenPointOf(event, event.currentTarget), shift: event.shiftKey }
-    return pointOf(event)
+  /**
+   * Notes where the gesture's pointer is on screen, then gives its drawing point; `rect`, the
+   * canvas's box, is read here unless the caller already has it.
+   */
+  const trackedPointOf = (event: PointerEvent<HTMLCanvasElement>, rect = event.currentTarget.getBoundingClientRect()): Point => {
+    const screen = screenPointIn(event, rect)
+    lastPointer.current = { screen, shift: event.shiftKey }
+    return toDrawing(view, screen)
   }
 
   const isDrafting = (event: PointerEvent<HTMLCanvasElement>) => draftPointer.current === event.pointerId
@@ -296,7 +301,14 @@ export function CanvasSurface({
       return
     }
     if (!isDrafting(event)) return
-    dispatch({ type: 'drawMove', point: trackedPointOf(event), shift: event.shiftKey })
+    // The canvas's box is read once for the whole move, not once per coalesced position.
+    const rect = event.currentTarget.getBoundingClientRect()
+    const point = trackedPointOf(event, rect)
+    // Under Pen, every position the browser coalesced into this move, in order, so a fast stroke
+    // loses no corner (FS-KP5R3 R187); where it gives none, the move's own point is the only one.
+    const coalesced = (tool === 'pen' && event.nativeEvent.getCoalescedEvents?.()) || []
+    const points = coalesced.length > 0 ? coalesced.map((e) => toDrawing(view, screenPointIn(e, rect))) : undefined
+    dispatch({ type: 'drawMove', point, ...(points && { points }), shift: event.shiftKey })
   }
 
   const onPointerUp = (event: PointerEvent<HTMLCanvasElement>) => {

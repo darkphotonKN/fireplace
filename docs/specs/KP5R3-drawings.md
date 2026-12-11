@@ -2897,3 +2897,221 @@ a detail picked here.
 ### Out of Scope
 
 - Edge anchors or binding to a point other than the centre; a key that suspends snapping.
+
+## Change: Pen
+Status: work-order
+Date: 2026-12-12
+
+Today the editor has six Tools (`editor/editorState.ts Tool`: Select, the box tools Rectangle and
+Ellipse, the line tools Line and Arrow, and Text), laid out and numbered from one list
+(`input/toolKeys.ts TOOL_ORDER`, R117) by `ui/Toolbar.tsx`. A draw tool's press, moves and release
+run through a `Draft` (`drawStart`, `drawMove`, `drawEnd`, `finishDraft`, `draftPreview`), and a
+finished draw switches the Tool to Select with the new shape selected; choosing a tool other than
+Select empties the Selection. New shapes take the Current style (`model/style.ts
+DEFAULT_CURRENT_STYLE`, thin 1px since R144; widths thin 1, medium 2, thick 4 in
+`STYLE_PALETTE.widths`), and the Style panel shows every group with nothing selected, or the groups
+the selected shapes have (`model/restyle.ts STYLE_KEYS`, `selectionStyle`; `ui/StylePanel.tsx`).
+Shapes are rectangles, ellipses, lines and text (`model/shape.ts`); each module that knows shapes
+(`hitTest`, `bounds`, `selection`, `marquee`, `move`, `resize`, `paste`, `deleteShape`, `restyle`,
+`bind`, `label`, `paintedBounds`, `canvas/paint.ts`) narrows on `type`. The document is v3, each
+shape with exactly its type's fields, and a shape of an unknown type makes the whole document
+unreadable (`document/drawingDocument.ts`, R4); the servers store it without reading it (R9,
+ADR-0022) and cap a save body at 2 MiB and a copy body at 1 MiB (R10). The owner asked for "a
+drawing pen", with a key, the lines' colours (reusing the Style panel's stroke options) and three
+thicknesses, thin by default. Client only: `editor/editorState.ts`, `input/toolKeys.ts`,
+`ui/Toolbar.tsx`, `ui/StylePanel.tsx` (through `DrawingEditor.tsx`), `canvas/CanvasSurface.tsx`,
+`canvas/paint.ts`, `model/` (`shape.ts`, a new pen module for sampling, simplifying and scaling,
+`hitTest.ts`, `bounds.ts`, `move.ts`, `resize.ts`, `restyle.ts`, `paintedBounds.ts`, and any
+other module that narrows on `type`), `document/drawingDocument.ts`, and their tests. No backend change; the document
+stays version 3 with one new shape type. Decisions marked *charter default Pn* are the pen
+charter's, pre-approved by the owner; *gap default* marks a detail picked here, with its reason.
+
+A **Pen stroke** is the new shape: one freehand path. In this section "stroke colour" and "stroke
+width" are the Style properties every shape already has (R4); "Pen stroke" is the shape.
+
+**This amends** R2's "Nothing is added" (a Pen tool is added), R117–R119 (keys 1–7, seven tool
+buttons), the finished-draw rule that switches to Select (Pen stays Pen, R185), and R4's list of
+shape types (adds `pen`, R190). R137, R8, R49 and R83 apply to Pen strokes unchanged.
+
+### Requirements
+
+- **R184.** **The Pen tool.** A seventh Tool, **Pen**, last in `TOOL_ORDER` and so last in the
+  toolbar, its button the lucide pencil icon, named "Pen". Its key is **7** (R117: the key is its
+  place in the order), tooltip "Pen (7)", `aria-keyshortcuts="7"`; R118's focus, modifier and
+  mid-gesture rules hold for 7 as for 1–6. Its cursor is the crosshair the draw tools show. The
+  toolbar stays one row at 375 px (R119): seven tools make it about 361 px against 359 px
+  available, so the spacing between buttons tightens rather than the buttons shrinking or the row
+  wrapping. *(charter default P1; the crosshair and tightening the spacing are gap defaults: Pen
+  is a draw tool, and a 36 px button is the touch target)*
+- **R185.** **Pen stays Pen.** A finished Pen stroke doesn't switch the Tool to Select: the Tool
+  stays Pen and the Selection stays empty (a Selection exists only under Select), so the next press
+  starts the next stroke. Key 1 or the Select button returns to Select, as from any tool. Escape
+  behaves as under every draw tool: with nothing selected it does nothing, and it never cuts a
+  stroke short. Undo and redo behave as for every shape: undoing a stroke under Pen leaves the Tool
+  Pen; a redo that brings a stroke back selects it and switches to Select, as a redo does today.
+  *(charter default P1: handwriting takes many strokes; the undo/redo rule is a gap default: it
+  is the existing rule, unchanged)*
+- **R186.** **Style: Stroke and Width only.** A Pen stroke has two Style properties: **stroke
+  colour** (the Stroke group's palette, as lines) and **stroke width** (the existing Width group,
+  thin 1 · medium 2 · thick 4). It has no fill, font size, font, Label, arrowheads or corners.
+  While the Tool is Pen, the Style panel shows the Current style's Stroke and Width groups only.
+  With only Pen strokes selected, it shows Stroke and Width only; with Pen strokes and other shapes
+  selected, it shows the union of their groups as today (a group a Pen stroke lacks reads and
+  writes only the shapes that have it). There is one Current style: a Width or Stroke pick under
+  Pen is the one Line, Arrow and the box tools draw with, and on a fresh mount it is thin, 1 px
+  (R144). *(charter default P2; the union for a mixed Selection and one shared Current style are
+  gap defaults: the existing panel rule, and the owner asked to reuse the stroke options)*
+- **R187.** **Drawing a stroke.** A primary press with Pen starts a stroke at the press point; each
+  pointer move adds the pointer's points, every coalesced position of that move in order where the
+  browser gives them (`getCoalescedEvents`), else the move's own. A point less than **1 screen px**
+  (1 / zoom drawing px) from the last point kept is dropped. The stroke holds at most
+  **`MAX_PEN_POINTS` = 5,000** points (a tunable): past it, further movement adds nothing and the
+  stroke ends where it reached the cap when released. While drawing, the stroke paints live in the
+  Current style, as it will paint (R189). Shift does nothing to a stroke. A pan or zoom mid-stroke
+  carries it on to the drawing point under the pointer, as a draw does today (R78). A cancel or lost
+  pointer capture discards the stroke, as any draft. *(charter default P3; the 5,000 cap, its
+  behaviour at the cap and Shift doing nothing are gap defaults: at about 15 bytes a point a capped
+  stroke is under 80 KB, so no single stroke comes near the 1 MiB copy or 2 MiB save cap; a stroke
+  that stops growing loses nothing drawn; a freehand stroke has no straight-line constraint)*
+- **R188.** **Releasing a stroke.** On release the points are simplified (Ramer–Douglas–Peucker
+  at **0.5 screen px**, 0.5 / zoom drawing px at the release's zoom), rounded to **0.1 drawing
+  px**, and consecutive points equal after rounding are merged. The result is one new Pen stroke,
+  added on top, in the Current style's stroke colour and width: **one shape, one undo step, one
+  autosave**. A stroke has no minimum length: a press and release with no movement (or none past 1
+  screen px) makes a **dot**, a Pen stroke of one point. *(charter default P3; merging equal
+  points is a gap default: a repeated point paints nothing and costs bytes)*
+- **R189.** **Painting a stroke.** A Pen stroke paints as one smooth path through its points:
+  from the first point, a quadratic curve through each inner point with the midpoints between
+  consecutive points as the curve's joins, ending on the last point; two points paint a straight
+  segment; one point paints a filled round dot of diameter equal to the stroke width. Round caps
+  and round joins, a fixed width (no pressure). It paints in its list place among the other
+  shapes. The painted ink rule (R137) and the halo rule (R8) apply as to a line's stroke. The
+  canvas, the draw preview, the read-only viewer and thumbnails (R49) all paint it this way, and
+  the fit (R83) and the thumbnail's frame take its painted extent: its points' box grown by half
+  its width (`model/paintedBounds.ts`). *(charter default P3, P5; the dot as a filled circle is a
+  gap default: a zero-length round-capped path doesn't paint in every canvas)*
+- **R190.** **Stored.** A Pen stroke is stored as `{ "id", "type": "pen", "points", "stroke",
+  "strokeWidth" }`, in that order. `points` is a flat array of numbers, x then y for each point,
+  in drawing order. On read, a Pen stroke is valid when its id is a non-empty string, `points` is
+  an array of finite numbers of even length and at least 2, `stroke` is a colour and `strokeWidth`
+  is any finite number > 0; anything else makes the whole document unreadable (R4). Any other key
+  on a Pen stroke (`fill`, `fontSize`, `font`, `label`, a bind) is ignored, not validated, and not
+  written. Points are read as stored: no rounding, simplifying or cap on read. Every edit that
+  writes a stroke's points (a draw, a move, a resize, a paste or duplicate) rounds them to 0.1
+  drawing px. The version stays 3: a tab on the build before this change finds a document with a
+  Pen stroke unreadable ("This drawing can't be opened") and never saves over it. A drawing
+  without Pen strokes serializes exactly as before. *(charter default P5; ignoring other keys,
+  reading points as stored and rounding on every write are gap defaults: as `corners` on an
+  ellipse (R134), a read never rewrites geometry (R179), and rounding keeps every write as small
+  as a draw)*
+- **R191.** **Hit test and bounds.** A press hits a Pen stroke when it is within **half its
+  stroke width plus `LINE_HIT_TOLERANCE`** (6 screen px, R85) of the polyline through its stored
+  points; a dot is hit within that distance of its point. Topmost wins, as for every shape. Its
+  bounding box (`model/bounds.ts shapeBounds`) is its points' box, as a line's is its curve's
+  (R102); its selection highlight is that box grown by the selection gap, and the Marquee selects
+  it when that box is fully inside (the existing rule). *(charter default P4; the polyline rather
+  than the painted curve, and the points' box without the width, are gap defaults: the smoothed
+  curve stays within the tolerance of its polyline at this sampling, and lines' bounds already
+  leave out the width)*
+- **R192.** **Under Select.** A Pen stroke selects by click, Shift-click, Marquee and select-all;
+  moves with the Selection (every point by the pointer's displacement, one undo step on release);
+  copies, cuts, pastes and duplicates as every shape does (a copy keeps its points, colour and
+  width, moved by the paste step, with a new id); and deletes with Delete or Cut. A double-click
+  on a Pen stroke, or Enter with one selected alone, does nothing: it has no Label and opens no
+  editor, and the double-click makes no new text. *(charter default P4; Enter doing nothing is a
+  gap default: it is the Label key)*
+- **R193.** **Scaling.** A lone selected Pen stroke shows four **corner handles** on its
+  selection highlight, and no side or bend handles. Dragging one resizes the stroke's points' box
+  as a box's corner resizes (`model/resize.ts resizeBox`: from the opposite, fixed corner, never
+  under the smaller of `MIN_SHAPE_SIZE` and the stroke's own extent on an axis it scales, so a
+  nearly flat stroke doesn't jump taller at the first drag, flipping past the fixed corner, which mirrors the
+  stroke, however far, R77) and maps every
+  point linearly from the old box to the new one; the stroke width is unchanged. Shift keeps the
+  stroke's proportions (the larger of the two scales on both axes, taken only from axes whose
+  extent is at least `MIN_SHAPE_SIZE`; if only one axis qualifies its scale is used for both, and if
+  neither does the wider axis's is, so a nearly flat stroke can't blow up from its thin axis). An axis on which the points
+  have no extent (a straight horizontal or vertical stroke, a dot) isn't scaled. The release
+  commits one undo step; a cancel or lost capture reverts. *(charter default P4; corners only as
+  P4 names them; Shift keeping proportions and the zero-extent rule are gap defaults: Shift's
+  square suits a box, not a drawing, and a zero span has no scale)*
+- **R194.** **Restyling.** A Stroke or Width pick with Pen strokes selected sets that property
+  on each, as on any shape, one undo step for the whole Selection. A Fill, Font size, Font,
+  Arrowheads or Corners pick leaves Pen strokes alone. *(charter default P4)*
+- **R195.** **Not a bind target.** A Pen stroke is never a target for a line end (R169, R182):
+  a line end over or near a stroke doesn't snap to it, and moving, resizing or deleting a stroke
+  touches no line. *(charter default P4)*
+
+### Acceptance Criteria
+
+- [ ] The toolbar shows Pen last, with the pencil icon, "7" in its corner, tooltip "Pen (7)",
+      accessible name "Pen" and `aria-keyshortcuts="7"`; it stays one row at 375 px wide.
+- [ ] With the canvas focused, 7 chooses Pen and 1 returns to Select; 7 in a text field is typed,
+      Ctrl/⌘/Alt+7 and 7 mid-gesture are ignored; 8, 9 and 0 still do nothing.
+- [ ] Drawing a stroke under Pen adds one `pen` shape in the Current style and leaves the Tool Pen
+      with nothing selected; three strokes in a row make three shapes and three undo steps.
+- [ ] Under Pen the Style panel shows only the Stroke and Width groups, thin pressed on a fresh
+      mount; picking thick then drawing stores `strokeWidth: 4`; switching to Line keeps thick.
+- [ ] Points under 1 screen px from the last kept point are dropped (at 200%, under 0.5 drawing
+      px); coalesced positions are all taken where the browser gives them.
+- [ ] A stroke of 6,000 moves stops growing at 5,000 points and is kept on release.
+- [ ] On release, a straight 100-point drag simplifies to its two ends; stored coordinates have
+      at most one decimal.
+- [ ] A click with no movement stores a one-point stroke that paints a dot the stroke width across.
+- [ ] A stroke paints smoothed through midpoints with round caps and joins; in ink on the dark
+      paper it paints `#EADFCF` with no halo (R140); it shows in the read-only viewer and the thumbnail,
+      and the fit and the thumbnail frame include it.
+- [ ] A stroke serializes as `{"id","type":"pen","points":[...],"stroke","strokeWidth"}` in that
+      order; a drawing without strokes serializes to the same string as before.
+- [ ] A document whose Pen stroke has odd-length, empty, or non-numeric `points`, a bad colour, or
+      a non-positive width is unreadable; a `fill` or `label` on a Pen stroke is dropped on read.
+- [ ] Under Select, a press within half the width + 6 screen px of the stroke's path selects it;
+      a press 10 screen px off a thin stroke doesn't.
+- [ ] A selected stroke moves, copies, pastes, duplicates, cuts and deletes as a shape, one undo
+      step each; the Marquee selects it only when its points' box is fully inside.
+- [ ] A lone selected stroke shows four corner handles; dragging the south-east one doubles the
+      box and doubles every point's distance from the north-west corner, width unchanged; Shift
+      keeps proportions; a dot's handles change nothing.
+- [ ] A Stroke or Width pick restyles selected strokes; a Fill or Font pick doesn't touch them.
+- [ ] Double-click and Enter on a lone selected stroke open nothing; a line end dropped on a
+      stroke stays free.
+- [ ] Tests in `model/` (the pen module: sampling, simplifying, rounding, scaling; `hitTest`,
+      `bounds`, `move`, `resize`, `paste`, `restyle`, `paintedBounds`, `marquee`),
+      `editor/editorState.test.ts`, `input/toolKeys.test.ts`, `ui/Toolbar.test.tsx`,
+      `ui/StylePanel.test.tsx`, `document/drawingDocument.test.ts`, `canvas/paint.test.ts`,
+      `thumbnail.test.ts` and `DrawingEditor.test.tsx` cover the above; `npm test`,
+      `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Old drawing (no Pen strokes) | Reads and re-saves byte-identical (R190). |
+| Tab on the build before this change opens a drawing with strokes | "This drawing can't be opened"; never overwritten (R190, R4). |
+| Click with no movement | A one-point dot (R188, R189). |
+| Movement under 1 screen px | Dropped; a stroke of only such movement is a dot (R187). |
+| Very long scribble | Stops growing at 5,000 points; what was drawn is kept (R187). |
+| Many strokes push the save past 2 MiB | "Too large to save" and autosave holds, as today (G23). |
+| Shift held while drawing | No effect (R187). |
+| Pan or zoom mid-stroke | The stroke carries on under the pointer (R187, R78). |
+| Pointer lost or cancelled mid-stroke | The stroke is discarded (R187). |
+| Escape or a digit mid-stroke | Ignored; the stroke goes on (R185, R118). |
+| Undo right after a stroke | The stroke goes; Tool stays Pen. Redo brings it back selected under Select (R185). |
+| Selection of strokes and boxes | Panel shows the union of groups; a Fill pick changes only the boxes (R186, R194). |
+| Resize of a horizontal stroke | Scales along x only (R193). |
+| Resize past the fixed corner | Mirrors the stroke (R193). |
+| Line end over a stroke | No snap; stroke is not a target (R195). |
+| Pen stroke carrying `label`, `fill` or `font` in a hand-written document | Ignored and dropped on the next save (R190). |
+| Pen stroke with odd-length `points` | Document unreadable (R190, R4). |
+| Read-only viewer | Paints strokes; no toolbar, no keys. |
+| Zoomed to 10% or 400% | Sampling, simplifying and hit distances in screen px (R187, R188, R191). |
+
+### Out of Scope
+
+- Pressure or velocity-varying width, opacity or a highlighter, an eraser, and smoothing
+  settings.
+- A Pen colour or width kept apart from the Current style, or new width choices.
+- Straight segments with Shift, shape recognition, closing or filling a stroke.
+- Labels on strokes, binding line ends to strokes, editing a stroke's points, splitting or joining
+  strokes, side-handle stretching or rotation.
+- Continuing a stroke past the point cap as a second stroke.
+- Any server-side reading of strokes (ADR-0022).

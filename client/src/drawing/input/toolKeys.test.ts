@@ -19,9 +19,14 @@ describe('classifyToolKey', () => {
     { name: '4 chooses Line', input: { key: '4' }, want: { tool: 'line' } },
     { name: '5 chooses Arrow', input: { key: '5' }, want: { tool: 'arrow' } },
     { name: '6 chooses Text', input: { key: '6' }, want: { tool: 'text' } },
+    { name: '7 chooses Pen (FS-KP5R3 R184)', input: { key: '7' }, want: { tool: 'pen' } },
     // The typed character decides, so a layout that types digits with Shift works too.
-    { name: '7 is not ours', input: { key: '7' }, want: 'ignore' },
+    { name: '8 is not ours', input: { key: '8' }, want: 'ignore' },
+    { name: '9 is not ours', input: { key: '9' }, want: 'ignore' },
     { name: '0 is not ours', input: { key: '0' }, want: 'ignore' },
+    { name: 'Ctrl+7 is the browser’s', input: { key: '7', ctrlKey: true }, want: 'ignore' },
+    { name: '7 in a text input types the digit', input: { key: '7', targetKind: 'text-input' }, want: 'ignore' },
+    { name: '7 mid-gesture is ignored', input: { key: '7', gestureInProgress: true }, want: 'ignore' },
     { name: 'a letter is not ours', input: { key: 'r' }, want: 'ignore' },
     { name: 'Shift+2 on a US layout types @, not ours', input: { key: '@' }, want: 'ignore' },
     { name: 'Ctrl+2 is the browser’s', input: { ctrlKey: true }, want: 'ignore' },
@@ -37,7 +42,8 @@ describe('classifyToolKey', () => {
 })
 
 describe('toolKey', () => {
-  it('should number the tools 1–6 in toolbar order', () => {
-    expect(TOOL_ORDER.map(toolKey)).toEqual(['1', '2', '3', '4', '5', '6'])
+  it('should number the tools 1–7 in toolbar order, Pen last', () => {
+    expect(TOOL_ORDER.map(toolKey)).toEqual(['1', '2', '3', '4', '5', '6', '7'])
+    expect(TOOL_ORDER.at(-1)).toBe('pen')
   })
 })

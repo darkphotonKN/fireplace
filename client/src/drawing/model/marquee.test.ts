@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Box, Point } from './geometry'
 import { containedIn, MARQUEE_THRESHOLD, marqueeRect, passesMarqueeThreshold, shapesInMarquee } from './marquee'
-import type { LineShape, Shape, TextShape } from './shape'
+import type { LineShape, PenShape, Shape, TextShape } from './shape'
 import { DEFAULT_STYLE } from './style'
 import { boundFixture } from '../test/boundLine'
 
@@ -104,6 +104,13 @@ describe('shapesInMarquee', () => {
 
   it('should pick nothing from an empty drawing', () => {
     expect(shapesInMarquee([], marquee)).toEqual([])
+  })
+
+  it('should pick a Pen stroke only with its points’ box fully inside (FS-KP5R3 R191)', () => {
+    const scribble: PenShape = { id: 'pen', type: 'pen', points: [20, 30, 60, 90, 100, 40], stroke: '#1e1e1e', strokeWidth: 4 }
+
+    expect(shapesInMarquee([scribble], marquee)).toEqual(['pen'])
+    expect(shapesInMarquee([scribble], { ...marquee, width: 89 })).toEqual([])
   })
 })
 

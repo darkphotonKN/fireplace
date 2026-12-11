@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { BIND_REACH, bindTarget, boxCentre, loosened, reaimed, seenBounds, trimmedPiece } from './bind'
 import { curvePoint } from './curve'
 import type { Point } from './geometry'
-import type { BoxShape, Drawing, LineShape, Shape, TextShape } from './shape'
+import type { BoxShape, Drawing, LineShape, PenShape, Shape, TextShape } from './shape'
 import { DEFAULT_STYLE } from './style'
 
 /** A 100×100 rectangle at the origin, stroke width 2: centre (50, 50), grown outline 1 px out. */
@@ -50,9 +50,10 @@ describe('bindTarget', () => {
     expect(bindTarget([oval], point, zoom)?.id ?? null).toBe(want)
   })
 
-  it('should never take a text or a line', () => {
+  it('should never take a text, a line or a Pen stroke (FS-KP5R3 R195)', () => {
     const across = line({ id: 'other', x1: 0, y1: 50, x2: 100, y2: 50 })
-    expect(bindTarget([note, across], { x: 50, y: 50 }, 1)).toBeNull()
+    const scribble: PenShape = { id: 'pn', type: 'pen', points: [0, 0, 100, 100, 0, 100], stroke: '#000000', strokeWidth: 4 }
+    expect(bindTarget([note, across, scribble], { x: 50, y: 50 }, 1)).toBeNull()
   })
 
   it('should take the nearest centre, and on a tie the topmost', () => {

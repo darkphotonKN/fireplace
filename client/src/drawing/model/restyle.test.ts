@@ -1,8 +1,9 @@
+import type { Tool } from '../editor/editorState'
 import { describe, expect, it } from 'vitest'
-import { MIXED, rearrow, recorner, restyle, selectionArrowheads, selectionCorners, selectionStyle, selectsOnlyLabelled } from './restyle'
-import type { BoxShape, Drawing, LineShape, TextShape } from './shape'
+import { MIXED, rearrow, recorner, restyle, selectionArrowheads, selectionCorners, selectionStyle, selectsOnlyLabelled, toolPanel } from './restyle'
+import type { BoxShape, Drawing, LineShape, PenShape, TextShape } from './shape'
 import { relabel } from './label'
-import { DEFAULT_STYLE } from './style'
+import { DEFAULT_CURRENT_STYLE, DEFAULT_STYLE } from './style'
 import { buildText, TEXT_SIZES } from './text'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
 
@@ -182,6 +183,40 @@ describe('selectionStyle', () => {
   })
 })
 
+describe('Pen strokes and the Style panel (FS-KP5R3 R186, R194)', () => {
+  const stroke: PenShape = { id: 'p', type: 'pen', points: [0, 0, 10, 10], stroke: '#2B211C', strokeWidth: 1 }
+
+  it('should show only Stroke and Width for a Selection of only strokes', () => {
+    expect(selectionStyle([stroke, { ...stroke, id: 'q', strokeWidth: 4 }], new Set(['p', 'q']))).toEqual({ stroke: '#2B211C', strokeWidth: MIXED })
+  })
+
+  it('should show the union of groups for strokes selected with a box', () => {
+    expect(Object.keys(selectionStyle([stroke, rect], new Set(['p', 'r']))!).sort()).toEqual(['fill', 'font', 'fontSize', 'stroke', 'strokeWidth'])
+  })
+
+  it('should restyle a stroke by a Stroke or Width pick, and leave it alone for a Fill, Font size or Font pick', () => {
+    const picks = { stroke: '#E07A5F', strokeWidth: 4, fill: '#F2A98A', fontSize: 36, font: 'hand' as const }
+
+    expect(restyle([stroke], new Set(['p']), picks, measurer)).toEqual([{ ...stroke, stroke: '#E07A5F', strokeWidth: 4 }])
+    const untouched = [stroke]
+    expect(restyle(untouched, new Set(['p']), { fill: '#F2A98A', fontSize: 36, font: 'hand' }, measurer)).toBe(untouched)
+  })
+})
+
+describe('toolPanel: the Style panel with nothing selected (FS-KP5R3 R186)', () => {
+  it('should show only the Current Stroke and Width under Pen, and hide Arrowheads and Corners', () => {
+    expect(toolPanel('pen', DEFAULT_CURRENT_STYLE, 'both', 'sharp')).toEqual({
+      style: { stroke: DEFAULT_CURRENT_STYLE.stroke, strokeWidth: 1 },
+      arrowheads: undefined,
+      corners: undefined,
+    })
+  })
+
+  it.each<Tool>(['select', 'rectangle', 'ellipse', 'line', 'arrow', 'text'])('should show the whole Current style, heads and corners under %s', (tool) => {
+    expect(toolPanel(tool, DEFAULT_CURRENT_STYLE, 'both', 'sharp')).toEqual({ style: DEFAULT_CURRENT_STYLE, arrowheads: 'both', corners: 'sharp' })
+  })
+})
+
 describe('restyle font (FS-KP5R3 R104, R106, R108)', () => {
   it('should set the face of a text, a box and a line, re-measuring only the text, in one list', () => {
     const next = restyle([rect, line, words], new Set(['r', 'l', 'w']), { font: 'hand' }, measurer)
@@ -222,8 +257,12 @@ describe('selectionStyle font', () => {
 })
 
 describe('selectsOnlyLabelled', () => {
-  const shapes: Drawing = [rect, ellipse, line, words]
+  const pen: PenShape = { id: 'p', type: 'pen', points: [0, 0, 10, 10], stroke: '#2B211C', strokeWidth: 1 }
+  const shapes: Drawing = [rect, ellipse, line, words, pen]
   it.each<[string, string[], boolean]>([
+    ['only a Pen stroke', ['p'], false],
+    ['a Pen stroke and a box', ['p', 'r'], true],
+    ['a Pen stroke and a text', ['p', 'w'], false],
     ['a rectangle', ['r'], true],
     ['an ellipse and a line', ['e', 'l'], true],
     ['a text', ['w'], false],

@@ -21,6 +21,13 @@ describe('paintedBounds', () => {
       [{ id: 'l', type: 'line', x1: 0, y1: 268, x2: 100, y2: 268, startArrow: false, endArrow: true, strokeWidth: 8, ...ink }],
       { x: -4, y: 252, width: 108, height: 32 },
     ],
+    [
+      // Half of a 4 px stroke paints outside the points' box on every side (FS-KP5R3 R189).
+      "a Pen stroke's points grown by half its width",
+      [{ id: 'p', type: 'pen', points: [0, 0, 50, 20, 100, -10], stroke: ink.stroke, strokeWidth: 4 }],
+      { x: -2, y: -12, width: 104, height: 34 },
+    ],
+    ['a Pen dot, a circle its width across', [{ id: 'd', type: 'pen', points: [10, 10], stroke: ink.stroke, strokeWidth: 4 }], { x: 8, y: 8, width: 4, height: 4 }],
   ])('should give the box %s paints in', (_, shapes, painted) => {
     const box = paintedBounds(shapes, fakeTextMeasurer())
 

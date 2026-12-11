@@ -73,18 +73,30 @@ export interface TextShape extends Pick<Style, 'stroke' | 'fontSize' | 'font'> {
   height: number
 }
 
+/**
+ * A Pen stroke (FS-KP5R3 R190): one freehand path through `points`, a flat array of x then y for each
+ * point in drawing order, at least one point (a single point is a dot). It has only a stroke colour
+ * and width: no fill, font, Label or binds.
+ */
+export interface PenShape extends Pick<Style, 'stroke' | 'strokeWidth'> {
+  id: string
+  type: 'pen'
+  points: number[]
+}
+
 /** One element of the Drawing; narrow on `type` before reading type-specific fields. */
-export type Shape = BoxShape | LineShape | TextShape
+export type Shape = BoxShape | LineShape | TextShape | PenShape
 
 /**
  * The geometry of a shape still being drawn: no id and no style of its own (it paints in the style
  * the new shape will get). A box shape previews as its box, a rectangle with its corners (R133), a
  * line as its endpoints, arrowhead flags and the boxes its ends are bound to (R171), so it paints
- * trimmed as the line will.
+ * trimmed as the line will, and a Pen stroke as the points sampled so far (R187).
  */
 export type ShapePreview =
   | { type: BoxType; box: Box; corners?: Corners }
   | Pick<LineShape, 'type' | 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow' | 'startBind' | 'endBind'>
+  | { type: 'pen'; points: readonly number[] }
 
 /** Which ends of a line carry an arrowhead: set by the tool that draws it and by an Arrowheads pick. */
 export type ArrowFlags = Pick<LineShape, 'startArrow' | 'endArrow'>
@@ -135,4 +147,9 @@ export function createLine(
     fontSize: style.fontSize,
   }
   return withFont(line, style.font)
+}
+
+/** Makes a Pen stroke through `points` (already finished, R188) in the stroke colour and width of `style`. */
+export function createPen(points: number[], newId: () => string, style: Readonly<Pick<Style, 'stroke' | 'strokeWidth'>>): PenShape {
+  return { id: newId(), type: 'pen', points, stroke: style.stroke, strokeWidth: style.strokeWidth }
 }

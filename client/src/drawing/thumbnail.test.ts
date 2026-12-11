@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lineArrowheads } from './model/arrowhead'
 import { shapeBounds } from './model/bounds'
 import type { Box } from './model/geometry'
-import type { BoxShape, LineShape, Shape } from './model/shape'
+import type { BoxShape, LineShape, PenShape, Shape } from './model/shape'
 import { FALLBACK_LOOK } from './canvas/fireLook'
 import { fakeCanvasContext, type FakeCanvasContext } from './test/fakeCanvasContext'
 import { fakeTextMeasurer } from './test/fakeTextMeasurer'
@@ -117,6 +117,12 @@ describe('fitToFrame', () => {
       // Half of a 10 px stroke paints outside the rectangle's box on every side.
       "a wide stroke on the drawing's outline",
       [{ ...rect(0, 0, 448, 268), strokeWidth: 10 }],
+      { x: -5, y: -5, width: 458, height: 278 },
+    ],
+    [
+      // Half of a 10 px Pen stroke paints outside its points' box (FS-KP5R3 R189).
+      'a Pen stroke at its points and half its width',
+      [{ id: 'p', type: 'pen', points: [0, 0, 200, 268, 448, 100], stroke: '#2B211C', strokeWidth: 10 } satisfies PenShape],
       { x: -5, y: -5, width: 458, height: 278 },
     ],
   ])('should fit the painted ink inside the frame, not just the shapes: %s', (_, shapes, painted) => {
@@ -324,6 +330,22 @@ describe('makeThumbnail', () => {
       [300, 0, 200, 100, 0],
       [600, 0, 24, 100, 12],
     ])
+  })
+})
+
+describe('makeThumbnail of Pen strokes (FS-KP5R3 R189)', () => {
+  it('should paint a stroke smoothed and a dot as a filled circle, through the same painter', async () => {
+    const shapes: Shape[] = [
+      { id: 'p', type: 'pen', points: [0, 0, 100, 50, 200, 0], stroke: '#2B211C', strokeWidth: 2 },
+      { id: 'd', type: 'pen', points: [300, 20], stroke: '#2B211C', strokeWidth: 4 },
+    ]
+    const { createCanvas, made } = fakeCanvases(() => image('image/webp', 10_000))
+
+    await makeThumbnail(shapes, { createCanvas })
+
+    const [{ context }] = made
+    expect(context.quadraticCurveTo).toHaveBeenCalledWith(100, 50, 200, 0)
+    expect(context.arc).toHaveBeenCalledWith(300, 20, 2, 0, 2 * Math.PI)
   })
 })
 

@@ -1,4 +1,6 @@
+import type { Tool } from '../editor/editorState'
 import { cornersOf, withCorners, type Corners } from './corners'
+import { isLabelled } from './label'
 import type { ArrowFlags, Drawing, Shape } from './shape'
 import { sameColour, type Arrowheads, type Style } from './style'
 import { fontOf, resizeText, withFont, type TextMeasurer } from './text'
@@ -7,7 +9,7 @@ type StyleKey = keyof Style
 
 /**
  * The Style properties each shape type has: a box has them all, a line
- * no fill, text only its colour, size and font. A box's or line's font size and font are its
+ * no fill, text only its colour, size and font, a Pen stroke only its colour and width (FS-KP5R3 R186). A box's or line's font size and font are its
  * Label's, held whether or not it has a Label, so a pick on an unlabelled one changes only what is
  * stored. Every shape with a font size has a font (FS-KP5R3 R104).
  */
@@ -16,6 +18,7 @@ const STYLE_KEYS: Readonly<Record<Shape['type'], readonly StyleKey[]>> = {
   ellipse: ['stroke', 'fill', 'strokeWidth', 'fontSize', 'font'],
   line: ['stroke', 'strokeWidth', 'fontSize', 'font'],
   text: ['stroke', 'fontSize', 'font'],
+  pen: ['stroke', 'strokeWidth'],
 }
 
 /** The Style properties `shape` has, so a pick or the panel never reads or writes one it lacks. */
@@ -30,7 +33,8 @@ function sameValue(key: StyleKey, a: Style[StyleKey], b: Style[StyleKey]): boole
 
 /** The value `shape` has for `key`, a font stored as no key being Plain; only called for a key in `styleKeys(shape)`. */
 function valueOf(shape: Shape, key: StyleKey): Style[StyleKey] {
-  if (key === 'font') return fontOf(shape)
+  // Every shape but a Pen stroke has a font (R104, R186); a stroke is never asked for one.
+  if (key === 'font' && shape.type !== 'pen') return fontOf(shape)
   return (shape as Partial<Style>)[key] as Style[StyleKey]
 }
 
@@ -75,14 +79,37 @@ export function selectionStyle(shapes: Drawing, ids: ReadonlySet<string>): Shown
   return shown as ShownStyle
 }
 
+/** The properties of `style` a shape of `type` has. */
+function typeStyle(type: Shape['type'], style: Readonly<Style>): ShownStyle {
+  return Object.fromEntries(STYLE_KEYS[type].flatMap((key) => (key in style ? [[key, style[key]]] : []))) as ShownStyle
+}
+
+/** What the Style panel shows with nothing selected: its groups' values, undefined for a hidden group. */
+export interface ToolPanel {
+  style: ShownStyle
+  arrowheads: Arrowheads | undefined
+  corners: Corners | undefined
+}
+
 /**
- * Whether the Selection's shapes are all ones whose font size is their Label's (rectangles, ellipses
- * and lines), with at least one of them, so the panel calls the size a Label size.
+ * The Style panel with nothing selected under `tool` (the editor's Tool): the Current style,
+ * arrowheads and corners, except under Pen, which shows only what a Pen stroke has, its Stroke and
+ * Width, and hides Arrowheads and Corners (FS-KP5R3 R186). A Selection's values replace these.
+ */
+export function toolPanel(tool: Tool, style: Readonly<Style>, arrowheads: Arrowheads, corners: Corners): ToolPanel {
+  if (tool === 'pen') return { style: typeStyle('pen', style), arrowheads: undefined, corners: undefined }
+  return { style, arrowheads, corners }
+}
+
+/**
+ * Whether every selected shape with a font size has it as its Label's (rectangles, ellipses and
+ * lines, never a text), with at least one of them, so the panel calls the size a Label size. A Pen
+ * stroke has no font size (R186), so it neither counts towards one nor rules one out.
  * Stale ids are ignored, as everywhere.
  */
 export function selectsOnlyLabelled(shapes: Drawing, ids: ReadonlySet<string>): boolean {
   const selected = shapes.filter((shape) => ids.has(shape.id))
-  return selected.length > 0 && selected.every((shape) => shape.type !== 'text')
+  return selected.some(isLabelled) && selected.every((shape) => shape.type !== 'text')
 }
 
 /**

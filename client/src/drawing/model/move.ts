@@ -1,4 +1,5 @@
 import type { Point } from './geometry'
+import { roundPenCoord } from './pen'
 import type { Shape } from './shape'
 
 /**
@@ -16,9 +17,13 @@ export function moveShapes(starts: readonly Shape[], press: Point, current: Poin
 
 /**
  * The one place that knows what "translate" means per shape type: a box or text
- * moves `x`/`y`, a line both endpoints.
+ * moves `x`/`y`, a line both endpoints, a Pen stroke every point, rounded to 0.1 as every write of
+ * its points is (FS-KP5R3 R190).
  */
 function translate(shape: Shape, dx: number, dy: number): Shape {
+  if (shape.type === 'pen') {
+    return { ...shape, points: shape.points.map((n, i) => roundPenCoord(n + (i % 2 === 0 ? dx : dy))) }
+  }
   if (shape.type === 'line') {
     return { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy }
   }

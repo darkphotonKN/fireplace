@@ -1,6 +1,6 @@
 import { curveMiddle } from './curve'
 import type { Box } from './geometry'
-import type { BoxShape, LineShape } from './shape'
+import type { BoxShape, LineShape, Shape } from './shape'
 import { fontOf, isBlankText, textLineHeight, textLines, type TextMeasurer } from './text'
 
 /** The smallest size a box Label shrinks to, in px. A tunable. */
@@ -41,6 +41,11 @@ export function capLabel(text: string): string {
 /** The Label a finish with `text` leaves: none when blank, else `text` exactly as typed. */
 export function finishedLabel(text: string): string | undefined {
   return isBlankText(text) ? undefined : text
+}
+
+/** Whether `shape` may carry a Label: a rectangle, an ellipse or a line; never a text or a Pen stroke (FS-KP5R3 R192). */
+export function isLabelled(shape: Shape): shape is BoxShape | LineShape {
+  return shape.type !== 'text' && shape.type !== 'pen'
 }
 
 /** `shape` with its Label set to `label`, or with no `label` key at all when undefined. */

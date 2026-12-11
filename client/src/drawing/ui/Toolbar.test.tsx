@@ -10,6 +10,7 @@ const TOOLS: { tool: Tool; label: string }[] = [
   { tool: 'line', label: 'Line' },
   { tool: 'arrow', label: 'Arrow' },
   { tool: 'text', label: 'Text' },
+  { tool: 'pen', label: 'Pen' },
 ]
 
 function renderToolbar(props: Partial<ToolbarProps> = {}) {
@@ -19,10 +20,10 @@ function renderToolbar(props: Partial<ToolbarProps> = {}) {
 }
 
 describe('Toolbar', () => {
-  it('should show Select, Rectangle, Ellipse, Line, Arrow and Text in that order, then Undo and Redo', () => {
+  it('should show Select, Rectangle, Ellipse, Line, Arrow, Text and Pen in that order, then Undo and Redo', () => {
     renderToolbar()
 
-    const names = ['Select', 'Rectangle', 'Ellipse', 'Line', 'Arrow', 'Text', 'Undo', 'Redo']
+    const names = ['Select', 'Rectangle', 'Ellipse', 'Line', 'Arrow', 'Text', 'Pen', 'Undo', 'Redo']
     expect(screen.getAllByRole('button')).toEqual(names.map((name) => screen.getByRole('button', { name })))
   })
 
