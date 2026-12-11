@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BoxShape, Drawing, LineShape, Shape, TextShape } from '../model/shape'
+import type { BoxShape, Drawing, LineShape, PenShape, Shape, TextShape } from '../model/shape'
 import { DEFAULT_STYLE } from '../model/style'
 import { parseDrawing, serializeDrawing } from './drawingDocument'
 
@@ -544,8 +544,9 @@ describe('a font on a shape (FS-KP5R3 R105)', () => {
       const parsed = parseDrawing(stored(font))
 
       if (parsed.kind !== 'ok') throw new Error(`expected ${font} to read`)
-      expect(parsed.shapes.map((shape) => shape.font)).toEqual([font, font, font])
-      expect(JSON.parse(serializeDrawing(parsed.shapes)).shapes.map((shape: Shape) => shape.font)).toEqual([font, font, font])
+      const fontOfShape = (shape: Shape) => ('font' in shape ? shape.font : undefined)
+      expect(parsed.shapes.map(fontOfShape)).toEqual([font, font, font])
+      expect(JSON.parse(serializeDrawing(parsed.shapes)).shapes.map(fontOfShape)).toEqual([font, font, font])
     }
   })
 
@@ -608,5 +609,56 @@ describe("a rectangle's corners (FS-KP5R3 R134)", () => {
 
     expect(parsed).toEqual({ kind: 'ok', shapes: [ellipse, line, text] })
     expect(serializeDrawing([{ ...ellipse, corners: 'sharp' }])).toBe(serializeDrawing([ellipse]))
+  })
+})
+
+describe('a Pen stroke (FS-KP5R3 R190)', () => {
+  const stroke: PenShape = { id: 'p', type: 'pen', points: [0, 0, 10.5, -3.2, 20, 4], stroke: '#E07A5F', strokeWidth: 2 }
+  const stored = (shapes: unknown[]) => JSON.stringify({ version: 3, shapes })
+
+  it('should write exactly id, type, points, stroke and strokeWidth, in that order, and read it back the same', () => {
+    const written = serializeDrawing([bottom, stroke])
+
+    expect(written).toContain('{"id":"p","type":"pen","points":[0,0,10.5,-3.2,20,4],"stroke":"#E07A5F","strokeWidth":2}')
+    expect(parseDrawing(written)).toEqual({ kind: 'ok', shapes: [bottom, stroke] })
+  })
+
+  it('should write a drawing without strokes to the same string as before', () => {
+    expect(serializeDrawing([bottom, line, text])).toBe(
+      '{"version":3,"shapes":[' +
+        '{"id":"a","type":"rectangle","x":10,"y":20,"width":30,"height":40,"stroke":"#2B211C","fill":null,"strokeWidth":2,"fontSize":16},' +
+        '{"id":"l","type":"line","x1":0,"y1":0,"x2":50,"y2":-10.5,"startArrow":false,"endArrow":true,"stroke":"#2f9e44","strokeWidth":4,"fontSize":24},' +
+        '{"id":"t","type":"text","x":12.5,"y":-3,"text":"Hello","fontSize":24,"width":58.25,"height":30,"stroke":"#1971c2"}]}',
+    )
+  })
+
+  it('should read a one-point dot, and points as stored, unrounded', () => {
+    const dot = { ...stroke, points: [1.23456, -7] }
+
+    expect(parseDrawing(stored([dot]))).toEqual({ kind: 'ok', shapes: [dot] })
+  })
+
+  it('should ignore any other key on a stroke, unvalidated, so the next save omits it', () => {
+    const extras = { fill: '#F2A98A', label: '', font: 'comic', fontSize: -1, corners: 'oval', startBind: 7, x: 'nope' }
+
+    const parsed = parseDrawing(stored([{ ...stroke, ...extras }]))
+
+    expect(parsed).toEqual({ kind: 'ok', shapes: [stroke] })
+    expect(serializeDrawing([{ ...stroke, ...extras } as unknown as Shape])).toBe(serializeDrawing([stroke]))
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['odd-length points', { points: [0, 0, 1] }],
+    ['empty points', { points: [] }],
+    ['non-numeric points', { points: [0, '1'] }],
+    ['a null among the points', { points: [0, null] }],
+    ['points not an array', { points: '0,0' }],
+    ['no points', { points: undefined }],
+    ['a bad colour', { stroke: 'red' }],
+    ['a zero width', { strokeWidth: 0 }],
+    ['a negative width', { strokeWidth: -2 }],
+    ['an empty id', { id: '' }],
+  ])('should make the whole document unreadable for a stroke with %s', (_, change) => {
+    expect(parseDrawing(stored([bottom, { ...stroke, ...change }]))).toEqual({ kind: 'unreadable' })
   })
 })

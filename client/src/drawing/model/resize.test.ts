@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Point } from './geometry'
 import { grabHandle, handleAt, handleCursor, reshape, shapeHandles, type Handle } from './resize'
-import type { BoxShape, LineShape, Shape, TextShape } from './shape'
+import type { BoxShape, LineShape, PenShape, Shape, TextShape } from './shape'
 import { DEFAULT_STYLE } from './style'
 import { boundFixture } from '../test/boundLine'
 
@@ -319,5 +319,88 @@ describe('reshape a line end in a drawing with boxes (FS-KP5R3 R172)', () => {
 
     expect(bent.bend).toBeDefined()
     expect(bent).toMatchObject({ startBind: 'b', endBind: 'c' })
+  })
+})
+
+describe('a Pen stroke’s handles (FS-KP5R3 R193)', () => {
+  const stroke: PenShape = { id: 'p', type: 'pen', points: [100, 100, 150, 120, 200, 200], stroke: '#2B211C', strokeWidth: 2 }
+  const pull = (shape: PenShape, handle: Handle, by: Point, shift = false) =>
+    dragged(shape, handle, { x: 0, y: 0 }, by, shift, 1, [shape])
+  const points = (shape: Shape) => (shape.type === 'pen' ? shape.points : null)
+
+  it('should put four corner handles on its highlight box, and no side handles', () => {
+    expect(shapeHandles(stroke, [stroke])).toEqual([
+      { handle: 'nw', x: 96, y: 96 },
+      { handle: 'ne', x: 204, y: 96 },
+      { handle: 'se', x: 204, y: 204 },
+      { handle: 'sw', x: 96, y: 204 },
+    ])
+  })
+
+  it('should scale every point from the fixed corner, width and everything else kept', () => {
+    expect(pull(stroke, 'se', { x: 100, y: 100 })).toEqual({ ...stroke, points: [100, 100, 200, 140, 300, 300] })
+    // From the north-west the south-east corner stays.
+    expect(points(pull(stroke, 'nw', { x: -100, y: -100 }))).toEqual([0, 0, 100, 40, 200, 200])
+  })
+
+  it('should keep proportions with Shift, the larger scale on both axes', () => {
+    expect(points(pull(stroke, 'se', { x: 100, y: 0 }, true))).toEqual([100, 100, 200, 140, 300, 300])
+    expect(points(pull(stroke, 'se', { x: 100, y: -50 }, true))).toEqual([100, 100, 200, 140, 300, 300])
+    // Mirrored along x, the larger scale's size on both axes, each keeping its own direction.
+    expect(points(pull(stroke, 'se', { x: -300, y: 0 }, true))).toEqual([100, 100, 0, 140, -100, 300])
+  })
+
+  it('should take Shift’s scale only from an axis at least 4 px across, so a thin axis never blows the stroke up', () => {
+    const thin: PenShape = { ...stroke, points: [0, 0, 100, 0.1] }
+
+    expect(points(pull(thin, 'se', { x: 1, y: 0 }, true))).toEqual([0, 0, 101, 0.1])
+    // Doubling the 0.1 px axis doesn't double the 100 px one: only the wide axis leads.
+    expect(points(pull(thin, 'se', { x: 1, y: 0.1 }, true))).toEqual([0, 0, 101, 0.1])
+
+    // A tiny stroke with no axis 4 px across: the wider axis leads, not the 0.1 px one.
+    const tiny: PenShape = { ...stroke, points: [0, 0, 3, 0.1] }
+    expect(points(pull(tiny, 'se', { x: 0.3, y: 0.1 }, true))).toEqual([0, 0, 3.3, 0.1])
+    // Squeezed with Shift, the shared scale stops where the thin axis would go under its own extent.
+    expect(points(pull(thin, 'se', { x: -96, y: 0 }, true))).toEqual([0, 0, 100, 0.1])
+  })
+
+  it('should mirror the stroke when dragged past the fixed corner', () => {
+    expect(points(pull(stroke, 'se', { x: -200, y: 0 }))).toEqual([100, 100, 50, 120, 0, 200])
+    // From the north-west, past the fixed south-east corner.
+    expect(points(pull(stroke, 'nw', { x: 300, y: 0 }))).toEqual([400, 100, 300, 120, 200, 200])
+  })
+
+  it('should never scale an axis under 4 px, and round every point to 0.1', () => {
+    expect(points(pull(stroke, 'se', { x: -99, y: 0 }))).toEqual([100, 100, 102, 120, 104, 200])
+    const fine: PenShape = { ...stroke, points: [0, 0, 10, 10, 30, 30] }
+    expect(points(pull(fine, 'se', { x: -10, y: -10 }))).toEqual([0, 0, 6.7, 6.7, 20, 20])
+  })
+
+  it('should never scale a nearly flat axis up to 4 px: its floor is its own extent when smaller', () => {
+    const flat: PenShape = { ...stroke, points: [0, 0, 50, 1, 100, 0] }
+
+    expect(points(pull(flat, 'se', { x: 100, y: 0 }))).toEqual([0, 0, 100, 1, 200, 0])
+    // Squeezed towards the fixed edge, it stops at its own extent, not under it.
+    expect(points(pull(flat, 'se', { x: 100, y: -0.5 }))).toEqual([0, 0, 100, 1, 200, 0])
+  })
+
+  it('should scale a horizontal stroke along x only, Shift or not', () => {
+    const flat: PenShape = { ...stroke, points: [0, 0, 50, 0, 100, 0] }
+
+    expect(points(pull(flat, 'se', { x: 100, y: 50 }))).toEqual([0, 0, 100, 0, 200, 0])
+    expect(points(pull(flat, 'se', { x: 100, y: 50 }, true))).toEqual([0, 0, 100, 0, 200, 0])
+  })
+
+  it('should give back the stroke itself for a dot, or a press without movement', () => {
+    const dot: PenShape = { ...stroke, points: [10, 10] }
+
+    expect(pull(dot, 'se', { x: 30, y: 30 }, true)).toBe(dot)
+    expect(pull(stroke, 'se', { x: 0, y: 0 })).toBe(stroke)
+  })
+
+  it('should give back a stroke stored off the 0.1 grid itself when a drag moves no point once rounded', () => {
+    const offGrid: PenShape = { ...stroke, points: [0, 0, 50.04, 50.04, 100.03, 100.03] }
+
+    expect(pull(offGrid, 'se', { x: 0.01, y: 0.01 })).toBe(offGrid)
   })
 })

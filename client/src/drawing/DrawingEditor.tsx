@@ -33,17 +33,17 @@ import { useSpaceKey } from './input/useSpaceKey'
 import { useToolKeys } from './input/useToolKeys'
 import { useUndoRedoKey } from './input/useUndoRedoKey'
 import type { Point } from './model/geometry'
-import { boxLabelEditorLayout, lineLabelEditorLayout } from './model/label'
+import { boxLabelEditorLayout, isLabelled, lineLabelEditorLayout } from './model/label'
 import { handleAt, handleCursor, shapeHandles } from './model/resize'
 import type { Corners } from './model/corners'
-import { selectionArrowheads, selectionCorners, selectionStyle, selectsOnlyLabelled } from './model/restyle'
+import { selectionArrowheads, selectionCorners, selectionStyle, selectsOnlyLabelled, toolPanel } from './model/restyle'
 import { selectionBoxes } from './model/selection'
 import type { Drawing } from './model/shape'
 import type { Arrowheads, Style } from './model/style'
 import { fontOf, type Font } from './model/text'
 import { LabelEditor } from './ui/LabelEditor'
 import { PaperPicker } from './ui/PaperPicker'
-import { StylePanel } from './ui/StylePanel'
+import { StylePanel, type StylePanelProps } from './ui/StylePanel'
 import { TextEditor } from './ui/TextEditor'
 import { Toolbar } from './ui/Toolbar'
 import { usePaper } from './ui/usePaper'
@@ -227,7 +227,7 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
     (next: Tool) => dispatch({ type: 'chooseTool', tool: next, id: commitId(), measurer }),
     [commitId],
   )
-  // Keys 1–6 choose a tool exactly as its toolbar button does (R117).
+  // Keys 1–7 choose a tool exactly as its toolbar button does (R117).
   useToolKeys(state, chooseTool, focused)
   const pickStyle = useCallback(
     (style: Partial<Style>) => dispatch({ type: 'pickStyle', style, id: commitId(), measurer }),
@@ -249,19 +249,19 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
     () => dispatch({ type: 'redo', commit: editIsOpen ? { id: crypto.randomUUID(), measurer } : undefined }),
     [editIsOpen],
   )
-  // The Selection's values, or the Current style with nothing selected.
-  const panelStyle = useMemo(() => selectionStyle(shapes, selectedIds) ?? currentStyle, [shapes, selectedIds, currentStyle])
-  // The selected lines' heads, hidden for a Selection without a line, or the Current arrowheads (R92).
-  // Undefined (hidden) is not null, so no `??` here.
-  const panelArrowheads = useMemo(() => {
-    const shown = selectionArrowheads(shapes, selectedIds)
-    return shown === null ? currentArrowheads : shown
-  }, [shapes, selectedIds, currentArrowheads])
-  // The selected rectangles' corners, hidden for a Selection without a rectangle, or the Current corners (R132).
-  const panelCorners = useMemo(() => {
-    const shown = selectionCorners(shapes, selectedIds)
-    return shown === null ? currentCorners : shown
-  }, [shapes, selectedIds, currentCorners])
+  // The Selection's values: its shapes' style, the selected lines' heads (R92) and rectangles'
+  // corners (R132), each hidden when no selected shape has it; with nothing selected, what the
+  // Tool shows (R186). Undefined (hidden) is not null (nothing selected), so no `??` for the groups.
+  const panel = useMemo((): Pick<StylePanelProps, 'style' | 'arrowheads' | 'corners'> => {
+    const empty = toolPanel(tool, currentStyle, currentArrowheads, currentCorners)
+    const arrowheads = selectionArrowheads(shapes, selectedIds)
+    const corners = selectionCorners(shapes, selectedIds)
+    return {
+      style: selectionStyle(shapes, selectedIds) ?? empty.style,
+      arrowheads: arrowheads === null ? empty.arrowheads : arrowheads,
+      corners: corners === null ? empty.corners : corners,
+    }
+  }, [tool, shapes, selectedIds, currentStyle, currentArrowheads, currentCorners])
   // The drawing changes only at a commit, never while typing.
   const commitText = useCallback(() => dispatch({ type: 'commitText', id: crypto.randomUUID(), measurer }), [])
   const editText = useCallback((text: string) => dispatch({ type: 'editText', text }), [])
@@ -295,7 +295,7 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
   // Where the Label editor sits and how it wraps, as the finished Label will paint: fitted in a box,
   // or centred on a line's midpoint, unwrapped.
   const labelLayout =
-    !labelEdit || !labelled || labelled.type === 'text'
+    !labelEdit || !labelled || !isLabelled(labelled)
       ? null
       : {
           layout:
@@ -366,12 +366,12 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
       </div>
       <div className="absolute left-2 top-16">
         <StylePanel
-          style={panelStyle}
+          style={panel.style}
           onPick={pickStyle}
           sizeCaption={selectsOnlyLabelled(shapes, selectedIds) ? 'Label size' : 'Text size'}
-          arrowheads={panelArrowheads}
+          arrowheads={panel.arrowheads}
           onPickArrowheads={pickArrowheads}
-          corners={panelCorners}
+          corners={panel.corners}
           onPickCorners={pickCorners}
           backdrop={look}
         />

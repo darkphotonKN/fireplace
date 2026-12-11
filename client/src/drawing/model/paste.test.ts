@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BoxShape, LineShape, Shape, TextShape } from './shape'
+import type { BoxShape, LineShape, PenShape, Shape, TextShape } from './shape'
 import { copiedShapes, PASTE_STEP, placeCopies } from './paste'
 
 const box: BoxShape = { id: 'b', type: 'ellipse', x: 10, y: 20, width: 30, height: 40, stroke: '#e03131', fill: '#ffc9c9', strokeWidth: 4, fontSize: 24 }
@@ -54,6 +54,12 @@ describe('placeCopies', () => {
       // The measured box is kept, never re-measured.
       { ...text, id: 'n4', x: 132, y: 232 },
     ])
+  })
+
+  it('should copy a Pen stroke with its points moved by the offset, its colour and width, and the new id (FS-KP5R3 R192)', () => {
+    const scribble: PenShape = { id: 'p', type: 'pen', points: [0, 0, 10.5, -3, 20, 4.2], stroke: '#1971c2', strokeWidth: 4 }
+
+    expect(placeCopies([scribble], ['n'], PASTE_STEP)).toEqual([{ ...scribble, id: 'n', points: [16, 16, 26.5, 13, 36, 20.2] }])
   })
 
   it('should never change its inputs', () => {

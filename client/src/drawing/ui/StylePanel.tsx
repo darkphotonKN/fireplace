@@ -18,8 +18,8 @@ export interface StylePanelProps {
   /** Reports the one property a click picked. */
   onPick: (style: Partial<Style>) => void
   /**
-   * The font-size group's caption: "Label size" when the Selection is only rectangles, ellipses and
-   * lines, whose size is their Label's; "Text size" otherwise, the default.
+   * The font-size group's caption: "Label size" when every selected shape with a size is a
+   * rectangle, ellipse or line, whose size is its Label's; "Text size" otherwise, the default.
    */
   sizeCaption?: 'Label size' | 'Text size'
   /**

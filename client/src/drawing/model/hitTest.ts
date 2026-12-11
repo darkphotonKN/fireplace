@@ -3,6 +3,7 @@ import { trimmedPiece } from './bind'
 import { distanceToCurve, distanceToPiece } from './curve'
 import type { Box, Point } from './geometry'
 import { layoutLineLabel } from './label'
+import { distanceToStroke } from './pen'
 import type { BoxShape, Drawing, LineShape, Shape, TextShape } from './shape'
 import type { TextMeasurer } from './text'
 
@@ -15,7 +16,9 @@ export const LINE_HIT_TOLERANCE = 6
  * no tolerance, and never when zero-width or zero-height. A line is hit near its stroke, within
  * LINE_HIT_TOLERANCE screen px at `zoom` (FS-KP5R3 R85) or half its stroke width, whichever is
  * more, and, given the `measurer` its Label is laid out with, anywhere in its label box. A line with
- * a bound end is measured to its painted piece (R174), so a press inside the box hits the box.
+ * a bound end is measured to its painted piece (R174), so a press inside the box hits the box. A Pen
+ * stroke is hit within half its stroke width plus LINE_HIT_TOLERANCE screen px of the polyline
+ * through its points, a dot of its point (R191).
  */
 export function hitTest(shapes: Drawing, point: Point, measurer?: TextMeasurer, zoom = 1): string | null {
   for (let i = shapes.length - 1; i >= 0; i--) {
@@ -30,6 +33,8 @@ function contains(shape: Shape, point: Point, measurer: TextMeasurer | undefined
       return lineContains(shape, point, zoom, shapes) || (measurer !== undefined && lineLabelContains(shape, point, measurer))
     case 'text':
       return textContains(shape, point)
+    case 'pen':
+      return distanceToStroke(point, shape.points) <= shape.strokeWidth / 2 + LINE_HIT_TOLERANCE / zoom
     default:
       return boxContains(shape, point)
   }

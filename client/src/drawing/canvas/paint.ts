@@ -6,7 +6,7 @@ import type { Box, Point } from '../model/geometry'
 import { HANDLE_SIZE } from '../model/resize'
 import { finishedLabel, layoutBoxLabel, layoutLineLabel, type BoxLabelLayout } from '../model/label'
 import type { Segment } from '../model/bounds'
-import type { ArrowFlags, BoxShape, BoxType, Drawing, LineShape, ShapePreview, TextShape } from '../model/shape'
+import type { ArrowFlags, BoxShape, BoxType, Drawing, LineShape, PenShape, ShapePreview, TextShape } from '../model/shape'
 import type { Style } from '../model/style'
 import { fontOf, textFont, textLineHeight, textLines, type Font, type FontFamilies, type TextMeasurer } from '../model/text'
 import type { Size } from './canvasSize'
@@ -174,6 +174,7 @@ export function paintScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
       paintLabelledLine(ctx, shape, scene.shapes, scene.measurer, families, look, typed)
     }
     else if (shape.type === 'text') paintText(ctx, shape, families, look)
+    else if (shape.type === 'pen') paintPen(ctx, shape.points, shape, look)
     else {
       paintShape(ctx, shape.type, shape, shape, look)
       paintBoxLabel(ctx, shape, scene.measurer, families, look)
@@ -223,9 +224,13 @@ function paintSnapOutline(ctx: CanvasRenderingContext2D, box: BoxShape, accent: 
   ctx.stroke()
 }
 
-/** The preview, a line trimmed at the boxes in `shapes` its ends are bound to (R171, R173). */
+/**
+ * The preview, a line trimmed at the boxes in `shapes` its ends are bound to (R171, R173), a Pen
+ * stroke as it will paint (R189).
+ */
 function paintPreview(ctx: CanvasRenderingContext2D, { shape, style }: StyledPreview, shapes: Drawing, backdrop: Backdrop): void {
   if (shape.type === 'line') paintLine(ctx, shape, style, backdrop, trimmedPiece(shape, shapes))
+  else if (shape.type === 'pen') paintPen(ctx, shape.points, style, backdrop)
   // A rectangle's draft paints with the corners it will be drawn with (FS-KP5R3 R133).
   else paintShape(ctx, shape.type, { ...shape.box, corners: shape.corners }, style, backdrop)
 }
@@ -313,6 +318,54 @@ function paintLine(
       ctx.fill()
     }
   })
+}
+
+/**
+ * A Pen stroke (FS-KP5R3 R189): one smooth path from its first point, a quadratic curve through each
+ * inner point joined at the midpoints between points, ending on its last; two points a straight
+ * segment; one point a filled round dot its width across. Round caps and joins at a fixed width,
+ * in the painted ink on its halo when too dark (R137, R8), as a line's stroke. The caps and joins
+ * are restored after, so no other shape takes them.
+ */
+function paintPen(
+  ctx: CanvasRenderingContext2D,
+  points: readonly number[],
+  { stroke, strokeWidth }: Readonly<Pick<PenShape, 'stroke' | 'strokeWidth'>>,
+  backdrop: Backdrop,
+): void {
+  ctx.save()
+  if (points.length === 2) {
+    const { colour, halo } = paintedInk(stroke, backdrop)
+    ctx.fillStyle = colour
+    withHalo(ctx, halo, () => {
+      ctx.beginPath()
+      ctx.arc(points[0], points[1], strokeWidth / 2, 0, 2 * Math.PI)
+      ctx.fill()
+    })
+  } else {
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    strokeInk(ctx, stroke, strokeWidth, backdrop, () => {
+      tracePen(ctx, points)
+      ctx.stroke()
+    })
+  }
+  ctx.restore()
+}
+
+/** The smoothed path through two or more points (see `paintPen`). */
+function tracePen(ctx: CanvasRenderingContext2D, points: readonly number[]): void {
+  const count = points.length / 2
+  const x = (i: number) => points[2 * i]
+  const y = (i: number) => points[2 * i + 1]
+  ctx.beginPath()
+  ctx.moveTo(x(0), y(0))
+  if (count === 2) {
+    ctx.lineTo(x(1), y(1))
+    return
+  }
+  for (let i = 1; i < count - 2; i++) ctx.quadraticCurveTo(x(i), y(i), (x(i) + x(i + 1)) / 2, (y(i) + y(i + 1)) / 2)
+  ctx.quadraticCurveTo(x(count - 2), y(count - 2), x(count - 1), y(count - 1))
 }
 
 /** What a line paints: a bent shaft, or a straight one, and its heads. */

@@ -38,6 +38,14 @@ describe('moveShape', () => {
   })
 })
 
+describe('moveShapes on a Pen stroke (FS-KP5R3 R190)', () => {
+  it('should move every point by the displacement, rounded to 0.1, keeping its style', () => {
+    const stroke: Shape = { id: 'p', type: 'pen', points: [0, 0, 10.5, -3, 20, 4.2], stroke: DEFAULT_STYLE.stroke, strokeWidth: 2 }
+
+    expect(moveShape(stroke, { x: 0, y: 0 }, { x: 1.04, y: -2.36 })).toEqual({ ...stroke, points: [1, -2.4, 11.5, -5.4, 21, 1.8] })
+  })
+})
+
 describe('moveShape lines', () => {
   const start: LineShape = {
     id: 'l',

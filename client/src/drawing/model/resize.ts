@@ -1,9 +1,10 @@
 import { snappedLineEnd, trimmedPiece } from './bind'
-import { isZeroLength } from './bounds'
+import { isZeroLength, shapeBounds } from './bounds'
 import { curveMiddle, lineNormal } from './curve'
 import { MIN_SHAPE_SIZE, type Point } from './geometry'
 import { selectionBox } from './selection'
-import type { BoxShape, Drawing, LineShape, Shape } from './shape'
+import { roundPenCoord, scaleStroke } from './pen'
+import type { BoxShape, Drawing, LineShape, PenShape, Shape } from './shape'
 
 /**
  * Resizing a box, dragging a line's ends and bending a line by their handles. Pure: the editor holds
@@ -52,12 +53,17 @@ const BOX_HANDLES: readonly { handle: BoxHandle; fx: number; fy: number }[] = [
   { handle: 'sw', fx: 0, fy: 1 },
 ]
 
+/** A Pen stroke's handles: the box handles' four corners (FS-KP5R3 R193). */
+const CORNER_NAMES: ReadonlySet<BoxHandle> = new Set(['nw', 'ne', 'se', 'sw'])
+const CORNER_HANDLES = BOX_HANDLES.filter(({ handle }) => CORNER_NAMES.has(handle))
+
 /**
  * The handles `shape` shows when it is the lone Selection: a box's eight on its selection
- * highlight box; a line's bend handle on its curve's middle, unless it has zero length (R99), then
- * one on each endpoint (bend, start, end, so an end wins where they overlap on a short line, and
- * the end where both ends meet); a text's none. A line with a bound end in `shapes` has its end
- * handles on its painted ends, its bend handle still on the stored curve's middle (R174).
+ * highlight box, a Pen stroke's four corners there (R193); a line's bend handle on its curve's
+ * middle, unless it has zero length (R99), then one on each endpoint (bend, start, end, so an end
+ * wins where they overlap on a short line, and the end where both ends meet); a text's none. A line
+ * with a bound end in `shapes` has its end handles on its painted ends, its bend handle still on the
+ * stored curve's middle (R174).
  */
 export function shapeHandles(shape: Shape, shapes: Drawing): HandlePoint[] {
   if (shape.type === 'text') return []
@@ -69,9 +75,9 @@ export function shapeHandles(shape: Shape, shapes: Drawing): HandlePoint[] {
     ]
     return isZeroLength(shape) ? ends : [{ handle: 'bend', ...curveMiddle(shape) }, ...ends]
   }
-  // A box's highlight is its stored box, whatever else the drawing holds.
+  // A box's highlight is its stored box, a stroke's its points' box, whatever else the drawing holds.
   const { x, y, width, height } = selectionBox(shape, [])
-  return BOX_HANDLES.map(({ handle, fx, fy }) => ({ handle, x: x + fx * width, y: y + fy * height }))
+  return (shape.type === 'pen' ? CORNER_HANDLES : BOX_HANDLES).map(({ handle, fx, fy }) => ({ handle, x: x + fx * width, y: y + fy * height }))
 }
 
 /** Where `line`'s ends are painted (R173): its painted piece's ends when cut, else its stored ends. */
@@ -144,8 +150,8 @@ export interface Reshaped {
 /**
  * The grabbed shape reshaped by dragging its handle to `pointer`, however far (FS-KP5R3 R77): the
  * part the handle controls moves by the pointer's displacement from the press, so the grab never
- * jumps, and the rest stays. `shift` squares a box corner or snaps a line end to 45°; a bend ignores
- * it. `zoom` is the view's, for the bend's snap and a line end's bind reach in screen px. `shapes` is
+ * jumps, and the rest stays. `shift` squares a box corner, keeps a Pen stroke's proportions or snaps
+ * a line end to 45°; a bend ignores it. `zoom` is the view's, for the bend's snap and a line end's bind reach in screen px. `shapes` is
  * the drawing a line end binds to (R172). Only geometry and a dragged end's bind change; with nothing
  * changed the shape is the grabbed one itself.
  */
@@ -155,6 +161,7 @@ export function reshape({ start, handle, press, from }: Grab, pointer: Point, sh
   if (start.type === 'line' && handle === 'bend') return { shape: bendBy(start, dx, dy, zoom) }
   if (start.type === 'line') return dragEnd(start, handle as 'start' | 'end', from, dx, dy, shift, zoom, shapes)
   if (start.type === 'text') return { shape: start }
+  if (start.type === 'pen') return { shape: resizeStroke(start, handle as BoxHandle, dx, dy, shift) }
   return { shape: resizeBox(start, handle as BoxHandle, dx, dy, shift) }
 }
 
@@ -217,39 +224,29 @@ function sides(handle: BoxHandle): { sx: Side; sy: Side } {
 }
 
 /**
- * One axis of a resize: from the fixed edge `fixed` to the moving one `moving`, the span flipped
- * when it crosses and never under MIN_SHAPE_SIZE, stopping on the pointer's side, or the
- * handle's own (`side`) when exactly on the fixed edge. Returns the signed span.
+ * One axis of a resize by a handle on `side` of a span from `start`, `extent` across, dragged by `d`:
+ * the fixed edge and the signed span from it to the moving edge, flipped when it crosses and never
+ * under `min` (MIN_SHAPE_SIZE unless given), stopping on the pointer's side, or the handle's own
+ * when exactly on the fixed edge. `side` is not 0: the handle controls this axis.
  */
-function span(fixed: number, moving: number, side: Side): number {
-  const signed = moving - fixed
-  if (Math.abs(signed) >= MIN_SHAPE_SIZE) return signed
-  return (signed === 0 ? side : Math.sign(signed)) * MIN_SHAPE_SIZE
+function axisDrag(start: number, extent: number, side: Side, d: number, min = MIN_SHAPE_SIZE): { fixed: number; signed: number } {
+  const fixed = side > 0 ? start : start + extent
+  const signed = (side > 0 ? start + extent : start) + d - fixed
+  if (Math.abs(signed) >= min) return { fixed, signed }
+  return { fixed, signed: (signed === 0 ? side : Math.sign(signed)) * min }
 }
 
 function resizeBox(box: BoxShape, handle: BoxHandle, dx: number, dy: number, shift: boolean): BoxShape {
   const { sx, sy } = sides(handle)
   const left = box.x
   const top = box.y
-  const right = box.x + box.width
-  const bottom = box.y + box.height
   // The fixed edge on each axis the handle controls; an axis it doesn't control keeps its box.
   let x0 = left
   let w = box.width
-  if (sx !== 0) {
-    const fixed = sx > 0 ? left : right
-    const moving = (sx > 0 ? right : left) + dx
-    x0 = fixed
-    w = span(fixed, moving, sx)
-  }
+  if (sx !== 0) ({ fixed: x0, signed: w } = axisDrag(left, box.width, sx, dx))
   let y0 = top
   let h = box.height
-  if (sy !== 0) {
-    const fixed = sy > 0 ? top : bottom
-    const moving = (sy > 0 ? bottom : top) + dy
-    y0 = fixed
-    h = span(fixed, moving, sy)
-  }
+  if (sy !== 0) ({ fixed: y0, signed: h } = axisDrag(top, box.height, sy, dy))
   // Shift on a corner: a square of the larger span, grown from the fixed corner towards the pointer.
   if (shift && sx !== 0 && sy !== 0) {
     const side = Math.max(Math.abs(w), Math.abs(h))
@@ -264,4 +261,44 @@ function resizeBox(box: BoxShape, handle: BoxHandle, dx: number, dy: number, shi
   }
   if (next.x === box.x && next.y === box.y && next.width === box.width && next.height === box.height) return box
   return { ...box, ...next }
+}
+
+/**
+ * The stroke with its points' box resized by a corner handle as `resizeBox` resizes a box, every
+ * point mapped linearly from the old box to the new, its width kept (R193). Shift keeps its
+ * proportions: the larger scale on both axes, taken only from an axis at least MIN_SHAPE_SIZE
+ * across (both, when neither is), so a nearly flat stroke can't blow up from its thin axis. An axis
+ * on which the points have no extent isn't scaled, so a dot never changes. No displacement, or no
+ * point moved once rounded to the 0.1 px grid every write keeps (R190), gives back the stroke itself.
+ */
+function resizeStroke(pen: PenShape, handle: BoxHandle, dx: number, dy: number, shift: boolean): PenShape {
+  if (dx === 0 && dy === 0) return pen
+  const { sx, sy } = sides(handle)
+  const { x, y, width, height } = shapeBounds(pen)
+  const ax = strokeAxis(x, width, sx, dx)
+  const ay = strokeAxis(y, height, sy, dy)
+  if (shift && ax.scaled && ay.scaled) {
+    const wide = [ax, ay].filter((axis) => axis.extent >= MIN_SHAPE_SIZE)
+    // Neither axis wide enough to lead: the wider one does, never the thin one (R193).
+    const lead = wide.length > 0 ? wide : [ax.extent >= ay.extent ? ax : ay]
+    // The shared scale never takes either axis under its own floor (R193): a thin axis isn't flattened.
+    const floor = Math.max(...[ax, ay].map((axis) => Math.min(MIN_SHAPE_SIZE, axis.extent) / axis.extent))
+    const k = Math.max(floor, ...lead.map((axis) => Math.abs(axis.k)))
+    ax.k = Math.sign(ax.k) * k
+    ay.k = Math.sign(ay.k) * k
+  }
+  const points = scaleStroke(pen.points, { x: ax.fixed, y: ay.fixed }, ax.k, ay.k)
+  return points.every((n, i) => n === roundPenCoord(pen.points[i])) ? pen : { ...pen, points }
+}
+
+/**
+ * One axis of a stroke's resize: the fixed edge, the points' extent and the scale from the old span
+ * to the new one, as `axisDrag` sizes it, never under the smaller of MIN_SHAPE_SIZE and that extent,
+ * so a nearly flat stroke doesn't jump taller at the first drag (R193). Unscaled, 1, when the handle
+ * doesn't control the axis or the points have no extent on it.
+ */
+function strokeAxis(start: number, extent: number, side: Side, d: number): { fixed: number; extent: number; k: number; scaled: boolean } {
+  if (side === 0 || extent === 0) return { fixed: start, extent, k: 1, scaled: false }
+  const { fixed, signed } = axisDrag(start, extent, side, d, Math.min(MIN_SHAPE_SIZE, extent))
+  return { fixed, extent, k: signed / (side * extent), scaled: true }
 }

@@ -1,7 +1,7 @@
 import { boundBox, withBinds } from '../model/bind'
-import type { BoxShape, BoxType, Drawing, LineShape, Shape, TextShape } from '../model/shape'
+import type { BoxShape, BoxType, Drawing, LineShape, PenShape, Shape, TextShape } from '../model/shape'
 import { isCorners, withCorners } from '../model/corners'
-import { capLabel } from '../model/label'
+import { capLabel, isLabelled } from '../model/label'
 import { isFont, withFont } from '../model/text'
 
 /**
@@ -60,7 +60,15 @@ function textFields({ id, type, x, y, text, fontSize, width, height, stroke }: T
   return { id, type, x, y, text, fontSize, width, height, stroke }
 }
 
-function typeFields(shape: Shape): Shape {
+/**
+ * Only a Pen stroke's fields are written, in this order (FS-KP5R3 R190): no font, Label or bind,
+ * whatever else it carries. Its points as they are; every edit that writes them rounds them.
+ */
+function penFields({ id, type, points, stroke, strokeWidth }: PenShape): PenShape {
+  return { id, type, points, stroke, strokeWidth }
+}
+
+function typeFields(shape: Exclude<Shape, PenShape>): Shape {
   switch (shape.type) {
     case 'line':
       return lineFields(shape)
@@ -73,9 +81,11 @@ function typeFields(shape: Shape): Shape {
 
 /**
  * A shape's type fields, then its `font` last, only when it is Fireplace or Hand: Plain is written as
- * no key, so a Plain-only drawing saves the same string as before fonts (FS-KP5R3 R105).
+ * no key, so a Plain-only drawing saves the same string as before fonts (FS-KP5R3 R105). A Pen
+ * stroke has no font.
  */
 function elementFields(shape: Shape): Shape {
+  if (shape.type === 'pen') return penFields(shape)
   return withFont(typeFields(shape), shape.font)
 }
 
@@ -147,6 +157,23 @@ function isValidLine(fields: Record<string, unknown>): boolean {
   )
 }
 
+/**
+ * A non-empty string id, an array of finite numbers of even length and at least 2 (one point, a
+ * dot), a colour stroke and a stroke width that is any finite number > 0 (R190).
+ */
+function isValidPen(fields: Record<string, unknown>): boolean {
+  const { id, points, stroke, strokeWidth } = fields
+  return (
+    isNonEmptyString(id) &&
+    Array.isArray(points) &&
+    points.length >= 2 &&
+    points.length % 2 === 0 &&
+    points.every(isFiniteNumber) &&
+    isColour(stroke) &&
+    isPositiveFinite(strokeWidth)
+  )
+}
+
 /** A line's `bend`, when present, is a finite number; 0 is valid and reads straight (R97). */
 function hasValidBend(fields: Record<string, unknown>): boolean {
   return !('bend' in fields) || isFiniteNumber(fields.bend)
@@ -184,6 +211,8 @@ function isValidShapeFields(value: unknown): value is Shape {
       return isValidLine(fields) && hasValidBend(fields) && hasValidBinds(fields)
     case 'text':
       return isValidText(fields)
+    case 'pen':
+      return isValidPen(fields)
     default:
       return isValidStyledBox(fields)
   }
@@ -214,9 +243,14 @@ function hasValidCorners(fields: Record<string, unknown>): boolean {
   return fields.type !== 'rectangle' || !('corners' in fields) || isCorners(fields.corners)
 }
 
-/** The v3 rules: the per-type rules, plus font size and label on every rectangle, ellipse and line, a valid font and valid corners. */
+/**
+ * The v3 rules: the per-type rules, plus font size and label on every rectangle, ellipse and line, a
+ * valid font and valid corners. A Pen stroke has only its own rules: any other key on it is ignored,
+ * not validated (R190).
+ */
 function isValidElement(value: unknown): value is Shape {
   if (!isValidShapeFields(value)) return false
+  if (value.type === 'pen') return true
   const fields = value as unknown as Record<string, unknown>
   return (value.type === 'text' || hasValidSizeAndLabel(fields)) && hasValidFont(fields) && hasValidCorners(fields)
 }
@@ -232,7 +266,7 @@ function hasUniqueIds(shapes: readonly { id: unknown }[]): boolean {
  */
 function readShapes(shapes: unknown[]): Drawing | null {
   if (!shapes.every(isValidElement) || !hasUniqueIds(shapes)) return null
-  const drawing = shapes.map((shape) => elementFields(shape.type !== 'text' && shape.label !== undefined ? { ...shape, label: capLabel(shape.label) } : shape))
+  const drawing = shapes.map((shape) => elementFields(isLabelled(shape) && shape.label !== undefined ? { ...shape, label: capLabel(shape.label) } : shape))
   return drawing.map((shape) => (shape.type === 'line' ? withLiveBinds(shape, drawing) : shape))
 }
 

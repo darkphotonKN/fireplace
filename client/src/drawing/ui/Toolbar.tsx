@@ -1,4 +1,4 @@
-import { Circle, Minus, MousePointer2, MoveRight, Redo2, Square, Type, Undo2, type LucideIcon } from 'lucide-react'
+import { Circle, Minus, MousePointer2, MoveRight, Pencil, Redo2, Square, Type, Undo2, type LucideIcon } from 'lucide-react'
 import type { ButtonHTMLAttributes } from 'react'
 import type { Tool } from '../editor/editorState'
 import { TOOL_ORDER, toolKey } from '../input/toolKeys'
@@ -21,9 +21,10 @@ const TOOL_FACES: Record<Tool, { label: string; Icon: LucideIcon }> = {
   line: { label: 'Line', Icon: Minus },
   arrow: { label: 'Arrow', Icon: MoveRight },
   text: { label: 'Text', Icon: Type },
+  pen: { label: 'Pen', Icon: Pencil },
 }
 
-/** The Tools in the order their keys 1–6 follow, so a button and its number never drift apart. */
+/** The Tools in the order their keys 1–7 follow, so a button and its number never drift apart. */
 const TOOLS = TOOL_ORDER.map((tool) => ({ tool, shortcut: toolKey(tool), ...TOOL_FACES[tool] }))
 
 /** A toolbar button's look; the zoom control's buttons share it (R82). */
@@ -57,19 +58,21 @@ function ToolButton({
 /**
  * Tool picker, the "Tools" toolbar; the active tool is marked with aria-pressed. Then Undo and
  * Redo in their own "History" group: actions rather than Tools, so they carry no aria-pressed and no
- * number. One bar, icons only, narrow enough for a 375px screen. Keys 1–6 choose the Tools too
+ * number. One bar, icons only, narrow enough for a 375px screen: nine 36px buttons sit 1px apart
+ * within their groups, 354px in all against the 359px the editor leaves it (FS-KP5R3 R184), so the
+ * spacing tightens before a button ever shrinks. Keys 1–7 choose the Tools too
  * (`input/useToolKeys`); each button shows its number.
  */
 export function Toolbar({ tool, onChoose, canUndo, canRedo, onUndo, onRedo }: ToolbarProps) {
   return (
     <div className="flex items-center gap-1 rounded-tile border border-border bg-card/95 p-1 shadow-tile backdrop-blur-sm">
-      <div className="flex items-center gap-0.5" role="toolbar" aria-label="Tools">
+      <div className="flex items-center gap-px" role="toolbar" aria-label="Tools">
         {TOOLS.map(({ tool: t, label, Icon, shortcut }) => (
           <ToolButton key={t} label={label} Icon={Icon} shortcut={shortcut} aria-pressed={t === tool} onClick={() => onChoose(t)} />
         ))}
       </div>
       <span className="mx-0.5 h-6 w-px bg-border" aria-hidden="true" />
-      <div className="flex items-center gap-0.5" role="group" aria-label="History">
+      <div className="flex items-center gap-px" role="group" aria-label="History">
         <ToolButton label="Undo" Icon={Undo2} disabled={!canUndo} onClick={onUndo} />
         <ToolButton label="Redo" Icon={Redo2} disabled={!canRedo} onClick={onRedo} />
       </div>

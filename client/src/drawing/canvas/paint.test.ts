@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { NO_ARROWS, type BoxShape, type LineShape, type Shape, type TextShape } from '../model/shape'
+import { NO_ARROWS, type BoxShape, type LineShape, type PenShape, type Shape, type TextShape } from '../model/shape'
 import { PLAIN_FAMILIES, textFont as faceFont, type FontFamilies } from '../model/text'
 import { applyView, paintGrid, paintGround, paintScene as paintSceneIn, type Scene } from './paint'
 import { toScreen, type View } from './view'
@@ -102,6 +102,10 @@ function recordingContext(fontBox?: { ascent: number; descent: number }, scale =
       return { width: text.length, fontBoundingBoxAscent: fontBox?.ascent, fontBoundingBoxDescent: fontBox?.descent }
     },
     lineJoin: 'miter',
+    lineCap: 'butt',
+    arc(x: number, y: number, radius: number, start: number, end: number) {
+      calls.push(['arc', x, y, radius, start, end])
+    },
     strokeText(text: string, x: number, y: number) {
       calls.push(['strokeText', text, x, y])
     },
@@ -501,6 +505,90 @@ describe('paintScene', () => {
       paintScene(ctx, { measurer, look, shapes: [], preview: { shape: { type: 'line', x1: 3, y1: 3, x2: 3, y2: 3, ...NO_ARROWS }, style: INK_2PX }, selection: [] })
 
       expect(calls).toEqual([])
+    })
+  })
+
+  describe('Pen strokes (FS-KP5R3 R189)', () => {
+    const pen = (points: number[], style: Partial<PenShape> = {}): PenShape => ({ id: 'p', type: 'pen', points, stroke: '#e03131', strokeWidth: 3, ...style })
+    /** Records the cap and join in force at each stroke and fill, alongside the calls. */
+    function capsContext() {
+      const recorded = recordingContext()
+      const ctx = recorded.ctx as unknown as { lineCap: string; lineJoin: string; stroke: () => void; fill: () => void }
+      const caps: string[] = []
+      for (const name of ['stroke', 'fill'] as const) {
+        const paint = ctx[name].bind(ctx)
+        ctx[name] = () => {
+          caps.push(`${name} ${ctx.lineCap} ${ctx.lineJoin}`)
+          paint()
+        }
+      }
+      return { ...recorded, caps }
+    }
+
+    it('should stroke one smooth path, curving through each inner point to the midpoints, round-capped and joined, at its width', () => {
+      const { ctx, calls, caps } = capsContext()
+
+      paintScene(ctx, { measurer, look, shapes: [pen([0, 0, 10, 0, 20, 10, 30, 10])], preview: null, selection: [] })
+
+      expect(calls).toEqual([
+        ['save'],
+        ['beginPath'],
+        ['moveTo', 0, 0],
+        ['quadraticCurveTo', 10, 0, 15, 5],
+        ['quadraticCurveTo', 20, 10, 30, 10],
+        ['stroke', 3, '#e03131'],
+        ['restore'],
+      ])
+      // Saved and restored around it, so the round caps never reach the next shape's paint.
+      expect(caps).toEqual(['stroke round round'])
+    })
+
+    it('should stroke two points as a straight segment', () => {
+      const { ctx, calls } = recordingContext()
+
+      paintScene(ctx, { measurer, look, shapes: [pen([5, 6, 25, 16])], preview: null, selection: [] })
+
+      expect(calls).toEqual([['save'], ['beginPath'], ['moveTo', 5, 6], ['lineTo', 25, 16], ['stroke', 3, '#e03131'], ['restore']])
+    })
+
+    it('should fill a one-point dot as a circle the stroke width across, in the stroke colour', () => {
+      const { ctx, calls } = recordingContext()
+
+      paintScene(ctx, { measurer, look, shapes: [pen([7, 8], { strokeWidth: 4 })], preview: null, selection: [] })
+
+      expect(calls).toEqual([['save'], ['beginPath'], ['arc', 7, 8, 2, 0, 2 * Math.PI], ['fill', '#e03131'], ['restore']])
+    })
+
+    it('should paint the preview the same way, in its own style', () => {
+      const { ctx, calls } = recordingContext()
+
+      paintScene(ctx, { measurer, look, shapes: [], preview: { shape: { type: 'pen', points: [0, 0, 10, 0, 20, 10] }, style: { stroke: '#1971c2', fill: null, strokeWidth: 2 } }, selection: [] })
+
+      expect(calls).toEqual([
+        ['save'],
+        ['beginPath'],
+        ['moveTo', 0, 0],
+        ['quadraticCurveTo', 10, 0, 20, 10],
+        ['stroke', 2, '#1971c2'],
+        ['restore'],
+      ])
+    })
+
+    it('should paint a too-dark stroke and dot on the halo, every pass before the crisp ink', () => {
+      const { ctx, calls } = recordingContext()
+
+      paintScene(ctx, { measurer, look, shapes: [pen([0, 0, 10, 10], { stroke: BLACK, strokeWidth: 2 }), pen([5, 5], { stroke: BLACK, strokeWidth: 2 })], preview: null, selection: [] })
+
+      const inked = calls.filter(([name]) => name === 'stroke' || name === 'fill')
+      expect(inked).toEqual([...haloedThenCrisp(['stroke', 2, BLACK]), ...haloedThenCrisp(['fill', BLACK])])
+    })
+
+    it('should paint the ink on the dark paper in its painted ink, off-white', () => {
+      const { ctx, calls } = recordingContext()
+
+      paintScene(ctx, { measurer, look: DARK_FALLBACK_LOOK, shapes: [pen([0, 0, 10, 10], { stroke: BLACK })], preview: null, selection: [] })
+
+      expect(calls.filter(([name]) => name === 'stroke')).toEqual([['stroke', 3, DARK_FALLBACK_LOOK.inkPainted]])
     })
   })
 

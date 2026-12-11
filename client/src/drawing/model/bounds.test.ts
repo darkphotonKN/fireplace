@@ -51,6 +51,16 @@ describe('lineBounds', () => {
 describe('shapeBounds', () => {
   const cases: { name: string; shape: Shape; want: Box }[] = [
     {
+      name: "a Pen stroke is its points' box, without its width (FS-KP5R3 R189)",
+      shape: { id: 'p', type: 'pen', points: [10, 40, -5, 20, 30, 25], stroke: DEFAULT_STYLE.stroke, strokeWidth: 4 },
+      want: { x: -5, y: 20, width: 35, height: 20 },
+    },
+    {
+      name: 'a Pen dot is its point, zero-sized',
+      shape: { id: 'p', type: 'pen', points: [7, 8], stroke: DEFAULT_STYLE.stroke, strokeWidth: 4 },
+      want: { x: 7, y: 8, width: 0, height: 0 },
+    },
+    {
       name: 'a rectangle is its own box',
       shape: { id: 'r', type: 'rectangle', x: 1, y: 2, width: 3, height: 4, ...DEFAULT_STYLE },
       want: { x: 1, y: 2, width: 3, height: 4 },

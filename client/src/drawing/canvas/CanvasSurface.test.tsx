@@ -564,6 +564,32 @@ describe('CanvasSurface view', () => {
     expect(text.dispatch).toHaveBeenCalledWith({ type: 'textPress', point: { x: 50, y: 150 } })
   })
 
+  describe('Pen (FS-KP5R3 R184, R187)', () => {
+    /** A move to screen (`clientX`, `clientY`) whose browser coalesced these screen positions into it. */
+    const coalescedMove = (clientX: number, clientY: number, positions: { clientX: number; clientY: number }[] | null) => {
+      const event = new PointerEvent('pointermove', { ...primary, buttons: 1, clientX, clientY, bubbles: true })
+      if (positions) Object.defineProperty(event, 'getCoalescedEvents', { value: () => positions })
+      return event
+    }
+
+    it('should show a crosshair', () => {
+      expect(setup('pen').canvas.style.cursor).toBe('crosshair')
+    })
+
+    it("should pass every coalesced position of a move, in order and in drawing space, ending at the move's own", () => {
+      const { canvas, dispatch } = setup('pen')
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+
+      fireEvent(canvas, coalescedMove(320, 240, [{ clientX: 304, clientY: 202 }, { clientX: 310, clientY: 220 }, { clientX: 320, clientY: 240 }]))
+      fireEvent(canvas, coalescedMove(330, 250, null))
+
+      expect(dispatch.mock.calls.slice(1).map(([action]) => action)).toEqual([
+        { type: 'drawMove', point: { x: 60, y: 170 }, points: [{ x: 52, y: 151 }, { x: 55, y: 160 }, { x: 60, y: 170 }], shift: false },
+        { type: 'drawMove', point: { x: 65, y: 175 }, shift: false },
+      ])
+    })
+  })
+
   it.each([
     ['Ctrl', { ctrlKey: true }],
     ['⌘', { metaKey: true }],
@@ -661,7 +687,7 @@ describe('CanvasSurface view', () => {
   const right = { pointerId: 1, button: 2, isPrimary: true, pointerType: 'mouse' }
 
   describe('a right-button drag', () => {
-    it.each(['select', 'rectangle', 'line', 'arrow', 'text'] as const)(
+    it.each(['select', 'rectangle', 'line', 'arrow', 'text', 'pen'] as const)(
       'should pan under %s as a middle drag does, under a grabbing cursor, and dispatch nothing',
       (tool) => {
         const { canvas, dispatch, views, show } = setup(tool)

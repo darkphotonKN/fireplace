@@ -5,9 +5,9 @@ import type { TargetKind } from './deleteKey'
  * The Tools in toolbar order. The toolbar lays its buttons out from this list and a tool's key is
  * its place in it, so the numbers and the buttons can never drift apart (FS-KP5R3 R117).
  */
-export const TOOL_ORDER: readonly Tool[] = ['select', 'rectangle', 'ellipse', 'line', 'arrow', 'text']
+export const TOOL_ORDER: readonly Tool[] = ['select', 'rectangle', 'ellipse', 'line', 'arrow', 'text', 'pen']
 
-/** The digit that chooses `tool`: "1" for Select through "6" for Text. */
+/** The digit that chooses `tool`: "1" for Select through "7" for Pen. */
 export function toolKey(tool: Tool): string {
   return String(TOOL_ORDER.indexOf(tool) + 1)
 }
@@ -30,7 +30,7 @@ export interface ToolKeyInput {
  */
 export type ToolKeyOutcome = 'ignore' | { tool: Tool }
 
-/** Classifies a keydown for the tool keys 1–6 (FS-KP5R3 R117, R118). */
+/** Classifies a keydown for the tool keys 1–7 (FS-KP5R3 R117, R118, R184). */
 export function classifyToolKey(input: ToolKeyInput): ToolKeyOutcome {
   // The typed character, top row or numpad, whatever Shift took to type it.
   const tool = TOOL_ORDER.find((t) => toolKey(t) === input.key)

@@ -1,11 +1,11 @@
 import './test/pointerEvents'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { DrawingEditor } from './DrawingEditor'
 import { cssFontFamily } from './canvas/fonts'
 import { WHEEL_ZOOM_RATE } from './canvas/view'
 import { DEFAULT_CURRENT_STYLE, DEFAULT_STYLE } from './model/style'
-import type { BoxShape, Drawing, LineShape, TextShape } from './model/shape'
+import type { BoxShape, Drawing, LineShape, PenShape, TextShape } from './model/shape'
 import { installFakeCanvasContext, type FakeCanvasContext } from './test/fakeCanvasContext'
 import { installFakeResizeObserver } from './test/fakeResizeObserver'
 
@@ -331,22 +331,22 @@ describe('DrawingEditor', () => {
   describe('number keys for tools', () => {
     const pressed = () => screen.getByRole('toolbar', { name: 'Tools' }).querySelector('[aria-pressed="true"]')!
 
-    it('should choose the tools 1–6 in toolbar order from the canvas or a toolbar button, preventing only those digits', () => {
+    it('should choose the tools 1–7 in toolbar order from the canvas or a toolbar button, preventing only those digits', () => {
       const { canvas } = renderEditor()
       act(() => canvas.focus())
 
-      const chosen = ['1', '2', '3', '4', '5', '6'].map((key) => {
+      const chosen = ['1', '2', '3', '4', '5', '6', '7'].map((key) => {
         const prevented = !fireEvent.keyDown(canvas, { key })
         return [pressed().getAttribute('aria-keyshortcuts'), prevented]
       })
-      expect(chosen).toEqual(['1', '2', '3', '4', '5', '6'].map((key) => [key, true]))
+      expect(chosen).toEqual(['1', '2', '3', '4', '5', '6', '7'].map((key) => [key, true]))
 
-      // From a focused toolbar button too; 7 and ⌘2 are left alone.
+      // From a focused toolbar button too; 8 and ⌘2 are left alone.
       const select = screen.getByRole('button', { name: 'Select' })
       act(() => select.focus())
       fireEvent.keyDown(select, { key: '2' })
       expect(screen.getByRole('button', { name: 'Rectangle' }).getAttribute('aria-pressed')).toBe('true')
-      expect(fireEvent.keyDown(select, { key: '7' })).toBe(true)
+      expect(fireEvent.keyDown(select, { key: '8' })).toBe(true)
       expect(fireEvent.keyDown(select, { key: '3', metaKey: true })).toBe(true)
       expect(screen.getByRole('button', { name: 'Rectangle' }).getAttribute('aria-pressed')).toBe('true')
     })
@@ -384,6 +384,55 @@ describe('DrawingEditor', () => {
 
       expect(last()).toEqual([{ ...straight, bend: 40 }])
     })
+  })
+
+  it('should draw Pen strokes in the Current style, staying on Pen, with only Stroke and Width in the panel (FS-KP5R3 R185, R186)', () => {
+    const { onChange, canvas, last } = renderEditor()
+    const groups = () => within(screen.getByRole('toolbar', { name: 'Style' })).getAllByRole('group').map((group) => group.getAttribute('aria-label'))
+    const pressedIn = (name: string) => screen.getByRole('group', { name }).querySelector('[aria-pressed="true"]')?.getAttribute('aria-label')
+    act(() => canvas.focus())
+    fireEvent.keyDown(canvas, { key: '7' })
+
+    expect(groups()).toEqual(['Stroke', 'Stroke width'])
+    expect(pressedIn('Stroke width')).toBe('Stroke width thin')
+    fireEvent.click(screen.getByRole('button', { name: 'Stroke width thick' }))
+    drag(canvas, [100, 100], [200, 150])
+    drag(canvas, [300, 300], [300, 300])
+
+    expect(onChange).toHaveBeenCalledTimes(2)
+    expect(last()).toEqual([
+      { id: expect.any(String), type: 'pen', points: [100, 100, 200, 150], stroke: DEFAULT_CURRENT_STYLE.stroke, strokeWidth: 4 },
+      { id: expect.any(String), type: 'pen', points: [300, 300], stroke: DEFAULT_CURRENT_STYLE.stroke, strokeWidth: 4 },
+    ])
+    expect(screen.getByRole('button', { name: 'Pen' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Line' }))
+    expect(pressedIn('Stroke width')).toBe('Stroke width thick')
+    expect(groups()).toContain('Arrowheads')
+  })
+
+  it('should select a Pen stroke by a press near its path, scale it by a corner handle, open nothing on a double-click, and delete it (FS-KP5R3 R191–R193)', () => {
+    // Centred on the 800 × 600 canvas, so the editor opens fitted at 100% with (0, 0) top-left (R83).
+    const stroke: PenShape = { id: 'p', type: 'pen', points: [350, 250, 400, 300, 450, 350], stroke: '#2B211C', strokeWidth: 1 }
+    const { onChange, canvas, last } = renderEditor([stroke])
+    act(() => canvas.focus())
+
+    // 4 px off the path selects it; its south-east handle sits on the highlight, 4 px out.
+    fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 404, clientY: 300 })
+    fireEvent.pointerUp(canvas, { ...primary, clientX: 404, clientY: 300 })
+    drag(canvas, [454, 354], [554, 454])
+
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(last()).toEqual([{ ...stroke, points: [350, 250, 450, 350, 550, 450] }])
+    for (let i = 0; i < 2; i++) {
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 450, clientY: 350 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 450, clientY: 350 })
+    }
+    fireEvent.doubleClick(canvas, { button: 0, clientX: 450, clientY: 350 })
+    expect(screen.queryByRole('textbox', { name: 'Text' })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Label' })).toBeNull()
+    expect(onChange).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(canvas, { key: 'Delete' })
+    expect(last()).toEqual([])
   })
 
   it('should paste at the copy plus the offset, unclamped, even past the canvas edge', () => {
@@ -720,6 +769,13 @@ describe('DrawingEditor', () => {
       expect(ctx.transform).toHaveBeenLastCalledWith(1, 0, 0, 1, expect.closeTo(0), expect.closeTo(0))
 
       rerender(<DrawingEditor key="theirs" initial={spread} onChange={() => {}} />)
+
+      expect(ctx.transform).toHaveBeenLastCalledWith(...fittedTransform)
+    })
+
+    it('should fit Pen strokes by their points grown by half their width (FS-KP5R3 R189)', () => {
+      container.resize(1200, 800)
+      renderEditor([{ id: 'p', type: 'pen', points: [-498, 202, 1000, 900, 2498, 2198], stroke: '#2B211C', strokeWidth: 4 }], { readOnly: true })
 
       expect(ctx.transform).toHaveBeenLastCalledWith(...fittedTransform)
     })

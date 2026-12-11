@@ -7,7 +7,7 @@ import { useDocumentKeyDown } from './useDocumentKeyDown'
 export type ToolKeyState = Pick<EditorState, 'draft' | 'move' | 'marquee' | 'resize'>
 
 /**
- * Keys 1–6 choose the Tools in toolbar order through `chooseTool`, the same call a toolbar click
+ * Keys 1–7 choose the Tools in toolbar order through `chooseTool`, the same call a toolbar click
  * makes; never inside a text input, never with Ctrl, ⌘ or Alt, never mid-gesture. Listens only
  * while `enabled` (FS-KP5R3 R3, R117, R118).
  */
