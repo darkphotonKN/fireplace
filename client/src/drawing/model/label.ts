@@ -1,6 +1,7 @@
+import { curveMiddle } from './curve'
 import type { Box } from './geometry'
 import type { BoxShape, LineShape } from './shape'
-import { isBlankText, textLineHeight, textLines, type TextMeasurer } from './text'
+import { fontOf, isBlankText, textLineHeight, textLines, type TextMeasurer } from './text'
 
 /** The smallest size a box Label shrinks to, in px. A tunable. */
 export const MIN_LABEL_SIZE = 12
@@ -11,8 +12,17 @@ export const LABEL_PADDING = 8
 /** Ends the last visible line of a Label cut off at the minimum size. */
 const ELLIPSIS = '…'
 
-/** What a box needs to lay out its Label: its geometry, stroke width and font size. */
-export type LabelledBox = Pick<BoxShape, 'type' | 'x' | 'y' | 'width' | 'height' | 'strokeWidth' | 'fontSize'>
+/** What a box needs to lay out its Label: its geometry, stroke width, font size and font (none is Plain). */
+export type LabelledBox = Pick<BoxShape, 'type' | 'x' | 'y' | 'width' | 'height' | 'strokeWidth' | 'fontSize' | 'font'>
+
+/** One line's width at a size, in the face of the Label being laid out. */
+type LineWidth = (line: string, size: number) => number
+
+/** `measurer` bound to the face of `shape`, so every measure of its Label is in that face (FS-KP5R3 R108). */
+function widthIn(measurer: TextMeasurer, shape: { font?: BoxShape['font'] }): LineWidth {
+  const font = fontOf(shape)
+  return (line, size) => measurer.lineWidth(line, size, font)
+}
 
 /**
  * The most characters a Label may have, counted as Unicode code points. The servers store the
@@ -78,20 +88,21 @@ export function boxLabelArea({ type, x, y, width, height, strokeWidth }: Labelle
 }
 
 /**
- * Lays out `text` as `shape`'s Label, measured by `measurer`: wrapped at spaces, at the
- * shape's font size or the largest whole px below it, down to `MIN_LABEL_SIZE`, at which it fits
- * the label area. Pure, so the painter and the Label editor fit a Label the same way.
+ * Lays out `text` as `shape`'s Label, measured by `measurer` in the shape's face: wrapped at spaces,
+ * at the shape's font size or the largest whole px below it, down to `MIN_LABEL_SIZE`, at which it
+ * fits the label area. Pure, so the painter and the Label editor fit a Label the same way.
  */
 export function layoutBoxLabel(text: string, shape: LabelledBox, measurer: TextMeasurer): BoxLabelLayout {
-  const { area, size, lines } = fitBoxLabel(text, shape, measurer)
-  return place(cutOff(lines, area, size, measurer), area, size, measurer)
+  const width = widthIn(measurer, shape)
+  const { area, size, lines } = fitBoxLabel(text, shape, width)
+  return place(cutOff(lines, area, size, width), area, size, width)
 }
 
 /** Space between a line Label's text and the line, in px, on every side of the text. A tunable. */
 export const LINE_LABEL_GAP = 4
 
-/** What a line needs to lay out its Label: its endpoints and font size. */
-export type LabelledLine = Pick<LineShape, 'x1' | 'y1' | 'x2' | 'y2' | 'fontSize'>
+/** What a line needs to lay out its Label: its endpoints, bend, font size and font (none is Plain). */
+export type LabelledLine = Pick<LineShape, 'x1' | 'y1' | 'x2' | 'y2' | 'bend' | 'fontSize' | 'font'>
 
 /**
  * A line Label as painted: its lines at the line's font size, and its label box, the
@@ -106,19 +117,20 @@ export interface LineLabelLayout {
 }
 
 /**
- * Lays out `text` as `line`'s Label, measured by `measurer`: horizontal at the line's
- * midpoint, at its font size, never wrapped or shrunk, each `\n` line centred on the midpoint and the
- * block centred vertically on it. Pure, so the painter, hit-testing and the Label editor agree.
+ * Lays out `text` as `line`'s Label, measured by `measurer` in the line's face: horizontal at the line's
+ * middle (the curve's middle when bent, FS-KP5R3 R102), at its font size, never wrapped or shrunk,
+ * each `\n` line centred on the middle and the block centred vertically on it. Pure, so the painter,
+ * hit-testing and the Label editor agree.
  */
 export function layoutLineLabel(text: string, line: LabelledLine, measurer: TextMeasurer): LineLabelLayout {
   const { fontSize } = line
+  const measure = widthIn(measurer, line)
   const lineHeight = textLineHeight(fontSize)
-  const midX = (line.x1 + line.x2) / 2
-  const midY = (line.y1 + line.y2) / 2
+  const { x: midX, y: midY } = curveMiddle(line)
   const hardLines = textLines(text)
   const top = midY - (hardLines.length * lineHeight) / 2
   const lines = hardLines.map((hardLine, i) => {
-    const width = measurer.lineWidth(hardLine, fontSize)
+    const width = measure(hardLine, fontSize)
     return { text: hardLine, x: midX - width / 2, y: top + i * lineHeight, width }
   })
   const widest = lines.reduce((max, { width }) => Math.max(max, width), 0)
@@ -150,7 +162,7 @@ const CARET_ROOM = 1
 
 /**
  * The Label editor's layout on `line`: the painted text box `layoutLineLabel` gives `text`,
- * so it is centred on the midpoint at the line's font size, unwrapped, and grows about the midpoint
+ * so it is centred on the line's middle at its font size, unwrapped, and grows about the middle
  * as lines are added; widened by `CARET_ROOM` each side, so the caret fits even with no text.
  */
 export function lineLabelEditorLayout(text: string, line: LabelledLine, measurer: TextMeasurer): LabelEditorLayout {
@@ -172,7 +184,7 @@ export function lineLabelEditorLayout(text: string, line: LabelledLine, measurer
  * label area at that size and scrolls. It never reaches outside the label area.
  */
 export function boxLabelEditorLayout(text: string, shape: LabelledBox, measurer: TextMeasurer): LabelEditorLayout {
-  const { area, size, lines, fitted } = fitBoxLabel(text, shape, measurer)
+  const { area, size, lines, fitted } = fitBoxLabel(text, shape, widthIn(measurer, shape))
   const lineHeight = textLineHeight(size)
   const width = Math.max(0, area.width)
   if (!fitted) return { box: { x: area.x, y: area.y, width, height: Math.max(0, area.height) }, fontSize: size, lineHeight, scroll: true, wrap: true }
@@ -187,7 +199,7 @@ export function boxLabelEditorLayout(text: string, shape: LabelledBox, measurer:
 function fitBoxLabel(
   text: string,
   shape: LabelledBox,
-  measurer: TextMeasurer,
+  measurer: LineWidth,
 ): { area: Box; size: number; lines: string[]; fitted: boolean } {
   const area = boxLabelArea(shape)
   const minSize = Math.min(MIN_LABEL_SIZE, shape.fontSize)
@@ -204,8 +216,8 @@ function fitBoxLabel(
  * With `breakWords`, a word wider than `width` is broken at characters, as many per line as
  * fit and at least one.
  */
-function wrap(text: string, width: number, size: number, measurer: TextMeasurer, breakWords = false): string[] {
-  const fitsWidth = (line: string) => measurer.lineWidth(line, size) <= width
+function wrap(text: string, width: number, size: number, measurer: LineWidth, breakWords = false): string[] {
+  const fitsWidth = (line: string) => measurer(line, size) <= width
   return textLines(text).flatMap((hardLine) => {
     const lines: string[] = []
     let current: string | null = null
@@ -247,9 +259,9 @@ function breakAtCharacters(line: string, fitsWidth: (line: string) => boolean): 
  * trimmed from its end to fit with "…" when any were cut. No lines when not even one line with "…"
  * fits. A line can be wider than the area only when a single character is, so it is cut there too.
  */
-function cutOff(lines: string[], area: Box, size: number, measurer: TextMeasurer): string[] {
+function cutOff(lines: string[], area: Box, size: number, measurer: LineWidth): string[] {
   if (fits(lines, area, size, measurer)) return lines
-  const fitsWidth = (line: string) => measurer.lineWidth(line, size) <= area.width
+  const fitsWidth = (line: string) => measurer(line, size) <= area.width
   const firstTooWide = lines.findIndex((line) => !fitsWidth(line))
   const tallest = Math.floor(area.height / textLineHeight(size))
   const count = Math.min(tallest, firstTooWide === -1 ? lines.length : firstTooWide + 1)
@@ -259,22 +271,22 @@ function cutOff(lines: string[], area: Box, size: number, measurer: TextMeasurer
   return [...lines.slice(0, count - 1), chars.join('').trimEnd() + ELLIPSIS]
 }
 
-function fits(lines: string[], area: Box, size: number, measurer: TextMeasurer): boolean {
+function fits(lines: string[], area: Box, size: number, measurer: LineWidth): boolean {
   return (
     lines.length * textLineHeight(size) <= area.height &&
-    lines.every((line) => measurer.lineWidth(line, size) <= area.width)
+    lines.every((line) => measurer(line, size) <= area.width)
   )
 }
 
 /** Centres each line horizontally and the block vertically in `area`. */
-function place(lines: string[], area: Box, size: number, measurer: TextMeasurer): BoxLabelLayout {
+function place(lines: string[], area: Box, size: number, measurer: LineWidth): BoxLabelLayout {
   const lineHeight = textLineHeight(size)
   const top = area.y + (area.height - lines.length * lineHeight) / 2
   return {
     fontSize: size,
     lineHeight,
     lines: lines.map((line, i) => {
-      const width = measurer.lineWidth(line, size)
+      const width = measurer(line, size)
       return { text: line, x: area.x + (area.width - width) / 2, y: top + i * lineHeight, width }
     }),
   }

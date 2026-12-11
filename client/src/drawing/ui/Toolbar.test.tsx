@@ -22,16 +22,34 @@ describe('Toolbar', () => {
   it('should show Select, Rectangle, Ellipse, Line, Arrow and Text in that order, then Undo and Redo', () => {
     renderToolbar()
 
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Select',
-      'Rectangle',
-      'Ellipse',
-      'Line',
-      'Arrow',
-      'Text',
-      'Undo',
-      'Redo',
-    ])
+    const names = ['Select', 'Rectangle', 'Ellipse', 'Line', 'Arrow', 'Text', 'Undo', 'Redo']
+    expect(screen.getAllByRole('button')).toEqual(names.map((name) => screen.getByRole('button', { name })))
+  })
+
+  describe('number keys (FS-KP5R3 R119)', () => {
+    it.each(TOOLS.map(({ label }, i) => ({ label, key: String(i + 1) })))(
+      'should show $label its key $key in the corner and the tooltip, keeping its name',
+      ({ label, key }) => {
+        renderToolbar()
+
+        const button = screen.getByRole('button', { name: label })
+        expect(button.getAttribute('title')).toBe(`${label} (${key})`)
+        expect(button.getAttribute('aria-keyshortcuts')).toBe(key)
+        const corner = button.querySelector('[aria-hidden="true"]:not(svg)')
+        expect(corner?.textContent).toBe(key)
+      },
+    )
+
+    it('should give Undo and Redo no number', () => {
+      renderToolbar({ canUndo: true, canRedo: true })
+
+      for (const name of ['Undo', 'Redo']) {
+        const button = screen.getByRole('button', { name })
+        expect(button.getAttribute('title')).toBe(name)
+        expect(button.hasAttribute('aria-keyshortcuts')).toBe(false)
+        expect(button.textContent).toBe(name)
+      }
+    })
   })
 
   for (const active of TOOLS) {
@@ -57,9 +75,10 @@ describe('Toolbar', () => {
     it('should sit in their own "History" group, apart from the "Tools" toolbar, which holds only the Tools', () => {
       renderToolbar()
 
-      const names = (el: HTMLElement) => within(el).getAllByRole('button').map((b) => b.textContent)
-      expect(names(screen.getByRole('toolbar', { name: 'Tools' }))).toEqual(TOOLS.map(({ label }) => label))
-      expect(names(screen.getByRole('group', { name: 'History' }))).toEqual(['Undo', 'Redo'])
+      const buttons = (name: string, role: 'toolbar' | 'group') => within(screen.getByRole(role, { name })).getAllByRole('button')
+      const named = (names: string[]) => names.map((name) => screen.getByRole('button', { name }))
+      expect(buttons('Tools', 'toolbar')).toEqual(named(TOOLS.map(({ label }) => label)))
+      expect(buttons('History', 'group')).toEqual(named(['Undo', 'Redo']))
     })
 
     it('should not carry aria-pressed, so they never read as Tools', () => {

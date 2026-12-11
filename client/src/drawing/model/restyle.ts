@@ -1,19 +1,20 @@
-import type { Drawing, Shape } from './shape'
-import { sameColour, type Style } from './style'
-import { resizeText, type TextMeasurer } from './text'
+import type { ArrowFlags, Drawing, Shape } from './shape'
+import { sameColour, type Arrowheads, type Style } from './style'
+import { fontOf, resizeText, withFont, type TextMeasurer } from './text'
 
 type StyleKey = keyof Style
 
 /**
- * The Style properties each shape type has: a box has all four, a line
- * no fill, text only its colour and size. A box's or line's font size is its Label's, held whether
- * or not it has a Label, so a pick on an unlabelled one changes only the stored size.
+ * The Style properties each shape type has: a box has them all, a line
+ * no fill, text only its colour, size and font. A box's or line's font size and font are its
+ * Label's, held whether or not it has a Label, so a pick on an unlabelled one changes only what is
+ * stored. Every shape with a font size has a font (FS-KP5R3 R104).
  */
 const STYLE_KEYS: Readonly<Record<Shape['type'], readonly StyleKey[]>> = {
-  rectangle: ['stroke', 'fill', 'strokeWidth', 'fontSize'],
-  ellipse: ['stroke', 'fill', 'strokeWidth', 'fontSize'],
-  line: ['stroke', 'strokeWidth', 'fontSize'],
-  text: ['stroke', 'fontSize'],
+  rectangle: ['stroke', 'fill', 'strokeWidth', 'fontSize', 'font'],
+  ellipse: ['stroke', 'fill', 'strokeWidth', 'fontSize', 'font'],
+  line: ['stroke', 'strokeWidth', 'fontSize', 'font'],
+  text: ['stroke', 'fontSize', 'font'],
 }
 
 /** The Style properties `shape` has, so a pick or the panel never reads or writes one it lacks. */
@@ -26,9 +27,22 @@ function sameValue(key: StyleKey, a: Style[StyleKey], b: Style[StyleKey]): boole
   return key === 'stroke' || key === 'fill' ? sameColour(a as string | null, b as string | null) : a === b
 }
 
-/** The value `shape` stores for `key`; only called for a key in `styleKeys(shape)`. */
+/** The value `shape` has for `key`, a font stored as no key being Plain; only called for a key in `styleKeys(shape)`. */
 function valueOf(shape: Shape, key: StyleKey): Style[StyleKey] {
+  if (key === 'font') return fontOf(shape)
   return (shape as Partial<Style>)[key] as Style[StyleKey]
+}
+
+/**
+ * `shape` with `patch` set, a font through `withFont` so Plain stays no key (R105); a text whose
+ * size or face changed is re-measured in the same change (R108).
+ */
+function applyPatch(shape: Shape, patch: Partial<Record<StyleKey, Style[StyleKey]>>, measurer: TextMeasurer): Shape {
+  const { font, ...rest } = patch as Partial<Style>
+  const patched = { ...shape, ...rest } as Shape
+  const styled = 'font' in patch ? withFont(patched, font) : patched
+  const remeasure = styled.type === 'text' && (rest.fontSize !== undefined || font !== undefined)
+  return remeasure ? resizeText(styled, styled.fontSize, measurer) : styled
 }
 
 /** A group whose selected shapes hold different values: the panel marks no choice active. */
@@ -72,7 +86,7 @@ export function selectsOnlyLabelled(shapes: Drawing, ids: ReadonlySet<string>): 
 
 /**
  * Sets the picked properties on every shape in `ids` that has them; shapes without
- * a property are left alone. A text whose font size changes is re-measured at it with `measurer`, in
+ * a property are left alone. A text whose font size or font changes is re-measured with `measurer`, in
  * the same change. Returns `shapes` itself when no shape changed (nothing to save), and
  * keeps every untouched shape as the same object.
  */
@@ -92,8 +106,55 @@ export function restyle(
     }
     if (Object.keys(patch).length === 0) return shape
     changed = true
-    const styled = { ...shape, ...patch } as Shape
-    return styled.type === 'text' && patch.fontSize !== undefined ? resizeText(styled, styled.fontSize, measurer) : styled
+    return applyPatch(shape, patch, measurer)
+  })
+  return changed ? next : shapes
+}
+
+/** The Arrowheads `line` reads as (R92): no heads None, one at either end One end, two Both. */
+function arrowheadsOf({ startArrow, endArrow }: ArrowFlags): Arrowheads {
+  if (startArrow && endArrow) return 'both'
+  return startArrow || endArrow ? 'one' : 'none'
+}
+
+/**
+ * The flags a line with `flags` gets from picking `choice` (R93): None clears both, Both sets both,
+ * One end gives a headless line an end head, takes the start head off a two-headed one, and
+ * leaves a one-headed line as it is, so a pick never moves a head. From NO_ARROWS, these are
+ * the heads a new arrow draws with (R94).
+ */
+export function withArrowheads(flags: Readonly<ArrowFlags>, choice: Arrowheads): Readonly<ArrowFlags> {
+  if (choice === 'none') return { startArrow: false, endArrow: false }
+  if (choice === 'both') return { startArrow: true, endArrow: true }
+  return arrowheadsOf(flags) === 'one' ? flags : { startArrow: false, endArrow: true }
+}
+
+/**
+ * The Arrowheads group's value for the Selection (R92), read from its lines only: their shared
+ * choice, or `MIXED`. Undefined when live shapes are selected but none is a line (the group hides);
+ * null when no selected shape exists, so the panel shows the Current arrowheads.
+ */
+export function selectionArrowheads(shapes: Drawing, ids: ReadonlySet<string>): Arrowheads | typeof MIXED | undefined | null {
+  const selected = shapes.filter((shape) => ids.has(shape.id))
+  if (selected.length === 0) return null
+  const shown = new Set(selected.flatMap((shape) => (shape.type === 'line' ? [arrowheadsOf(shape)] : [])))
+  if (shown.size === 0) return undefined
+  return shown.size === 1 ? [...shown][0] : MIXED
+}
+
+/**
+ * Sets the heads `choice` gives every line in `ids` (R93); boxes and text are left alone. Returns
+ * `shapes` itself when no line changed (no step, no save), and keeps every untouched shape as the
+ * same object.
+ */
+export function rearrow(shapes: Drawing, ids: ReadonlySet<string>, choice: Arrowheads): Drawing {
+  let changed = false
+  const next = shapes.map((shape) => {
+    if (shape.type !== 'line' || !ids.has(shape.id)) return shape
+    const { startArrow, endArrow } = withArrowheads(shape, choice)
+    if (startArrow === shape.startArrow && endArrow === shape.endArrow) return shape
+    changed = true
+    return { ...shape, startArrow, endArrow }
   })
   return changed ? next : shapes
 }

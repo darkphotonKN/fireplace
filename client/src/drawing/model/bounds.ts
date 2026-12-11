@@ -1,4 +1,5 @@
-import { normalizeBox, type Box } from './geometry'
+import { curveBox, type Curve } from './curve'
+import type { Box } from './geometry'
 import type { LineShape, Shape } from './shape'
 
 /** A line's endpoints, in either order. */
@@ -10,16 +11,17 @@ export function isZeroLength({ x1, y1, x2, y2 }: Segment): boolean {
 }
 
 /**
- * A line's bounding box, derived and never stored: the box spanned by its endpoints,
- * with zero width or height for a vertical or horizontal line.
+ * A line's bounding box, derived and never stored: the curve's tight box, its bulge included
+ * (FS-KP5R3 R102); straight, the box spanned by its endpoints, with zero width or height for a
+ * vertical or horizontal line.
  */
-export function lineBounds({ x1, y1, x2, y2 }: Segment): Box {
-  return normalizeBox({ x: x1, y: y1 }, { x: x2, y: y2 })
+export function lineBounds(line: Curve): Box {
+  return curveBox(line)
 }
 
 /**
  * The axis-aligned bounding box of any shape: a box shape is its own box, a text its stored measured
- * box; a line spans its endpoints.
+ * box; a line spans its curve.
  */
 export function shapeBounds(shape: Shape): Box {
   if (shape.type === 'line') return lineBounds(shape)

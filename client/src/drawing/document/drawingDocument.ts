@@ -1,5 +1,6 @@
 import type { BoxShape, BoxType, Drawing, LineShape, Shape, TextShape } from '../model/shape'
 import { capLabel } from '../model/label'
+import { isFont, withFont } from '../model/text'
 
 /**
  * The stored drawing format (FS-KP5R3 R4, ADR-0022): `{ "version": 3, "shapes": [...] }`, shapes
@@ -27,9 +28,17 @@ function boxFields({ id, type, x, y, width, height, stroke, fill, strokeWidth, f
   return withLabel({ id, type, x, y, width, height, stroke, fill, strokeWidth, fontSize }, label)
 }
 
+/**
+ * A line's `bend`, right after `endArrow`, only when non-zero: a straight line stores none, so a
+ * drawing without bends serializes as it always has and a 0 read in is dropped (FS-KP5R3 R97).
+ */
+function withBend(bend: number | undefined): { bend?: number } {
+  return bend ? { bend } : {}
+}
+
 /** Only a line's fields are written, in this order; another type's fields (e.g. `fill`) never are. */
-function lineFields({ id, type, x1, y1, x2, y2, startArrow, endArrow, stroke, strokeWidth, fontSize, label }: LineShape): LineShape {
-  return withLabel({ id, type, x1, y1, x2, y2, startArrow, endArrow, stroke, strokeWidth, fontSize }, label)
+function lineFields({ id, type, x1, y1, x2, y2, startArrow, endArrow, bend, stroke, strokeWidth, fontSize, label }: LineShape): LineShape {
+  return withLabel({ id, type, x1, y1, x2, y2, startArrow, endArrow, ...withBend(bend), stroke, strokeWidth, fontSize }, label)
 }
 
 /** Only a text's fields are written, in this order, including its measured box. */
@@ -37,7 +46,7 @@ function textFields({ id, type, x, y, text, fontSize, width, height, stroke }: T
   return { id, type, x, y, text, fontSize, width, height, stroke }
 }
 
-function elementFields(shape: Shape): Shape {
+function typeFields(shape: Shape): Shape {
   switch (shape.type) {
     case 'line':
       return lineFields(shape)
@@ -46,6 +55,14 @@ function elementFields(shape: Shape): Shape {
     default:
       return boxFields(shape)
   }
+}
+
+/**
+ * A shape's type fields, then its `font` last, only when it is Fireplace or Hand: Plain is written as
+ * no key, so a Plain-only drawing saves the same string as before fonts (FS-KP5R3 R105).
+ */
+function elementFields(shape: Shape): Shape {
+  return withFont(typeFields(shape), shape.font)
 }
 
 /** The v3 document for `shapes`, before serializing: what a save sends. */
@@ -116,6 +133,11 @@ function isValidLine(fields: Record<string, unknown>): boolean {
   )
 }
 
+/** A line's `bend`, when present, is a finite number; 0 is valid and reads straight (R97). */
+function hasValidBend(fields: Record<string, unknown>): boolean {
+  return !('bend' in fields) || isFiniteNumber(fields.bend)
+}
+
 /**
  * Finite x/y; a non-empty string, no length cap, control characters allowed; a font size in px
  * that is any finite number > 0; a measured box that may be 0; a colour stroke.
@@ -140,7 +162,7 @@ function isValidShapeFields(value: unknown): value is Shape {
   const fields = value as Record<string, unknown>
   switch (fields.type) {
     case 'line':
-      return isValidLine(fields)
+      return isValidLine(fields) && hasValidBend(fields)
     case 'text':
       return isValidText(fields)
     default:
@@ -157,9 +179,19 @@ function hasValidSizeAndLabel(fields: Record<string, unknown>): boolean {
   return isPositiveFinite(fontSize) && (!('label' in fields) || isNonEmptyString(label))
 }
 
-/** The v3 rules: the per-type rules, plus font size and label on every rectangle, ellipse and line. */
+/**
+ * A `font`, on any shape, is optional; when present it is `fireplace`, `plain` or `hand`, and
+ * anything else makes the whole document unreadable (R105, R4). `plain` reads as Plain.
+ */
+function hasValidFont(fields: Record<string, unknown>): boolean {
+  return !('font' in fields) || isFont(fields.font)
+}
+
+/** The v3 rules: the per-type rules, plus font size and label on every rectangle, ellipse and line, and a valid font. */
 function isValidElement(value: unknown): value is Shape {
-  return isValidShapeFields(value) && (value.type === 'text' || hasValidSizeAndLabel(value as unknown as Record<string, unknown>))
+  if (!isValidShapeFields(value)) return false
+  const fields = value as unknown as Record<string, unknown>
+  return (value.type === 'text' || hasValidSizeAndLabel(fields)) && hasValidFont(fields)
 }
 
 function hasUniqueIds(shapes: readonly { id: unknown }[]): boolean {

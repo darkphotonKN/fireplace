@@ -15,6 +15,12 @@ describe('passesMarqueeThreshold', () => {
     { name: 'just past the threshold passes', current: { x: 100, y: 100 - MARQUEE_THRESHOLD - 0.01 }, want: true },
   ]
 
+  it('should keep the threshold 3 screen px at any zoom: 3 / zoom in drawing px', () => {
+    expect(passesMarqueeThreshold(press, { x: 130, y: 100 }, 0.1)).toBe(false)
+    expect(passesMarqueeThreshold(press, { x: 131, y: 100 }, 0.1)).toBe(true)
+    expect(passesMarqueeThreshold(press, { x: 101, y: 100 }, 4)).toBe(true)
+  })
+
   it('should be 3 px', () => {
     expect(MARQUEE_THRESHOLD).toBe(3)
   })
@@ -27,20 +33,19 @@ describe('passesMarqueeThreshold', () => {
 })
 
 describe('marqueeRect', () => {
-  const canvas = { width: 400, height: 300 }
   const press = { x: 100, y: 100 }
   const cases: { name: string; current: Point; want: Box }[] = [
     { name: 'dragged down-right', current: { x: 150, y: 180 }, want: { x: 100, y: 100, width: 50, height: 80 } },
     { name: 'dragged up-left', current: { x: 40, y: 30 }, want: { x: 40, y: 30, width: 60, height: 70 } },
     { name: 'dragged up-right', current: { x: 150, y: 30 }, want: { x: 100, y: 30, width: 50, height: 70 } },
     { name: 'dragged down-left', current: { x: 40, y: 180 }, want: { x: 40, y: 100, width: 60, height: 80 } },
-    { name: 'clamped past the left and top edges', current: { x: -50, y: -20 }, want: { x: 0, y: 0, width: 100, height: 100 } },
-    { name: 'clamped past the right and bottom edges', current: { x: 900, y: 900 }, want: { x: 100, y: 100, width: 300, height: 200 } },
+    { name: 'past the left and top, into negative coordinates', current: { x: -50, y: -20 }, want: { x: -50, y: -20, width: 150, height: 120 } },
+    { name: 'far right and down, unclamped', current: { x: 900, y: 900 }, want: { x: 100, y: 100, width: 800, height: 800 } },
   ]
 
   for (const tc of cases) {
     it(`should span press and pointer ${tc.name}`, () => {
-      expect(marqueeRect(press, tc.current, canvas)).toEqual(tc.want)
+      expect(marqueeRect(press, tc.current)).toEqual(tc.want)
     })
   }
 })
@@ -82,6 +87,14 @@ describe('shapesInMarquee', () => {
     const shapes = [overlapping, rect, line('lineIn', 100), line('lineOut', 140), flat, text]
 
     expect(shapesInMarquee(shapes, marquee)).toEqual(['rect', 'lineIn', 'flat', 'text'])
+  })
+
+  it('should pick a bent line only with its bulge inside, not by its chord alone (FS-KP5R3 R102)', () => {
+    // From (30, 80) to (100, 80), bulging 40 px down to y = 120: past the marquee's bottom edge.
+    const bent = { ...line('bent', 100), bend: 40 }
+
+    expect(shapesInMarquee([bent], marquee)).toEqual([])
+    expect(shapesInMarquee([bent], { ...marquee, height: 120 })).toEqual(['bent'])
   })
 
   it('should pick a zero-length line by its point', () => {

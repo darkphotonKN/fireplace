@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { contrastRatio, haloTextShadow, inkHalo, labelInk, type Backdrop } from './ink'
+import { DARK_FALLBACK_LOOK, FALLBACK_LOOK } from './fireLook'
 
 // A dark paper that halos too-dark ink, and a light one that halos nothing. Arbitrary values: the
 // rule is under test here, the fire tokens in fireLook.test.ts.
@@ -79,5 +80,29 @@ describe('labelInk', () => {
   it.each(PALETTE)('should paint a %s Label with no fill in its stroke colour, on the halo only when too dark for the paper', (stroke) => {
     expect(labelInk(stroke, null, DARK)).toEqual({ colour: stroke, halo: inkHalo(stroke, DARK) })
     expect(labelInk(stroke, null, LIGHT)).toEqual({ colour: stroke, halo: null })
+  })
+})
+
+// The fire look's real papers: the fallbacks, which fireLook.test.ts holds equal to the tokens.
+describe("on the fire look's papers (FS-KP5R3 R112)", () => {
+  it('should keep the contrasts the look was tuned to', () => {
+    expect(contrastRatio(FALLBACK_LOOK.accent, FALLBACK_LOOK.paper)).toBeCloseTo(3.48, 2)
+    expect(contrastRatio('#2B211C', FALLBACK_LOOK.paper)).toBeCloseTo(13.6, 1)
+    expect(contrastRatio('#B9583F', FALLBACK_LOOK.paper)).toBeCloseTo(4.0, 1)
+    expect(contrastRatio(DARK_FALLBACK_LOOK.accent, DARK_FALLBACK_LOOK.paper)).toBeCloseTo(5.64, 2)
+    expect(contrastRatio('#2B211C', DARK_FALLBACK_LOOK.halo!)).toBeCloseTo(11.9, 1)
+    expect(contrastRatio('#2B211C', DARK_FALLBACK_LOOK.paper)).toBeCloseTo(1.02, 2)
+    expect(contrastRatio('#B9583F', DARK_FALLBACK_LOOK.paper)).toBeCloseTo(3.47, 2)
+  })
+
+  it.each([
+    ['ink', '#2B211C', true],
+    ['coral', '#E07A5F', false],
+    ['peach', '#F2A98A', false],
+    ['rust', '#B9583F', false],
+    ['amber', '#EC9B5F', false],
+  ])('should keep %s (%s) in its halo class: on the dark paper haloed = %s, on the light paper never', (_, ink, haloed) => {
+    expect(inkHalo(ink, DARK_FALLBACK_LOOK)).toBe(haloed ? DARK_FALLBACK_LOOK.halo : null)
+    expect(inkHalo(ink, FALLBACK_LOOK)).toBeNull()
   })
 })

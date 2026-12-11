@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { LabelEditorLayout } from '../model/label'
+import { cssFontFamily } from '../canvas/fonts'
 import { TEXT_FONT_FAMILY } from '../model/text'
 import { LabelEditor } from './LabelEditor'
 import type { Backdrop } from '../canvas/ink'
@@ -43,6 +44,27 @@ describe('LabelEditor', () => {
     expect(textarea.style.fontFamily).toBe(TEXT_FONT_FAMILY)
     // Too dark for the dark paper, so on the halo the canvas paints Labels with.
     expect(textarea.style.textShadow).not.toBe('')
+  })
+
+  it('should type in the shape\'s face (FS-KP5R3 R108)', () => {
+    render(<LabelEditor layout={layout} font="fireplace" text="hi" stroke="#1e1e1e" fill={null} backdrop={DARK} onChange={vi.fn()} onCommit={vi.fn()} onCancel={vi.fn()} />)
+
+    expect((screen.getByRole('textbox', { name: 'Label' }) as HTMLTextAreaElement).style.fontFamily).toBe(cssFontFamily('fireplace'))
+  })
+
+  it('should sit over its paint at the view zoom, its box and font × zoom, and follow a pan while staying open and focused', () => {
+    const props = { layout, text: 'hi', stroke: '#1e1e1e', fill: null, backdrop: DARK, onChange: vi.fn(), onCommit: vi.fn(), onCancel: vi.fn() }
+    const { rerender } = render(<LabelEditor {...props} view={{ x: 0, y: 0, zoom: 2 }} />)
+    const textarea = screen.getByRole('textbox', { name: 'Label' }) as HTMLTextAreaElement
+
+    expect(textarea.style).toMatchObject({ left: '18px', top: '20px', width: '164px', height: '80px', fontSize: '32px', lineHeight: '40px' })
+
+    rerender(<LabelEditor {...props} view={{ x: 9, y: 10, zoom: 2 }} />)
+
+    expect(screen.getByRole('textbox', { name: 'Label' })).toBe(textarea)
+    expect(textarea.style).toMatchObject({ left: '0px', top: '0px' })
+    expect(document.activeElement).toBe(textarea)
+    expect(props.onCommit).not.toHaveBeenCalled()
   })
 
   it('should scroll vertically only when the layout says the text overflows', () => {

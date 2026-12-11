@@ -311,6 +311,38 @@ describe('parseDrawing', () => {
       expect(JSON.parse(serializeDrawing(parsed.shapes)).shapes[0]).toEqual(line)
     })
 
+    describe('bent', () => {
+      it('should write a non-zero bend right after endArrow and read it back the same', () => {
+        const bent = { ...line, bend: -12.5 }
+
+        const raw = serializeDrawing([bent])
+
+        expect(Object.keys(JSON.parse(raw).shapes[0])).toEqual([
+          'id', 'type', 'x1', 'y1', 'x2', 'y2', 'startArrow', 'endArrow', 'bend', 'stroke', 'strokeWidth', 'fontSize',
+        ])
+        expect(parseDrawing(raw)).toEqual({ kind: 'ok', shapes: [bent] })
+      })
+
+      it('should write no bend for a straight line, so a drawing without bends serializes as before', () => {
+        expect(serializeDrawing([{ ...line, bend: 0 }, bottom])).toBe(serializeDrawing([line, bottom]))
+      })
+
+      it('should read a bend of 0 as straight, dropping it', () => {
+        const parsed = parseDrawing(doc({ ...line, bend: 0 }))
+
+        expect(parsed).toEqual({ kind: 'ok', shapes: [line] })
+        if (parsed.kind !== 'ok') throw new Error('expected ok')
+        expect('bend' in parsed.shapes[0]).toBe(false)
+      })
+
+      it.each<[string, string]>([
+        ['a string bend', doc({ ...line, bend: 'x' })],
+        ['a null bend', doc({ ...line, bend: null })],
+        ['a non-finite bend', doc({ ...line, bend: 3 }).replace('"bend":3', '"bend":1e999')],
+      ])('should report a line with %s as unreadable', (_, raw) => {
+        expect(parseDrawing(raw)).toEqual({ kind: 'unreadable' })
+      })
+    })
   })
 
   describe('a text', () => {
@@ -434,5 +466,38 @@ describe('parseDrawing', () => {
 
     if (parsed.kind !== 'ok') throw new Error('expected ok')
     expect(Object.keys(JSON.parse(serializeDrawing(parsed.shapes)))).toEqual(['version', 'shapes'])
+  })
+})
+
+describe('a font on a shape (FS-KP5R3 R105)', () => {
+  const shapes: Shape[] = [bottom, line, text]
+  const stored = (font: unknown) => JSON.stringify({ version: 3, shapes: shapes.map((shape) => ({ ...shape, font })) })
+
+  it('should write a Plain drawing with no font key, the same string as before fonts', () => {
+    const plain = serializeDrawing(shapes)
+
+    expect(plain).not.toContain('"font"')
+    expect(serializeDrawing([{ ...bottom, font: 'plain' }, { ...line, font: 'plain' }, { ...text, font: 'plain' }])).toBe(plain)
+  })
+
+  it('should read and write back a Fireplace or Hand face on a box, a line and a text', () => {
+    for (const font of ['fireplace', 'hand'] as const) {
+      const parsed = parseDrawing(stored(font))
+
+      if (parsed.kind !== 'ok') throw new Error(`expected ${font} to read`)
+      expect(parsed.shapes.map((shape) => shape.font)).toEqual([font, font, font])
+      expect(JSON.parse(serializeDrawing(parsed.shapes)).shapes.map((shape: Shape) => shape.font)).toEqual([font, font, font])
+    }
+  })
+
+  it('should read "plain" as Plain and write it without the key', () => {
+    const parsed = parseDrawing(stored('plain'))
+
+    if (parsed.kind !== 'ok') throw new Error('expected ok')
+    expect(serializeDrawing(parsed.shapes)).toBe(serializeDrawing(shapes))
+  })
+
+  it.each([['comic'], [''], [null], [3], ['Hand']])('should make the whole document unreadable for a font of %j', (font) => {
+    expect(parseDrawing(stored(font))).toEqual({ kind: 'unreadable' })
   })
 })

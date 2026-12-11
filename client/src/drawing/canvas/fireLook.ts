@@ -21,9 +21,9 @@ export interface FireLook extends Backdrop {
  * `globals.css`, a test): the light theme's look. A test holds it equal to the tokens.
  */
 export const FALLBACK_LOOK: Readonly<FireLook> = Object.freeze({
-  paper: '#fbf7f0',
+  paper: '#f5eee1',
   grid: '#e07a5f47',
-  glow: '#ec9b5f29',
+  glow: '#ec9b5f14',
   accent: '#d4573b',
   halo: null,
 })
@@ -33,9 +33,9 @@ export const FALLBACK_LOOK: Readonly<FireLook> = Object.freeze({
  * keeps its halo (R8) rather than taking the light look's none. A test holds it equal to the tokens.
  */
 export const DARK_FALLBACK_LOOK: Readonly<FireLook> = Object.freeze({
-  paper: '#221d19',
+  paper: '#26201b',
   grid: '#ec9b5f38',
-  glow: '#e07a5f33',
+  glow: '#e07a5f1a',
   accent: '#f76f53',
   halo: '#eadfcf',
 })

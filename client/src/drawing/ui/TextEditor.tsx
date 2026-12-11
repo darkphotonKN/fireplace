@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent } from 'react'
+import { cssFontFamily } from '../canvas/fonts'
 import { haloTextShadow, inkHalo, type Backdrop } from '../canvas/ink'
+import { START_VIEW, toScreen, type View } from '../canvas/view'
 import type { TextEdit } from '../editor/editorState'
-import { measureTextBox, TEXT_FONT_FAMILY, textLineHeight, type TextMeasurer } from '../model/text'
+import { fontOf, measureTextBox, textLineHeight, type TextMeasurer } from '../model/text'
 
 export interface TextEditorProps {
   edit: TextEdit
@@ -12,15 +14,18 @@ export interface TextEditorProps {
   onChange: (text: string) => void
   /** Finish the edit. */
   onCommit: () => void
+  /** The view the canvas paints through: the overlay sits on the text's paint and follows it (R86). */
+  view?: View
 }
 
 /**
- * The text-editing overlay: a bare `<textarea>` at the text's canvas coordinates
- * (it sits in the editor, whose top-left is the canvas's), in the text's
- * font and colour, sized to its content so it never scrolls. The caret, selection, IME and paste
+ * The text-editing overlay: a bare `<textarea>` where the text paints through `view` (it sits in
+ * the editor, whose top-left is the canvas's), in the text's face at its size times the zoom and
+ * its colour, sized to its content so it never scrolls. A pan or zoom only moves it: it stays
+ * open and focused (FS-KP5R3 R86). The caret, selection, IME and paste
  * are the browser's.
  */
-export function TextEditor({ edit, measurer, backdrop, onChange, onCommit }: TextEditorProps) {
+export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, view = START_VIEW }: TextEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
 
   // Focused on open, caret at the end.
@@ -56,8 +61,10 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit }: Tex
     onCommit()
   }
 
-  const { at, text, fontSize, stroke } = edit
-  const { width, height } = measureTextBox(text, fontSize, measurer)
+  const { at, text, fontSize, stroke, font } = edit
+  const { width, height } = measureTextBox(text, fontSize, measurer, font)
+  const { zoom } = view
+  const screen = toScreen(view, at)
 
   return (
     <textarea
@@ -71,11 +78,11 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit }: Tex
       onBlur={onBlur}
       style={{
         position: 'absolute',
-        left: at.x,
-        top: at.y,
+        left: screen.x,
+        top: screen.y,
         // Room for the caret past the widest line, so the textarea never scrolls sideways.
-        width: Math.ceil(width) + fontSize,
-        height,
+        width: (Math.ceil(width) + fontSize) * zoom,
+        height: height * zoom,
         margin: 0,
         padding: 0,
         borderWidth: 0,
@@ -85,13 +92,13 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit }: Tex
         resize: 'none',
         overflow: 'hidden',
         whiteSpace: 'pre',
-        // The same family and px size the canvas font string uses (textFont).
-        fontFamily: TEXT_FONT_FAMILY,
-        fontSize,
-        lineHeight: `${textLineHeight(fontSize)}px`,
+        // The same face and px size the canvas font string uses (textFont), from the same variable.
+        fontFamily: cssFontFamily(fontOf(edit)),
+        fontSize: fontSize * zoom,
+        lineHeight: `${textLineHeight(fontSize) * zoom}px`,
         // The text's own ink and, when too dark, its halo, as the canvas paints it after the edit.
         color: stroke,
-        textShadow: haloTextShadow(inkHalo(stroke, backdrop)),
+        textShadow: haloTextShadow(inkHalo(stroke, backdrop), zoom),
       }}
     />
   )

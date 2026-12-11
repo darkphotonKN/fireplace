@@ -135,10 +135,10 @@ shapes store the ink values. `grid` and `glow` carry their alpha as `#rrggbbaa`.
 
 | Role | Token | Light | Dark |
 |---|---|---|---|
-| Paper (canvas surface) | `--drawing-paper` | `#FBF7F0` | `#221D19` |
+| Paper (canvas surface) | `--drawing-paper` | `#F5EEE1` | `#26201B` |
 | Ember dot grid | `--drawing-grid` | `#E07A5F47` | `#EC9B5F38` |
-| Ember glow (from the bottom edge) | `--drawing-glow` | `#EC9B5F29` | `#E07A5F33` |
-| Selection, Marquee, handles | `--drawing-accent` | `#D4573B` (3.8:1) | `#F76F53` (5.9:1) |
+| Ember glow (even, a little warmer toward the bottom) | `--drawing-glow` | `#EC9B5F14` | `#E07A5F1A` |
+| Selection, Marquee, handles | `--drawing-accent` | `#D4573B` (3.5:1) | `#F76F53` (5.6:1) |
 | Halo under too-dark ink | `--drawing-halo` | `none` | `#EADFCF` |
 | Ink palette: ink, coral, peach, rust, amber | `--drawing-ink`, `--drawing-ink-coral`, `-peach`, `-rust`, `-amber` | `#2B211C` `#E07A5F` `#F2A98A` `#B9583F` `#EC9B5F` | same |
 
@@ -149,9 +149,9 @@ shapes store the ink values. `grid` and `glow` carry their alpha as `#rrggbbaa`.
   the ink. In the dark, ink too dark for the paper (the ink itself) is painted on the warm
   `--drawing-halo`; the light paper has no halo. `model/style.ts` `STYLE_PALETTE` holds the same
   values, and a test holds the two equal: change both or neither.
-- On the light paper coral, peach and amber are under the 3:1 the ink rule asks (about 2.8:1,
-  1.8:1 and 2.1:1), and that paper has no halo to lift them. There they are accents and fills,
-  not the ink to write in; the ink and rust (about 14.7:1 and 4.3:1) read.
+- On the light paper coral, peach and amber are under the 3:1 the ink rule asks (about 2.6:1,
+  1.7:1 and 1.9:1), and that paper has no halo to lift them. There they are accents and fills,
+  not the ink to write in; the ink and rust (about 13.6:1 and 4.0:1) read.
 
 ---
 

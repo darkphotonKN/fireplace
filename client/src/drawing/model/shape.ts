@@ -1,5 +1,6 @@
 import type { Box, Point } from './geometry'
 import type { BoxStyle, LineStyle, Style } from './style'
+import { withFont } from './text'
 
 /** Box shape types this app can draw. An ellipse is inscribed in its box. */
 export type BoxType = 'rectangle' | 'ellipse'
@@ -20,7 +21,7 @@ export interface BoxShape extends BoxStyle {
 }
 
 /**
- * A straight two-point Line with an optional arrowhead at each end. It has
+ * A two-point Line, straight or bent into one curve, with an optional arrowhead at each end. It has
  * no inside, so no fill. A zero-length line (both endpoints equal) is a valid line. Like a box
  * it has a font size and an optional Label.
  */
@@ -33,15 +34,22 @@ export interface LineShape extends LineStyle {
   y2: number
   startArrow: boolean
   endArrow: boolean
+  /**
+   * How far the line bends (FS-KP5R3 R96): the signed distance in drawing px from the straight
+   * midpoint to the curve's middle, along the line's normal (see `model/curve.ts`). Absent or 0 is
+   * straight; new lines never carry one.
+   */
+  bend?: number
   label?: string
 }
 
 /**
  * Typed, possibly multi-line Text. `x`,`y` is its box's top-left;
  * `width`/`height` are its measured box, stored rather than derived, and may be 0.
- * `fontSize` is in CSS px. Its colour is its `stroke`; it has no fill or stroke width.
+ * `fontSize` is in CSS px, and `font` its face (none is Plain). Its colour is its `stroke`; it has
+ * no fill or stroke width.
  */
-export interface TextShape extends Pick<Style, 'stroke' | 'fontSize'> {
+export interface TextShape extends Pick<Style, 'stroke' | 'fontSize' | 'font'> {
   id: string
   type: 'text'
   x: number
@@ -63,7 +71,7 @@ export type ShapePreview =
   | { type: BoxType; box: Box }
   | Pick<LineShape, 'type' | 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow'>
 
-/** Which ends of a line carry an arrowhead; set only by the tool that draws it. */
+/** Which ends of a line carry an arrowhead: set by the tool that draws it and by an Arrowheads pick. */
 export type ArrowFlags = Pick<LineShape, 'startArrow' | 'endArrow'>
 
 /** A plain Line: no arrowheads. */
@@ -77,13 +85,13 @@ export type Drawing = Shape[]
  * production passes `crypto.randomUUID` as `newId`.
  */
 export function createShape(type: BoxType, box: Box, newId: () => string, style: Readonly<BoxStyle>): BoxShape {
-  const { stroke, fill, strokeWidth, fontSize } = style
-  return { id: newId(), type, x: box.x, y: box.y, width: box.width, height: box.height, stroke, fill, strokeWidth, fontSize }
+  const { stroke, fill, strokeWidth, fontSize, font } = style
+  return withFont({ id: newId(), type, x: box.x, y: box.y, width: box.width, height: box.height, stroke, fill, strokeWidth, fontSize }, font)
 }
 
 /**
  * Makes an unlabelled line from `start` (the press) to `end` (the release), kept as drawn,
- * with the given arrowheads (none by default) and the stroke, width and font size of `style`.
+ * with the given arrowheads (none by default) and the stroke, width, font size and font of `style`.
  */
 export function createLine(
   start: Point,
@@ -92,7 +100,7 @@ export function createLine(
   style: Readonly<LineStyle>,
   arrows: Readonly<ArrowFlags> = NO_ARROWS,
 ): LineShape {
-  return {
+  const line: LineShape = {
     id: newId(),
     type: 'line',
     x1: start.x,
@@ -105,4 +113,5 @@ export function createLine(
     strokeWidth: style.strokeWidth,
     fontSize: style.fontSize,
   }
+  return withFont(line, style.font)
 }

@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Lora } from 'next/font/google';
+import { Caveat, Lora } from 'next/font/google';
 import './globals.css';
 import LayoutWrapper from '@/components/LayoutWrapper';
 import LayoutContent from '@/components/LayoutContent';
@@ -17,6 +17,15 @@ const lora = Lora({
   variable: '--font-lora',
 });
 
+// The drawing editor's Hand face (FS-KP5R3 R107): one variable file, latin only. Not
+// preloaded, so a page that never draws in it never fetches it.
+const caveat = Caveat({
+  subsets: ['latin'],
+  display: 'swap',
+  preload: false,
+  variable: '--font-caveat',
+});
+
 export const metadata: Metadata = {
   title: 'Fireplace',
   description:
@@ -29,7 +38,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={lora.variable} suppressHydrationWarning>
+    <html lang="en" className={`${lora.variable} ${caveat.variable}`} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{

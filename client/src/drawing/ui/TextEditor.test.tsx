@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
+import { cssFontFamily } from '../canvas/fonts'
 import { TEXT_FONT_FAMILY } from '../model/text'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
 import { TextEditor } from './TextEditor'
@@ -34,6 +35,14 @@ describe('TextEditor', () => {
     expect(textarea.style.color).toBe('rgb(30, 30, 30)')
   })
 
+  it('should type in the edit\'s face, sized as that face measures (FS-KP5R3 R108)', () => {
+    const { textarea } = renderEditor({ font: 'hand', text: 'abcd' })
+
+    expect(textarea.style.fontFamily).toBe(cssFontFamily('hand'))
+    // 'abcd' at 24px in the fake Hand (0.4 of the size per character): 38.4, rounded up, plus 24.
+    expect(textarea.style.width).toBe(`${39 + 24}px`)
+  })
+
   it('should set a too-dark ink on the soft halo the canvas paints: three 0 0 6px silver shadows', () => {
     const { textarea } = renderEditor()
 
@@ -54,6 +63,25 @@ describe('TextEditor', () => {
 
     expect(textarea.style.color).toBe('rgb(224, 49, 49)')
     expect(textarea.style.textShadow).toBe('')
+  })
+
+  it('should sit over its paint at the view zoom, font size × zoom, and follow a pan while staying open and focused', () => {
+    const onCommit = vi.fn()
+    const props = { edit: { ...edit, text: 'ab' }, measurer: fakeTextMeasurer(), backdrop: DARK, onChange: vi.fn(), onCommit }
+    const { rerender } = render(<TextEditor {...props} view={{ x: 10, y: -20, zoom: 2 }} />)
+    const textarea = screen.getByRole('textbox', { name: 'Text' }) as HTMLTextAreaElement
+
+    // (40, 50) drawing is ((40 − 10) × 2, (50 + 20) × 2) on screen.
+    expect(textarea.style).toMatchObject({ left: '60px', top: '140px', fontSize: '48px', lineHeight: '60px', height: '60px', width: `${(24 + 24) * 2}px` })
+    // The halo scales with the text, as the canvas paints it.
+    expect(textarea.style.textShadow).toContain('12px')
+
+    rerender(<TextEditor {...props} view={{ x: 0, y: -20, zoom: 2 }} />)
+
+    expect(screen.getByRole('textbox', { name: 'Text' })).toBe(textarea)
+    expect(textarea.style.left).toBe('80px')
+    expect(document.activeElement).toBe(textarea)
+    expect(onCommit).not.toHaveBeenCalled()
   })
 
   it('should have no border, padding, background, resize handle or wrapping', () => {

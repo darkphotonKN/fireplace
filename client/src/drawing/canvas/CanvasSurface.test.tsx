@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { installFakeCanvasContext, type FakeCanvasContext } from '../test/fakeCanvasContext'
 import { installFakeResizeObserver, setPixelRatio } from '../test/fakeResizeObserver'
+import type { Tool } from '../editor/editorState'
 import { CanvasSurface } from './CanvasSurface'
+import { toDrawing, type View } from './view'
 
 describe('CanvasSurface', () => {
   let ctx: FakeCanvasContext
@@ -126,11 +128,10 @@ describe('CanvasSurface', () => {
 
 describe('CanvasSurface pointer input', () => {
   let setPointerCapture: ReturnType<typeof vi.fn>
-  let container: ReturnType<typeof installFakeResizeObserver>
 
   beforeEach(() => {
     installFakeCanvasContext()
-    container = installFakeResizeObserver(800, 600)
+    installFakeResizeObserver(800, 600)
     setPointerCapture = vi.fn()
     HTMLCanvasElement.prototype.setPointerCapture = setPointerCapture as unknown as (id: number) => void
   })
@@ -340,8 +341,8 @@ describe('CanvasSurface pointer input', () => {
     expect(setPointerCapture).toHaveBeenCalledWith(1)
     expect(dispatch.mock.calls.map((c) => c[0])).toEqual([
       { type: 'pressAt', shift: false, point: { x: 15, y: 25 } },
-      { type: 'moveUpdate', point: { x: 30, y: 40 }, canvas: { width: 800, height: 600 }, shift: false },
-      { type: 'moveEnd', shift: false, point: { x: 35, y: 45 }, canvas: { width: 800, height: 600 } },
+      { type: 'moveUpdate', point: { x: 30, y: 40 }, shift: false },
+      { type: 'moveEnd', shift: false, point: { x: 35, y: 45 } },
     ])
     expect(canvas.style.cursor).toBe('default')
   })
@@ -361,22 +362,7 @@ describe('CanvasSurface pointer input', () => {
     fireEvent.pointerUp(canvas, { ...primary, clientX: 95, clientY: 85, shiftKey: true })
 
     expect(dispatch).toHaveBeenLastCalledWith({
-      type: 'moveEnd', shift: true, point: { x: 95, y: 85 }, canvas: { width: 800, height: 600 },
-    })
-  })
-
-  it('should pass the canvas size current at each pointer-move, as its container resizes', () => {
-    const { canvas, dispatch } = setup('select')
-    fireEvent.pointerDown(canvas, { ...primary, clientX: 15, clientY: 25 })
-
-    container.resize(300, 200)
-    fireEvent.pointerMove(canvas, { ...primary, clientX: 30, clientY: 40 })
-
-    expect(dispatch).toHaveBeenLastCalledWith({
-      type: 'moveUpdate',
-      point: { x: 30, y: 40 },
-      canvas: { width: 300, height: 200 },
-      shift: false,
+      type: 'moveEnd', shift: true, point: { x: 95, y: 85 },
     })
   })
 
@@ -509,5 +495,290 @@ describe('CanvasSurface pointer input', () => {
     const { canvas } = setup('rectangle')
 
     expect(canvas.style.cursor).toBe('crosshair')
+  })
+})
+
+describe('CanvasSurface view', () => {
+  beforeEach(() => {
+    installFakeCanvasContext()
+    installFakeResizeObserver(800, 600)
+    HTMLCanvasElement.prototype.setPointerCapture = () => {}
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  const primary = { pointerId: 1, button: 0, isPrimary: true, pointerType: 'mouse' }
+  // Drawing (-100, 50) at the canvas's top-left, at 200%: screen (300, 200) is drawing (50, 150).
+  const view: View = { x: -100, y: 50, zoom: 2 }
+
+  /**
+   * A surface showing `view`; `onViewChange` applies each update to `views`, as a state setter would.
+   * `show` renders another view, `hold` Space held or released for a pan.
+   */
+  function setup(
+    tool: Tool,
+    { start = view, wheel = true, onFinishEdit }: { start?: View; wheel?: boolean; onFinishEdit?: () => void } = {},
+  ) {
+    const dispatch = vi.fn()
+    const views: View[] = [start]
+    const onViewChange = vi.fn((update: (was: View) => View) => void views.push(update(views[views.length - 1])))
+    const cursorAt = vi.fn(() => null)
+    const props = { tool, dispatch, cursorAt, onFinishEdit, newId: () => 'id-1', onViewChange: wheel ? onViewChange : undefined }
+    let shown = { view: start, panKeyHeld: false }
+    const { container, rerender } = render(<CanvasSurface {...props} {...shown} />)
+    const update = (next: Partial<typeof shown>) => {
+      shown = { ...shown, ...next }
+      rerender(<CanvasSurface {...props} {...shown} />)
+    }
+    const show = (next: View) => update({ view: next })
+    const hold = (panKeyHeld: boolean) => update({ panKeyHeld })
+    return { canvas: container.querySelector('canvas')!, dispatch, views, onViewChange, cursorAt, show, hold }
+  }
+
+  it('should turn every pointer point into drawing space before dispatching it, the hover cursor’s too', () => {
+    const select = setup('select')
+    fireEvent.pointerDown(select.canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(select.canvas, { ...primary, buttons: 1, clientX: 310, clientY: 220 })
+    fireEvent.pointerUp(select.canvas, { ...primary, clientX: 320, clientY: 240 })
+    fireEvent.doubleClick(select.canvas, { button: 0, clientX: 0, clientY: 0 })
+    fireEvent.pointerMove(select.canvas, { ...primary, buttons: 0, clientX: 2, clientY: 4 })
+    cleanup()
+    const draw = setup('rectangle')
+    fireEvent.pointerDown(draw.canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+    fireEvent.pointerUp(draw.canvas, { ...primary, clientX: 0, clientY: 0 })
+    cleanup()
+    const text = setup('text')
+    fireEvent.pointerDown(text.canvas, { ...primary, clientX: 300, clientY: 200 })
+
+    expect(select.dispatch.mock.calls.map(([action]) => action.point)).toEqual([
+      { x: 50, y: 150 },
+      { x: 55, y: 160 },
+      { x: 60, y: 170 },
+      { x: -100, y: 50 },
+    ])
+    expect(select.cursorAt).toHaveBeenLastCalledWith({ x: -99, y: 52 })
+    expect(draw.dispatch.mock.calls.map(([action]) => action.point)).toEqual([{ x: 50, y: 150 }, { x: -100, y: 50 }])
+    expect(text.dispatch).toHaveBeenCalledWith({ type: 'textPress', point: { x: 50, y: 150 } })
+  })
+
+  it.each([
+    ['Ctrl', { ctrlKey: true }],
+    ['⌘', { metaKey: true }],
+  ])('should zoom about the pointer on a %s+wheel, keeping the drawing point under it, and keep it from the page', (_, keys) => {
+    const { canvas, views } = setup('select')
+
+    const notPrevented = fireEvent.wheel(canvas, { ...keys, deltaY: -100, clientX: 300, clientY: 200 })
+
+    expect(notPrevented).toBe(false)
+    const zoomed = views[1]
+    expect(zoomed.zoom).toBeCloseTo(2.2, 2)
+    const under = toDrawing(zoomed, { x: 300, y: 200 })
+    expect(under.x).toBeCloseTo(50)
+    expect(under.y).toBeCloseTo(150)
+  })
+
+  it('should pan on a plain wheel, sideways with Shift, lines at 16 px, never scrolling the page', () => {
+    const { canvas, views } = setup('select')
+
+    const plain = fireEvent.wheel(canvas, { deltaX: 10, deltaY: 40, clientX: 5, clientY: 5 })
+    fireEvent.wheel(canvas, { deltaY: 40, shiftKey: true })
+    fireEvent.wheel(canvas, { deltaY: 3, deltaMode: 1 })
+
+    expect(plain).toBe(false)
+    // At 200% a screen px is half a drawing px.
+    expect(views.slice(1)).toEqual([
+      { x: -95, y: 70, zoom: 2 },
+      { x: -75, y: 70, zoom: 2 },
+      { x: -75, y: 94, zoom: 2 },
+    ])
+  })
+
+  it('should leave the wheel and a pinch to the page when it may not change the view, as the read-only viewer', () => {
+    const { canvas } = setup('select', { wheel: false })
+
+    expect(fireEvent.wheel(canvas, { deltaY: 40, ctrlKey: true })).toBe(true)
+    expect(gesture(canvas, 'gesturestart', { scale: 1, clientX: 300, clientY: 200 })).toBe(true)
+    expect(gesture(canvas, 'gesturechange', { scale: 2, clientX: 300, clientY: 200 })).toBe(true)
+    // A middle press keeps its default (autoscroll) and drags nothing.
+    expect(fireEvent.mouseDown(canvas, { button: 1 })).toBe(true)
+    fireEvent.pointerDown(canvas, { ...middle, buttons: 4, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(canvas, { ...middle, buttons: 4, clientX: 320, clientY: 200 })
+    expect(canvas.style.cursor).toBe('default')
+  })
+
+  const middle = { pointerId: 1, button: 1, isPrimary: true, pointerType: 'mouse' }
+
+  it('should pan with a middle-button drag, the drawing following the pointer under a grabbing cursor, and dispatch nothing', () => {
+    const { canvas, dispatch, views, show } = setup('rectangle')
+
+    const notPrevented = fireEvent.mouseDown(canvas, { button: 1 })
+    fireEvent.pointerDown(canvas, { ...middle, buttons: 4, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(canvas, { ...middle, buttons: 4, clientX: 320, clientY: 240 })
+    show(views[views.length - 1])
+    const dragging = canvas.style.cursor
+    fireEvent.pointerMove(canvas, { ...middle, buttons: 4, clientX: 330, clientY: 240 })
+    fireEvent.pointerUp(canvas, { ...middle, buttons: 0, clientX: 330, clientY: 240 })
+    fireEvent.pointerMove(canvas, { ...middle, buttons: 0, clientX: 400, clientY: 400 })
+
+    // No autoscroll, and focus stays where it is.
+    expect(notPrevented).toBe(false)
+    // At 200% a screen px is half a drawing px; the view moves against the pointer.
+    expect(views.slice(1)).toEqual([
+      { x: -110, y: 30, zoom: 2 },
+      { x: -115, y: 30, zoom: 2 },
+    ])
+    expect(dragging).toBe('grabbing')
+    expect(canvas.style.cursor).toBe('crosshair')
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('should pan with a primary drag while Space is held, grab then grabbing, and stop when Space is released mid-pan', () => {
+    const { canvas, dispatch, views, hold } = setup('select')
+
+    hold(true)
+    const held = canvas.style.cursor
+    fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+    const dragging = canvas.style.cursor
+    fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 310, clientY: 200 })
+    hold(false)
+    fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 400, clientY: 300 })
+    fireEvent.pointerUp(canvas, { ...primary, buttons: 0, clientX: 400, clientY: 300 })
+    // Space held through a double-click: both presses pan, and nothing opens.
+    hold(true)
+    fireEvent.doubleClick(canvas, { button: 0, clientX: 300, clientY: 200 })
+
+    expect([held, dragging]).toEqual(['grab', 'grabbing'])
+    expect(views.slice(1)).toEqual([{ x: -105, y: 50, zoom: 2 }])
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('should pan on a middle press while an edit is open, leaving the edit open', () => {
+    const onFinishEdit = vi.fn()
+    const { canvas, views } = setup('select', { onFinishEdit })
+
+    fireEvent.pointerDown(canvas, { ...middle, buttons: 4, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(canvas, { ...middle, buttons: 4, clientX: 290, clientY: 200 })
+
+    expect(onFinishEdit).not.toHaveBeenCalled()
+    expect(views.slice(1)).toEqual([{ x: -95, y: 50, zoom: 2 }])
+  })
+
+  /** Safari's trackpad pinch: a non-standard event, its `scale` relative to the gesture's start. */
+  function gesture(canvas: HTMLCanvasElement, type: string, init: { scale?: number; clientX?: number; clientY?: number }) {
+    return canvas.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), init))
+  }
+
+  it('should zoom on a Safari pinch about its point, by its scale since it began, stopping at 400%, and keep it from the page', () => {
+    const { canvas, views } = setup('select')
+    const at = { clientX: 300, clientY: 200 }
+
+    const prevented = [
+      gesture(canvas, 'gesturestart', { scale: 1, ...at }),
+      gesture(canvas, 'gesturechange', { scale: 1.5, ...at }),
+      gesture(canvas, 'gesturechange', { scale: 3, ...at }),
+      // An event without a scale, wherever one may arise, leaves the view alone.
+      gesture(canvas, 'gesturechange', at),
+      gesture(canvas, 'gestureend', { scale: 3, ...at }),
+    ].map((notPrevented) => !notPrevented)
+
+    expect(prevented).toEqual([true, true, true, true, true])
+    expect(views.slice(1).map((v) => v.zoom)).toEqual([3, 4])
+    for (const zoomed of views.slice(1)) {
+      const under = toDrawing(zoomed, { x: 300, y: 200 })
+      expect(under.x).toBeCloseTo(50)
+      expect(under.y).toBeCloseTo(150)
+    }
+  })
+
+  it('should zoom a Safari pinch that carries no point about the last pointer over the canvas, else its centre', () => {
+    const { canvas, views, show } = setup('select', { start: { x: 0, y: 0, zoom: 1 } })
+    const pinch = (scale: number) => {
+      gesture(canvas, 'gesturestart', { scale: 1 })
+      gesture(canvas, 'gesturechange', { scale })
+      gesture(canvas, 'gestureend', { scale })
+      show(views[views.length - 1])
+    }
+
+    // No pointer seen yet: about the canvas's centre (it is 800 x 600).
+    pinch(2)
+    fireEvent.pointerMove(canvas, { ...primary, buttons: 0, clientX: 100, clientY: 50 })
+    pinch(2)
+    // Once the pointer has left, the centre again.
+    fireEvent.pointerLeave(canvas, { ...primary, clientX: 900, clientY: 50 })
+    pinch(0.5)
+
+    expect(views.slice(1)).toEqual([
+      { x: 200, y: 150, zoom: 2 },
+      { x: 225, y: 162.5, zoom: 4 },
+      { x: 125, y: 87.5, zoom: 2 },
+    ])
+  })
+
+  it('should zoom a pinch once though Safari also reports it as a Ctrl+wheel, and zoom on that wheel again after it', () => {
+    const { canvas, views } = setup('select')
+    const at = { clientX: 300, clientY: 200 }
+
+    gesture(canvas, 'gesturestart', { scale: 1, ...at })
+    gesture(canvas, 'gesturechange', { scale: 1.5, ...at })
+    const duringPinch = fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -10, ...at })
+    gesture(canvas, 'gestureend', { scale: 1.5, ...at })
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -100, ...at })
+
+    expect(duringPinch).toBe(false)
+    expect(views.slice(1).map((v) => v.zoom.toFixed(2))).toEqual(['3.00', '3.30'])
+  })
+
+  it('should carry a gesture on with the view: a pan mid-move re-dispatches the pointer where it now is in drawing space', () => {
+    const { canvas, dispatch, views, show } = setup('select')
+    fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 310, clientY: 200, shiftKey: true })
+    dispatch.mockClear()
+
+    fireEvent.wheel(canvas, { deltaY: 40, clientX: 310, clientY: 200 })
+    show(views[1])
+
+    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: 'moveUpdate', point: { x: 55, y: 170 }, shift: true }])
+  })
+
+  it('should carry a draw on with the view: a pan mid-draw re-dispatches the pointer where it now is in drawing space', () => {
+    const { canvas, dispatch, views, show } = setup('rectangle')
+    fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 310, clientY: 200, shiftKey: true })
+    dispatch.mockClear()
+
+    fireEvent.wheel(canvas, { deltaY: 40, clientX: 310, clientY: 200 })
+    show(views[1])
+
+    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: 'drawMove', point: { x: 55, y: 170 }, shift: true }])
+  })
+
+  it.each([
+    ['draw', 'rectangle', 'drawMove'],
+    ['move', 'select', 'moveUpdate'],
+  ] as const)('should carry the live Shift into a %s re-dispatched on a view change, though the pointer never moved', (_, tool, type) => {
+    const { canvas, dispatch, views, show } = setup(tool)
+    fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 310, clientY: 200 })
+
+    fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
+    fireEvent.wheel(canvas, { deltaY: 40, shiftKey: true, clientX: 310, clientY: 200 })
+    show(views[1])
+    fireEvent.keyUp(window, { key: 'Shift', shiftKey: false })
+    fireEvent.wheel(canvas, { deltaY: 40, clientX: 310, clientY: 200 })
+    show(views[2])
+
+    const redispatched = dispatch.mock.calls.map(([action]) => action).filter((action) => action.type === type).slice(-2)
+    expect(redispatched.map((action) => action.shift)).toEqual([true, false])
+  })
+
+  it('should not dispatch on a view change with no gesture under way', () => {
+    const { dispatch, show } = setup('rectangle')
+
+    show({ x: 0, y: 0, zoom: 3 })
+
+    expect(dispatch).not.toHaveBeenCalled()
   })
 })

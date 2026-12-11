@@ -8,28 +8,69 @@ export const TEXT_SIZES = Object.freeze({ S: 16, M: 24, L: 36 })
 /** Line height as a multiple of the font size. A tunable. */
 export const TEXT_LINE_HEIGHT = 1.25
 
-/** The one font stack text uses, not user-choosable. A tunable. */
+/** The Plain face's font stack, and every face's fallback where its own can't be read. A tunable. */
 export const TEXT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
 
 /**
- * The stroke and size new text gets from the Current style: the current stroke
- * is the text colour, and the current font size its size.
+ * The faces text and Labels can be set in (FS-KP5R3 R103): Fireplace (Lora), Plain (the system
+ * sans) and Hand (Caveat), in the panel's order.
  */
-export function newTextStyle(current: Pick<Style, 'stroke' | 'fontSize'>): Pick<TextShape, 'stroke' | 'fontSize'> {
-  return { stroke: current.stroke, fontSize: current.fontSize }
+export const FONTS = ['fireplace', 'plain', 'hand'] as const
+
+export type Font = (typeof FONTS)[number]
+
+/** Whether `value` names a face; anything else in a stored `font` makes the document unreadable. */
+export function isFont(value: unknown): value is Font {
+  return FONTS.includes(value as Font)
+}
+
+/** The face of a shape, edit or style: no `font` is Plain, as stored (R105). */
+export function fontOf({ font }: { font?: Font }): Font {
+  return font ?? 'plain'
+}
+
+/** `styled` in `font`: the key set for Fireplace or Hand, and absent for Plain, so Plain stores nothing. */
+export function withFont<T extends object>(styled: T, font: Font | undefined): T {
+  const next: T & { font?: Font } = { ...styled }
+  if (font === undefined || font === 'plain') delete next.font
+  else next.font = font
+  return next
+}
+
+/** The CSS font family each face paints in, resolved from the page (`canvas/fonts.ts`). */
+export type FontFamilies = Readonly<Record<Font, string>>
+
+/** Every face in the Plain stack: what paints where no face has been resolved (no page, a test). */
+export const PLAIN_FAMILIES: FontFamilies = Object.freeze({
+  fireplace: TEXT_FONT_FAMILY,
+  plain: TEXT_FONT_FAMILY,
+  hand: TEXT_FONT_FAMILY,
+})
+
+/**
+ * The stroke, size and face new text gets from the Current style: the current stroke
+ * is the text colour, the current font size its size, and the current font its face.
+ */
+export function newTextStyle(
+  current: Pick<Style, 'stroke' | 'fontSize' | 'font'>,
+): Pick<TextShape, 'stroke' | 'fontSize' | 'font'> {
+  return withFont({ stroke: current.stroke, fontSize: current.fontSize }, current.font)
 }
 
 /**
- * What text needs measured: the width of one line at a font size, in CSS px, using
- * `textFont(fontSize)`. The real one is canvas-backed and comes from the composition root.
+ * What text needs measured: the width of one line at a font size in a face, in CSS px, using
+ * `textFont(fontSize, font, …)`. The real one is canvas-backed and comes from the composition root.
  */
 export interface TextMeasurer {
-  lineWidth(line: string, fontSize: number): number
+  lineWidth(line: string, fontSize: number, font: Font): number
 }
 
-/** The CSS / canvas font string for text at `fontSize` px; painter, measurer and overlay all use it. */
-export function textFont(fontSize: number): string {
-  return `${fontSize}px ${TEXT_FONT_FAMILY}`
+/**
+ * The canvas font string for text at `fontSize` px in `font`, its family from `families`; the
+ * painter and the measurer both use it (R108). Upright, weight 400 in every face.
+ */
+export function textFont(fontSize: number, font: Font, families: FontFamilies): string {
+  return `${fontSize}px ${families[font]}`
 }
 
 /** The height of one line, in px. */
@@ -42,19 +83,24 @@ export function textLines(text: string): string[] {
   return text.split('\n')
 }
 
-/** Width = the widest measured line; height = lines × font size × line height. */
+/**
+ * Width = the widest line measured in `font` (absent is Plain, as stored); height = lines × font
+ * size × line height, the same in every face.
+ */
 export function measureTextBox(
   text: string,
   fontSize: number,
   measurer: TextMeasurer,
+  font?: Font,
 ): Pick<TextShape, 'width' | 'height'> {
+  const face = fontOf({ font })
   const lines = textLines(text)
   // A reduce, not Math.max(...spread): a huge paste has more lines than a call takes arguments.
-  const width = lines.reduce((widest, line) => Math.max(widest, measurer.lineWidth(line, fontSize)), 0)
+  const width = lines.reduce((widest, line) => Math.max(widest, measurer.lineWidth(line, fontSize, face)), 0)
   return { width, height: lines.length * textLineHeight(fontSize) }
 }
 
-/** A text shape with its top-left at `at`, the string as typed, measured at `fontSize`. */
+/** A text shape with its top-left at `at`, the string as typed, measured at `fontSize` in `font`. */
 export function buildText(
   at: Point,
   text: string,
@@ -62,13 +108,15 @@ export function buildText(
   stroke: string,
   id: string,
   measurer: TextMeasurer,
+  font?: Font,
 ): TextShape {
-  return { id, type: 'text', x: at.x, y: at.y, text, fontSize, ...measureTextBox(text, fontSize, measurer), stroke }
+  const box = measureTextBox(text, fontSize, measurer, font)
+  return withFont({ id, type: 'text', x: at.x, y: at.y, text, fontSize, ...box, stroke }, font)
 }
 
-/** `shape` at `fontSize` px, its width/height re-measured at that size. */
+/** `shape` at `fontSize` px, its width/height re-measured at that size in its own face. */
 export function resizeText(shape: TextShape, fontSize: number, measurer: TextMeasurer): TextShape {
-  return { ...shape, fontSize, ...measureTextBox(shape.text, fontSize, measurer) }
+  return { ...shape, fontSize, ...measureTextBox(shape.text, fontSize, measurer, shape.font) }
 }
 
 /** Empty or whitespace-only text is discarded at commit. */

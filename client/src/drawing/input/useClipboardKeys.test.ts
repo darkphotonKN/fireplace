@@ -8,13 +8,12 @@ import { useClipboardKeys } from './useClipboardKeys'
 
 describe('useClipboardKeys cut', () => {
   const a: BoxShape = { id: 'a', type: 'rectangle', x: 10, y: 10, width: 100, height: 50, ...DEFAULT_STYLE }
-  const canvas = () => ({ width: 800, height: 600 })
 
   function renderWithSelection(ids: string[]) {
     const state = { ...initialEditorState([a]), selectedIds: new Set(ids) }
     const dispatch = vi.fn()
     const clipboard = fakeClipboard()
-    renderHook(() => useClipboardKeys(state, dispatch, clipboard, canvas, true))
+    renderHook(() => useClipboardKeys(state, dispatch, clipboard, true))
     return { dispatch, clipboard }
   }
 
@@ -42,13 +41,12 @@ describe('useClipboardKeys cut', () => {
 
 describe('useClipboardKeys duplicate', () => {
   const a: BoxShape = { id: 'a', type: 'rectangle', x: 10, y: 10, width: 100, height: 50, ...DEFAULT_STYLE }
-  const canvas = () => ({ width: 800, height: 600 })
 
   function renderWithSelection(ids: string[]) {
     const state = { ...initialEditorState([a]), selectedIds: new Set(ids) }
     const dispatch = vi.fn()
     const clipboard = fakeClipboard()
-    renderHook(() => useClipboardKeys(state, dispatch, clipboard, canvas, true))
+    renderHook(() => useClipboardKeys(state, dispatch, clipboard, true))
     return { dispatch, clipboard }
   }
 
@@ -63,13 +61,13 @@ describe('useClipboardKeys duplicate', () => {
     expect(clipboard.nextPaste).not.toHaveBeenCalled()
   })
 
-  it('should mint one id per live selected shape and pass the canvas extent, in one action', () => {
+  it('should mint one id per live selected shape in one action', () => {
     const { dispatch, clipboard } = renderWithSelection(['gone', 'a'])
 
     fireEvent.keyDown(document.body, { key: 'd', metaKey: true })
 
     expect(dispatch).toHaveBeenCalledTimes(1)
-    expect(dispatch).toHaveBeenCalledWith({ type: 'duplicate', ids: [expect.any(String)], canvas: { width: 800, height: 600 } })
+    expect(dispatch).toHaveBeenCalledWith({ type: 'duplicate', ids: [expect.any(String)] })
     expect(clipboard.store).not.toHaveBeenCalled()
     expect(clipboard.nextPaste).not.toHaveBeenCalled()
   })
@@ -77,7 +75,6 @@ describe('useClipboardKeys duplicate', () => {
 
 describe('useClipboardKeys disabled (FS-KP5R3 R3)', () => {
   const a: BoxShape = { id: 'a', type: 'rectangle', x: 10, y: 10, width: 100, height: 50, ...DEFAULT_STYLE }
-  const canvas = () => ({ width: 800, height: 600 })
 
   it.each(['c', 'x', 'v', 'd'])('should leave Ctrl+%s to the page while the editor is not the active surface', (key) => {
     const state = { ...initialEditorState([a]), selectedIds: new Set(['a']) }
@@ -85,7 +82,7 @@ describe('useClipboardKeys disabled (FS-KP5R3 R3)', () => {
     const clipboard = fakeClipboard()
     clipboard.store([a])
     clipboard.store.mockClear()
-    renderHook(() => useClipboardKeys(state, dispatch, clipboard, canvas, false))
+    renderHook(() => useClipboardKeys(state, dispatch, clipboard, false))
 
     const prevented = !fireEvent.keyDown(document.body, { key, ctrlKey: true })
 

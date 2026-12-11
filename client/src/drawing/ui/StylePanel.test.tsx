@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MIXED } from '../model/restyle'
 import { DEFAULT_CURRENT_STYLE, STYLE_PALETTE } from '../model/style'
+import { cssFontFamily } from '../canvas/fonts'
 import { StylePanel } from './StylePanel'
 
 const COLOURS = ['#2B211C', '#E07A5F', '#F2A98A', '#B9583F', '#EC9B5F']
@@ -34,7 +35,7 @@ describe('StylePanel', () => {
     expect(names('Stroke width')).toEqual(['Stroke width thin', 'Stroke width medium', 'Stroke width thick'])
   })
 
-  it('should give every button an accessible name and an aria-pressed state, with no arrowhead toggles', () => {
+  it('should give every button an accessible name and an aria-pressed state, with no Arrowheads group when none is given', () => {
     render(<StylePanel style={NO_FONT_SIZE} onPick={() => {}} />)
 
     const buttons = screen.getAllByRole('button')
@@ -44,6 +45,39 @@ describe('StylePanel', () => {
       expect(b.getAttribute('aria-pressed')).toMatch(/^(true|false)$/)
       expect(b.getAttribute('aria-label')).not.toMatch(/arrow/i)
     }
+  })
+
+  describe('Arrowheads', () => {
+    const ARROW_NAMES = ['Arrowheads none', 'Arrowheads one end', 'Arrowheads both']
+
+    it('should offer None, One end and Both after Width, named, titled and with the given choice pressed', () => {
+      render(<StylePanel style={NO_FONT_SIZE} onPick={() => {}} arrowheads="one" onPickArrowheads={() => {}} />)
+
+      const groups = screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'))
+      expect(groups.indexOf('Arrowheads')).toBe(groups.indexOf('Stroke width') + 1)
+      const buttons = within(screen.getByRole('group', { name: 'Arrowheads' })).getAllByRole('button')
+      expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(ARROW_NAMES)
+      expect(buttons.map((b) => b.getAttribute('title'))).toEqual(['None', 'One end', 'Both'])
+      expect(pressedNames().filter((n) => n?.startsWith('Arrowheads'))).toEqual(['Arrowheads one end'])
+    })
+
+    it('should press no choice when the lines differ (MIXED)', () => {
+      render(<StylePanel style={NO_FONT_SIZE} onPick={() => {}} arrowheads={MIXED} onPickArrowheads={() => {}} />)
+
+      expect(pressedNames().filter((n) => n?.startsWith('Arrowheads'))).toEqual([])
+    })
+
+    it('should report only the arrowheads choice clicked, and no style', () => {
+      const onPick = vi.fn()
+      const onPickArrowheads = vi.fn()
+      render(<StylePanel style={NO_FONT_SIZE} onPick={onPick} arrowheads="none" onPickArrowheads={onPickArrowheads} />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Arrowheads both' }))
+
+      expect(onPickArrowheads).toHaveBeenCalledTimes(1)
+      expect(onPickArrowheads).toHaveBeenCalledWith('both')
+      expect(onPick).not.toHaveBeenCalled()
+    })
   })
 
   it('should mark exactly the default choices pressed for the default style', () => {
@@ -96,7 +130,34 @@ describe('StylePanel', () => {
 
     const sizes = within(screen.getByRole('group', { name: 'Font size' })).getAllByRole('button')
     expect(sizes.map((b) => b.getAttribute('aria-label'))).toEqual(['Font size S', 'Font size M', 'Font size L'])
-    expect(pressedNames()).toEqual(['Stroke ink', 'Fill none', 'Stroke width medium', 'Font size M'])
+    expect(pressedNames()).toEqual(['Stroke ink', 'Fill none', 'Stroke width medium', 'Font size M', 'Font Plain'])
+  })
+
+  it('should offer a Font group after the size group, Fireplace, Plain and Hand, each word in its own face', () => {
+    render(<StylePanel style={DEFAULT_CURRENT_STYLE} onPick={() => {}} />)
+
+    expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label')).slice(-2)).toEqual(['Font size', 'Font'])
+    const faces = within(screen.getByRole('group', { name: 'Font' })).getAllByRole('button')
+    expect(faces.map((b) => [b.getAttribute('aria-label'), b.textContent])).toEqual([
+      ['Font Fireplace', 'Fireplace'],
+      ['Font Plain', 'Plain'],
+      ['Font Hand', 'Hand'],
+    ])
+    const face = (b: HTMLElement) => (b.firstElementChild as HTMLElement).style.fontFamily
+    expect(faces.map(face)).toEqual([cssFontFamily('fireplace'), cssFontFamily('plain'), cssFontFamily('hand')])
+  })
+
+  it('should press the shown face, none when MIXED, and hide the Font group when the style has no font', () => {
+    const { unmount } = render(<StylePanel style={{ fontSize: 24, font: 'hand' }} onPick={() => {}} />)
+    expect(pressedNames()).toEqual(['Font size M', 'Font Hand'])
+    unmount()
+
+    const mixed = render(<StylePanel style={{ fontSize: 24, font: MIXED }} onPick={() => {}} />)
+    expect(pressedNames()).toEqual(['Font size M'])
+    mixed.unmount()
+
+    render(<StylePanel style={{ fontSize: 24 }} onPick={() => {}} />)
+    expect(screen.queryByRole('group', { name: 'Font' })).toBeNull()
   })
 
   it('should caption the size group "Text size" by default and "Label size" for labelled shapes, S/M/L titled Small/Medium/Large', () => {
@@ -159,6 +220,8 @@ describe('StylePanel', () => {
     { name: 'Fill none', want: { fill: null } },
     { name: 'Stroke width thick', want: { strokeWidth: 4 } },
     { name: 'Stroke width thin', want: { strokeWidth: 1 } },
+    { name: 'Font Hand', want: { font: 'hand' } },
+    { name: 'Font Fireplace', want: { font: 'fireplace' } },
   ]
 
   for (const tc of clicks) {

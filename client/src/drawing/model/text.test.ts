@@ -5,18 +5,22 @@ import {
   isBlankText,
   measureTextBox,
   newTextStyle,
+  PLAIN_FAMILIES,
   resizeText,
   textFont,
   textLines,
   TEXT_FONT_FAMILY,
   TEXT_LINE_HEIGHT,
   TEXT_SIZES,
+  type Font,
   type TextMeasurer,
 } from './text'
 
-/** One px per character, times font size / 10, so widths are easy to read. */
+/** One px per character, times font size / 10, so widths are easy to read; Hand is twice as wide. */
 function fakeMeasurer() {
-  const measurer = { lineWidth: vi.fn((line: string, fontSize: number) => (line.length * fontSize) / 10) }
+  const measurer = {
+    lineWidth: vi.fn((line: string, fontSize: number, font: Font) => ((font === 'hand' ? 2 : 1) * line.length * fontSize) / 10),
+  }
   return measurer satisfies TextMeasurer
 }
 
@@ -27,12 +31,16 @@ describe('text tunables', () => {
     expect(TEXT_FONT_FAMILY).toMatch(/sans-serif$/)
   })
 
-  it('should give new text the default stroke and size M from the default style', () => {
+  it('should give new text the default stroke and size M from the default style, in Plain (no font key)', () => {
     expect(newTextStyle(DEFAULT_CURRENT_STYLE)).toEqual({ stroke: DEFAULT_STYLE.stroke, fontSize: 24 })
   })
 
-  it('should build the canvas font string from the px size and the stack', () => {
-    expect(textFont(20)).toBe(`20px ${TEXT_FONT_FAMILY}`)
+  it('should build the canvas font string from the px size and the face\'s family', () => {
+    const families = { fireplace: "'Lora', serif", plain: TEXT_FONT_FAMILY, hand: "'Caveat', cursive" }
+
+    expect(textFont(20, 'plain', PLAIN_FAMILIES)).toBe(`20px ${TEXT_FONT_FAMILY}`)
+    expect(textFont(20, 'fireplace', families)).toBe("20px 'Lora', serif")
+    expect(textFont(36, 'hand', families)).toBe("36px 'Caveat', cursive")
   })
 })
 
@@ -76,13 +84,21 @@ describe('measureTextBox', () => {
     expect(box.height).toBe(200_001 * 25)
   })
 
-  it('should measure each line at the given font size', () => {
+  it('should measure each line at the given font size, in Plain when no face is given', () => {
     const measurer = fakeMeasurer()
     measureTextBox('ab\ncde', 36, measurer)
     expect(measurer.lineWidth.mock.calls).toEqual([
-      ['ab', 36],
-      ['cde', 36],
+      ['ab', 36, 'plain'],
+      ['cde', 36, 'plain'],
     ])
+  })
+
+  it('should measure in the given face, the height the same in every face', () => {
+    const plain = measureTextBox('abcd', 20, fakeMeasurer())
+    const hand = measureTextBox('abcd', 20, fakeMeasurer(), 'hand')
+
+    expect(hand.width).toBeCloseTo(2 * plain.width, 10)
+    expect(hand.height).toBe(plain.height)
   })
 })
 
@@ -99,10 +115,20 @@ describe('buildText', () => {
       y: 20,
       text: 'ab\ncde',
       fontSize: 24,
-      width: measurer.lineWidth('cde', 24),
+      width: measurer.lineWidth('cde', 24, 'plain'),
       height: 2 * 24 * 1.25,
       stroke: '#1e1e1e',
     })
+  })
+
+  it('should store a Fireplace or Hand face and measure in it, and store none for Plain', () => {
+    const hand = buildText({ x: 0, y: 0 }, 'abc', 20, '#1e1e1e', 't', fakeMeasurer(), 'hand')
+    const plain = buildText({ x: 0, y: 0 }, 'abc', 20, '#1e1e1e', 't', fakeMeasurer(), 'plain')
+
+    expect(hand.font).toBe('hand')
+    expect(hand.width).toBeCloseTo(12, 10)
+    expect(plain).not.toHaveProperty('font')
+    expect(plain.width).toBeCloseTo(6, 10)
   })
 
   it('should store the string as typed, untrimmed', () => {
@@ -113,11 +139,12 @@ describe('buildText', () => {
 })
 
 describe('newTextStyle', () => {
-  it('should take the Current stroke as the text colour and the Current font size', () => {
-    const current: Style = { stroke: '#e03131', fill: '#ffffff', strokeWidth: 4, fontSize: TEXT_SIZES.L }
+  it('should take the Current stroke as the text colour, the Current font size and the Current font', () => {
+    const current: Style = { stroke: '#e03131', fill: '#ffffff', strokeWidth: 4, fontSize: TEXT_SIZES.L, font: 'hand' }
     expect(newTextStyle(current)).toEqual({
       stroke: '#e03131',
       fontSize: 36,
+      font: 'hand',
     })
   })
 })
@@ -147,10 +174,16 @@ describe('resizeText', () => {
     resizeText(shape, 36, measurer)
 
     expect(measurer.lineWidth.mock.calls).toEqual([
-      ['ab', 36],
-      ['cde', 36],
+      ['ab', 36, 'plain'],
+      ['cde', 36, 'plain'],
     ])
     expect(shape).toEqual(before)
+  })
+
+  it('should re-measure a text in its own face', () => {
+    const hand = buildText({ x: 0, y: 0 }, 'abc', 20, '#1e1e1e', 't', fakeMeasurer(), 'hand')
+
+    expect(resizeText(hand, 30, fakeMeasurer()).width).toBeCloseTo(18, 10)
   })
 })
 

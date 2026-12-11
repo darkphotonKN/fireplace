@@ -36,8 +36,9 @@ describe('STYLE_PALETTE', () => {
 })
 
 describe('DEFAULT_CURRENT_STYLE', () => {
-  it('should be the default shape style at font size M', () => {
-    expect(DEFAULT_CURRENT_STYLE).toEqual({ ...DEFAULT_STYLE, fontSize: 24 })
+  it('should be the default shape style at font size M, in Plain (FS-KP5R3 R106)', () => {
+    expect(DEFAULT_CURRENT_STYLE).toEqual({ ...DEFAULT_STYLE, fontSize: 24, font: 'plain' })
+    expect(DEFAULT_STYLE).not.toHaveProperty('font')
     expect(STYLE_PALETTE.fontSizes.find((s) => s.value === DEFAULT_CURRENT_STYLE.fontSize)?.name).toBe('M')
   })
 })

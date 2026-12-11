@@ -1,11 +1,15 @@
 import { useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent } from 'react'
+import { cssFontFamily } from '../canvas/fonts'
 import { haloTextShadow, labelInk, type Backdrop } from '../canvas/ink'
+import { START_VIEW, toScreen, type View } from '../canvas/view'
 import type { LabelEditorLayout } from '../model/label'
-import { TEXT_FONT_FAMILY } from '../model/text'
+import type { Font } from '../model/text'
 
 export interface LabelEditorProps {
   /** Where and how the text shows: the layout the finished Label will paint with. */
   layout: LabelEditorLayout
+  /** The shape's face, which its Label is laid out and painted in. Absent is Plain. */
+  font?: Font
   text: string
   /** The shape's stroke colour and fill (`null` for none, and for a line), which pick its Label's ink. */
   stroke: string
@@ -17,17 +21,30 @@ export interface LabelEditorProps {
   onCommit: () => void
   /** Close the edit, leaving the Label as it was. */
   onCancel: () => void
+  /** The view the canvas paints through: the editor sits on the Label's paint and follows it (R86). */
+  view?: View
 }
 
 /**
- * The Label editor: a bare `<textarea>` over the box `layout` gives, in canvas
- * coordinates (it sits in the editor, whose top-left is the canvas's), its
- * lines centred and, when the layout wraps (a box, not a line), wrapped at the layout's size, in the
+ * The Label editor: a bare `<textarea>` over the box `layout` gives, in drawing space, shown where
+ * it paints through `view` at the zoom's size (it sits in the editor, whose top-left is the
+ * canvas's; a pan or zoom only moves it, FS-KP5R3 R86), its lines centred and, when the layout wraps (a box, not a line), wrapped at the layout's size, in the
  * shape's ink and halo. It scrolls only when
  * the layout says so, and never shows past its box. Where it sits is the caller's: this only
  * shows and keys the text. Unlike the text overlay, Enter finishes and Escape cancels.
  */
-export function LabelEditor({ layout, text, stroke, fill, backdrop, onChange, onCommit, onCancel }: LabelEditorProps) {
+export function LabelEditor({
+  layout,
+  font = 'plain',
+  text,
+  stroke,
+  fill,
+  backdrop,
+  onChange,
+  onCommit,
+  onCancel,
+  view = START_VIEW,
+}: LabelEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
 
   // Focused on open, caret at the end.
@@ -67,6 +84,8 @@ export function LabelEditor({ layout, text, stroke, fill, backdrop, onChange, on
   const { box, fontSize, lineHeight, scroll, wrap } = layout
   // The ink the canvas paints the finished Label in.
   const ink = labelInk(stroke, fill, backdrop)
+  const { zoom } = view
+  const at = toScreen(view, box)
 
   return (
     <textarea
@@ -79,10 +98,10 @@ export function LabelEditor({ layout, text, stroke, fill, backdrop, onChange, on
       onBlur={onBlur}
       style={{
         position: 'absolute',
-        left: box.x,
-        top: box.y,
-        width: box.width,
-        height: box.height,
+        left: at.x,
+        top: at.y,
+        width: box.width * zoom,
+        height: box.height * zoom,
         margin: 0,
         padding: 0,
         borderWidth: 0,
@@ -99,12 +118,12 @@ export function LabelEditor({ layout, text, stroke, fill, backdrop, onChange, on
         overflowY: scroll ? 'auto' : 'hidden',
         // A scrollbar would narrow the text and wrap it differently from the painted Label.
         scrollbarWidth: 'none',
-        // The same family, px size and line height the canvas paints the Label in.
-        fontFamily: TEXT_FONT_FAMILY,
-        fontSize,
-        lineHeight: `${lineHeight}px`,
+        // The same face, px size and line height the canvas paints the Label in.
+        fontFamily: cssFontFamily(font),
+        fontSize: fontSize * zoom,
+        lineHeight: `${lineHeight * zoom}px`,
         color: ink.colour,
-        textShadow: haloTextShadow(ink.halo),
+        textShadow: haloTextShadow(ink.halo, zoom),
       }}
     />
   )

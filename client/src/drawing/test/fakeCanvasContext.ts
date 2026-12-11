@@ -70,6 +70,7 @@ export function fakeCanvasContext() {
   const fillNow = (): string => (state.shadowBlur > 0 ? HALO_PASS : state.fillStyle)
   return Object.assign(state, {
     setTransform: vi.fn(),
+    transform: vi.fn(),
     getTransform: vi.fn(() => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 })),
     clearRect: vi.fn(),
     strokeRect: vi.fn<(x: number, y: number, width: number, height: number) => string>(strokeNow),
@@ -77,12 +78,13 @@ export function fakeCanvasContext() {
     beginPath: vi.fn(),
     ellipse: vi.fn(),
     arc: vi.fn(),
-    createRadialGradient: vi.fn(fakeGradient),
+    createLinearGradient: vi.fn(fakeGradient),
     stroke: vi.fn<() => string>(strokeNow),
     fillRect: vi.fn(),
     fill: vi.fn<() => string>(fillNow),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
     closePath: vi.fn(),
     save: vi.fn(),
     restore: vi.fn(),
