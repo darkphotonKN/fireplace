@@ -1,30 +1,26 @@
 import { cn } from '@/lib/utils';
-import type { Milestone, MilestoneReading } from '@/lib/milestones';
+import { progressTitle, type MilestoneReading } from '@/lib/milestones';
 
 /**
- * A plan's progress across its milestones (FS-FSFEC R15–R21): the headline
- * "N of M milestones" and one segment per milestone, each filled to that
- * milestone's own progress. Nothing is averaged or weighted, so a big
- * milestone at 9/10 still reads as nearly there and can't swamp small ones.
+ * A plan's progress across its milestones on a dashboard Continue card
+ * (FS-FSFEC R23–R28): the headline "N of M milestones" and one segment per
+ * milestone, each filled to that milestone's own progress. Nothing is averaged
+ * or weighted, so a big milestone at 9/10 still reads as nearly there and
+ * can't swamp small ones. The plan header draws `MilestoneRibbon` instead.
  *
- * The headline is the text equivalent; the fills are decorative and each
- * segment titles its milestone for anyone hovering (R21).
+ * It settles into a row that is already on screen without changing its
+ * height (R27): it takes that row's size and colour, and the track takes
+ * whatever width the headline leaves. The headline is the text equivalent;
+ * the fills are decorative and each segment titles its milestone (R21).
  */
 
 export interface MilestoneStripProps {
   reading: MilestoneReading;
   /**
-   * `accent` in the plan header; `neutral` where the accent colour is spoken
-   * for elsewhere on the screen, as on the dashboard (R28).
+   * `neutral` where the accent colour is spoken for elsewhere on the screen,
+   * as on the dashboard (R28).
    */
   tone?: 'accent' | 'neutral';
-  /**
-   * `stacked` puts the headline above the track, as in the plan header.
-   * `inline` puts the track and the headline on one line, so the strip can
-   * settle into a row that is already on screen without changing its height,
-   * as on a Continue card (R27).
-   */
-  layout?: 'stacked' | 'inline';
   className?: string;
 }
 
@@ -45,23 +41,6 @@ function columnGap(total: number): string {
   return `min(${GAP_PX.tight}px, ${slice}%)`;
 }
 
-// Inline sits in someone else's text row, so it takes that row's size and
-// colour, and the track takes whatever width the headline leaves (R27). The
-// headline stays first in the DOM, the text equivalent read before the
-// decorative track, and `row-reverse` draws the track ahead of it.
-const LAYOUT = {
-  stacked: {
-    strip: 'space-y-1.5',
-    headline: 'text-sm text-foreground/60',
-    track: '',
-  },
-  inline: {
-    strip: 'flex min-w-0 flex-1 flex-row-reverse items-center gap-3',
-    headline: 'shrink-0 whitespace-nowrap',
-    track: 'min-w-0 flex-1',
-  },
-};
-
 const FILL = {
   accent: 'bg-primary',
   neutral: 'bg-foreground/45',
@@ -70,7 +49,6 @@ const FILL = {
 export default function MilestoneStrip({
   reading,
   tone = 'accent',
-  layout = 'stacked',
   className,
 }: MilestoneStripProps) {
   const { milestones, closed, total } = reading;
@@ -78,8 +56,13 @@ export default function MilestoneStrip({
   if (total === 0) return null;
 
   return (
-    <div className={cn(LAYOUT[layout].strip, className)} data-milestone-strip>
-      <p className={cn('tabular-nums', LAYOUT[layout].headline)}>
+    <div
+      className={cn('flex min-w-0 flex-1 flex-row-reverse items-center gap-3', className)}
+      data-milestone-strip
+    >
+      {/* First in the DOM, the text read before the decorative track;
+          row-reverse draws the track ahead of it. */}
+      <p className="shrink-0 whitespace-nowrap tabular-nums">
         {closed} of {total} {total === 1 ? 'milestone' : 'milestones'}
       </p>
       {/* A grid rather than flex: one equal column per milestone that may
@@ -88,7 +71,7 @@ export default function MilestoneStrip({
       <div
         data-milestone-track
         aria-hidden
-        className={cn('grid', LAYOUT[layout].track)}
+        className="grid min-w-0 flex-1"
         style={{
           gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))`,
           columnGap: columnGap(total),
@@ -98,7 +81,7 @@ export default function MilestoneStrip({
           <span
             key={m.id}
             data-milestone-segment
-            title={segmentTitle(m)}
+            title={progressTitle(m)}
             className="h-1.5 overflow-hidden rounded-full bg-foreground/[0.08]"
           >
             <span
@@ -116,8 +99,3 @@ export default function MilestoneStrip({
   );
 }
 
-function segmentTitle(m: Milestone): string {
-  if (m.closed) return `${m.title}: done`;
-  if (m.steps.total === 0) return `${m.title}: not done`;
-  return `${m.title}: ${m.steps.done}/${m.steps.total} steps`;
-}
