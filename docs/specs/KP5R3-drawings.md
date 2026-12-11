@@ -2899,7 +2899,7 @@ a detail picked here.
 - Edge anchors or binding to a point other than the centre; a key that suspends snapping.
 
 ## Change: Pen
-Status: work-order
+Status: shipped
 Date: 2026-12-12
 
 Today the editor has six Tools (`editor/editorState.ts Tool`: Select, the box tools Rectangle and
