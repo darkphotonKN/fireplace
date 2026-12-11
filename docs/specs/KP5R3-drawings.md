@@ -1700,7 +1700,7 @@ reason. Interaction: §Change: Room to breathe has no hand tool, so 1–6 stay s
 - A shortcuts help sheet.
 
 ## Change: Double-click to type
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 Today a double-click under Select edits what it lands on and nothing else: the canvas sends
@@ -1782,7 +1782,7 @@ section to ship.
 - Centring the new text on the point, or any snapping.
 
 ## Change: Four text sizes
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 Text sizes today are three, `TEXT_SIZES = { S: 16, M: 24, L: 36 }` (`model/text.ts`), offered in
@@ -1855,7 +1855,7 @@ to type, R120) takes the Current size, so it starts Medium too.
 - Changing the Label floor. *(charter default D2)*
 
 ## Change: Enter is a new line
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 The two editors key Enter differently today. The text editor (`ui/TextEditor.tsx`) leaves Enter
@@ -1929,7 +1929,7 @@ in the same text editor, so these keys apply to it.
 - A shortcuts help sheet.
 
 ## Change: Rounded boxes
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 Rectangles have square corners today: `canvas/paint.ts paintShape` fills with `fillRect` and
