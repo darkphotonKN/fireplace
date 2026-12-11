@@ -24,8 +24,8 @@ import { canUndo, EMPTY_HISTORY, HISTORY_DEPTH } from './history'
 
 const existing: Shape = { id: 'old', type: 'rectangle', x: 0, y: 0, width: 10, height: 10, ...DEFAULT_STYLE }
 /**
- * `existing`, far beyond any line end these tests draw: a box's centre within 24 px would bind the
- * end (FS-KP5R3 R169), and these lines are drawn free.
+ * `existing`, far beyond any line end these tests draw: an end over a box or within 24 px outside its
+ * outline would bind to it (FS-KP5R3 R169, R182), and these lines are drawn free.
  */
 const existingOutOfReach: Shape = { ...existing, x: -1000, y: -1000 }
 
@@ -3507,7 +3507,7 @@ describe('editorReducer resizing and dragging line ends', () => {
 })
 
 describe.each(['line', 'arrow'] as const)('editorReducer: a drawn %s’s ends snap to box centres (FS-KP5R3 R171)', (tool) => {
-  // Centres (50, 50) and (350, 50).
+  // Centres (50, 50) and (350, 50); the square spans x 0 to 100, the oval (radius 50) x 300 to 400.
   const square: BoxShape = { id: 'sq', type: 'rectangle', x: 0, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
   const oval: BoxShape = { id: 'ov', type: 'ellipse', x: 300, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
   const boxes = () => run(initialEditorState([square, oval]), [chooseTool(tool)])
@@ -3527,28 +3527,38 @@ describe.each(['line', 'arrow'] as const)('editorReducer: a drawn %s’s ends sn
     })
   })
 
-  it('should keep the reach 24 screen px at any zoom: 12 drawing px at 200%', () => {
+  it('should keep the reach 24 screen px past the outline at any zoom: 12 drawing px at 200%', () => {
+    // The square's right edge is x = 100: 12 drawing px past it is x = 112.
     const near = run(boxes(), [
-      { type: 'drawStart', point: { x: 62, y: 50 }, shift: false, zoom: 2 },
+      { type: 'drawStart', point: { x: 112, y: 50 }, shift: false, zoom: 2 },
       { type: 'drawEnd', point: { x: 200, y: 50 }, shift: false, id: 'new', zoom: 2 },
     ])
     const far = run(boxes(), [
-      { type: 'drawStart', point: { x: 63, y: 50 }, shift: false, zoom: 2 },
+      { type: 'drawStart', point: { x: 113, y: 50 }, shift: false, zoom: 2 },
       { type: 'drawEnd', point: { x: 200, y: 50 }, shift: false, id: 'new', zoom: 2 },
     ])
 
     expect(drawn(near)).toMatchObject({ x1: 50, y1: 50, startBind: 'sq' })
-    expect(drawn(far)).toMatchObject({ x1: 63, y1: 50 })
+    expect(drawn(far)).toMatchObject({ x1: 113, y1: 50 })
     expect('startBind' in drawn(far)).toBe(false)
   })
 
-  it('should leave an end 30 screen px from every centre free where it was', () => {
+  it('should bind an end 24 screen px outside an outline', () => {
     const next = run(boxes(), [
-      { type: 'drawStart', point: { x: 80, y: 50 }, shift: false, zoom: 1 },
-      { type: 'drawEnd', point: { x: 320, y: 50 }, shift: false, id: 'new', zoom: 1 },
+      { type: 'drawStart', point: { x: 124, y: 50 }, shift: false, zoom: 1 },
+      { type: 'drawEnd', point: { x: 276, y: 50 }, shift: false, id: 'new', zoom: 1 },
     ])
 
-    expect(drawn(next)).toMatchObject({ x1: 80, y1: 50, x2: 320, y2: 50 })
+    expect(drawn(next)).toMatchObject({ x1: 50, y1: 50, x2: 350, y2: 50, startBind: 'sq', endBind: 'ov' })
+  })
+
+  it('should leave an end 25 or 30 screen px outside every outline free where it was', () => {
+    const next = run(boxes(), [
+      { type: 'drawStart', point: { x: 125, y: 50 }, shift: false, zoom: 1 },
+      { type: 'drawEnd', point: { x: 270, y: 50 }, shift: false, id: 'new', zoom: 1 },
+    ])
+
+    expect(drawn(next)).toMatchObject({ x1: 125, y1: 50, x2: 270, y2: 50 })
     expect('startBind' in drawn(next) || 'endBind' in drawn(next)).toBe(false)
   })
 
@@ -3569,13 +3579,20 @@ describe.each(['line', 'arrow'] as const)('editorReducer: a drawn %s’s ends sn
   })
 
   it('should apply Shift’s 45° before the snap, the bound end then on the centre', () => {
-    // Raw, (340, 90) is 41 px from the oval's centre; snapped to 0° from (50, 50) it is (342.7, 50).
-    const next = run(boxes(), [
+    // Raw, (300, 140) is 103 px from the oval's centre, 29 outside its outline; snapped to 0° from
+    // (50, 50) it is (315.7, 50), over the oval.
+    const shifted = run(boxes(), [
       { type: 'drawStart', point: { x: 50, y: 50 }, shift: true, zoom: 1 },
-      { type: 'drawEnd', point: { x: 340, y: 90 }, shift: true, id: 'new', zoom: 1 },
+      { type: 'drawEnd', point: { x: 300, y: 140 }, shift: true, id: 'new', zoom: 1 },
+    ])
+    const raw = run(boxes(), [
+      { type: 'drawStart', point: { x: 50, y: 50 }, shift: false, zoom: 1 },
+      { type: 'drawEnd', point: { x: 300, y: 140 }, shift: false, id: 'new', zoom: 1 },
     ])
 
-    expect(drawn(next)).toMatchObject({ x1: 50, y1: 50, x2: 350, y2: 50, startBind: 'sq', endBind: 'ov' })
+    expect(drawn(shifted)).toMatchObject({ x1: 50, y1: 50, x2: 350, y2: 50, startBind: 'sq', endBind: 'ov' })
+    expect(drawn(raw)).toMatchObject({ x1: 50, y1: 50, x2: 300, y2: 140, startBind: 'sq' })
+    expect('endBind' in drawn(raw)).toBe(false)
   })
 
   it('should snap the preview live and show the target, re-found when Shift toggles, gone out of reach, at release and cancel', () => {
@@ -3587,14 +3604,15 @@ describe.each(['line', 'arrow'] as const)('editorReducer: a drawn %s’s ends sn
     expect(draftPreview(snapping.draft)).toEqual({ type: 'line', x1: 50, y1: 50, x2: 350, y2: 50, ...arrows, startBind: 'sq', endBind: 'ov' })
     expect(snapTarget(snapping.draft, snapping.shapes)).toBe(oval)
 
+    // (300, 140) is 29 px outside the oval's outline; Shift's 0° from (50, 50) puts it over the oval.
     const raw = run(pressed, [
-      { type: 'drawMove', point: { x: 340, y: 90 }, shift: false, zoom: 1 },
+      { type: 'drawMove', point: { x: 300, y: 140 }, shift: false, zoom: 1 },
     ])
     expect(snapTarget(raw.draft, raw.shapes)).toBeNull()
     const shifted = editorReducer(raw, { type: 'setShift', shift: true, zoom: 1 })
     expect(snapTarget(shifted.draft, shifted.shapes)).toBe(oval)
     const unshifted = editorReducer(shifted, { type: 'setShift', shift: false, zoom: 1 })
-    expect(draftPreview(unshifted.draft)).toEqual({ type: 'line', x1: 50, y1: 50, x2: 340, y2: 90, ...arrows, startBind: 'sq' })
+    expect(draftPreview(unshifted.draft)).toEqual({ type: 'line', x1: 50, y1: 50, x2: 300, y2: 140, ...arrows, startBind: 'sq' })
 
     const left = editorReducer(snapping, { type: 'drawMove', point: { x: 200, y: 200 }, shift: false, zoom: 1 })
     expect(snapTarget(left.draft, left.shapes)).toBeNull()
@@ -3665,15 +3683,20 @@ describe('editorReducer: dragging a line’s end binds, rebinds or frees it (FS-
     expect(editorReducer(rebound, { type: 'undo' }).shapes).toBe(before.shapes)
   })
 
-  it('should keep the reach 24 screen px at 200%: an end dropped 30 screen px from every centre comes free', () => {
-    // 15 drawing px above the oval's centre at zoom 2; at 100% it would bind.
-    const at2 = (type: 'pressAt' | 'moveEnd', point: Point): EditorAction => ({ type, point, shift: false, zoom: 2 })
+  it('should keep the reach 24 screen px past the outline at 200%: an end dropped 30 screen px outside every outline comes free', () => {
+    // The oval's top is y = 300. At zoom 2, 24 screen px above it is y = 288 and 30 is y = 285; at
+    // 100% y = 285 is 15 px above it, in reach.
+    const at = (zoom: number) => (type: 'pressAt' | 'moveEnd', point: Point): EditorAction => ({ type, point, shift: false, zoom })
 
-    const done = run(start(), [at2('pressAt', painted), at2('moveEnd', { x: 50, y: 335 })])
+    const near = run(start(), [at(2)('pressAt', painted), at(2)('moveEnd', { x: 50, y: 288 })])
+    const done = run(start(), [at(2)('pressAt', painted), at(2)('moveEnd', { x: 50, y: 285 })])
+    const at100 = run(start(), [at(1)('pressAt', painted), at(1)('moveEnd', { x: 50, y: 285 })])
 
+    expect(dragged(near)).toMatchObject({ x2: 50, y2: 350, endBind: 'ov' })
     expect(dragged(done).x2).toBeCloseTo(50, 6)
-    expect(dragged(done).y2).toBeCloseTo(335, 6)
+    expect(dragged(done).y2).toBeCloseTo(285, 6)
     expect('endBind' in dragged(done)).toBe(false)
+    expect(dragged(at100)).toMatchObject({ x2: 50, y2: 350, endBind: 'ov' })
   })
 })
 

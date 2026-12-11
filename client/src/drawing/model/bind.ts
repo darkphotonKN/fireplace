@@ -12,7 +12,7 @@ import type { BoxShape, Drawing, LineShape, Shape } from './shape'
  * where it is painted (`loosen`, `loosened`), and a copy's binds name its boxes' copies (`rebound`).
  */
 
-/** How near, in screen px, a line end must come to a box's centre to snap to it (R169). A tunable. */
+/** How far, in screen px, outside a box's outline a line end may be and still snap to it (R182). A tunable. */
 export const BIND_REACH = 24
 
 /** A line's binds: the ids of the boxes its ends are bound to, absent for a free end. */
@@ -31,10 +31,24 @@ function isTarget(shape: Shape): shape is BoxShape {
 }
 
 /**
- * The box an end at `point` snaps to (R169): a rectangle or an ellipse whose centre is within
- * BIND_REACH screen px at `zoom`, edges inclusive; the nearest, and on a tie the topmost (later in
- * the list). `skip` names the box the line's other end holds, never a target for this one. Null when
- * none is in reach.
+ * Whether `point` is over `box` or within `reach` (drawing px) outside its outline (R182): the
+ * rectangle grown by `reach` on every side, or the ellipse with `reach` added to both radii.
+ */
+function inReach(box: BoxShape, point: Point, reach: number): boolean {
+  const { x, y } = boxCentre(box)
+  const rx = Math.abs(box.width) / 2 + reach
+  const ry = Math.abs(box.height) / 2 + reach
+  const dx = point.x - x
+  const dy = point.y - y
+  if (box.type === 'rectangle') return Math.abs(dx) <= rx && Math.abs(dy) <= ry
+  return (dx / rx) ** 2 + (dy / ry) ** 2 <= 1
+}
+
+/**
+ * The box an end at `point` snaps to (R169, R182): a rectangle or an ellipse the point is over, or
+ * within BIND_REACH screen px at `zoom` outside its outline, edges inclusive; of those, the one whose
+ * centre is nearest, and on a tie the topmost (later in the list). `skip` names the box the line's
+ * other end holds, never a target for this one. Null when none is in reach.
  */
 export function bindTarget(shapes: Drawing, point: Point, zoom = 1, skip?: string): BoxShape | null {
   const reach = BIND_REACH / zoom
@@ -42,9 +56,10 @@ export function bindTarget(shapes: Drawing, point: Point, zoom = 1, skip?: strin
   let nearest = Infinity
   for (const shape of shapes) {
     if (!isTarget(shape) || shape.id === skip) continue
+    if (!inReach(shape, point, reach)) continue
     const { x, y } = boxCentre(shape)
     const distance = Math.hypot(point.x - x, point.y - y)
-    if (distance <= reach && distance <= nearest) {
+    if (distance <= nearest) {
       best = shape
       nearest = distance
     }

@@ -251,16 +251,24 @@ describe('reshape a line end in a drawing with boxes (FS-KP5R3 R172)', () => {
   const paintedStart = { x: 101, y: 50 }
   const drag = (handle: Handle, from: Point, to: Point, shift = false, zoom = 1) => dragged(line, handle, from, to, shift, zoom, drawing) as LineShape
 
-  it('should start a bound end’s drag from its painted end, freeing it beyond reach: 1 px moves it 1 px', () => {
-    const moved = drag('start', paintedStart, { x: 102, y: 51 })
+  it('should start a bound end’s drag from its painted end, freeing it beyond reach: dropped 25 px past the outline it moves by the drag', () => {
+    const moved = drag('start', paintedStart, { x: 125, y: 51 })
 
-    expect(moved.x1).toBeCloseTo(102, 6)
+    expect(moved.x1).toBeCloseTo(125, 6)
     expect(moved.y1).toBeCloseTo(51, 6)
     expect('startBind' in moved).toBe(false)
     expect(moved).toMatchObject({ x2: 300, y2: 50, endArrow: true })
   })
 
-  it('should bind an end dropped in reach of a centre: its own box kept, another box taken', () => {
+  it('should keep a bound end bound through a small slip of its handle: 1 px, or up to 24 px past the outline, commits no change', () => {
+    const slip = reshape(grabHandle(line, 'start', paintedStart, drawing), { x: 102, y: 51 }, false, 1, drawing)
+
+    expect(slip.shape).toBe(line)
+    expect(slip.snap).toBe('b')
+    expect(drag('start', paintedStart, { x: 124, y: 51 })).toBe(line)
+  })
+
+  it('should bind an end dropped in reach of an outline: its own box kept, another box taken', () => {
     expect(drag('start', paintedStart, { x: 60, y: 55 })).toBe(line)
     expect(drag('start', paintedStart, { x: 305, y: 240 })).toMatchObject({ x1: 300, y1: 250, startBind: 'c' })
     expect(drag('end', { x: 300, y: 50 }, { x: 305, y: 240 })).toMatchObject({ x1: 50, y1: 50, startBind: 'b', x2: 300, y2: 250, endBind: 'c' })
@@ -273,13 +281,15 @@ describe('reshape a line end in a drawing with boxes (FS-KP5R3 R172)', () => {
     expect('endBind' in moved).toBe(false)
   })
 
-  it('should keep the reach 24 screen px at the view zoom: 12 drawing px at 200%', () => {
-    const near = drag('end', { x: 300, y: 50 }, { x: 300, y: 238 }, false, 2)
-    const far = drag('end', { x: 300, y: 50 }, { x: 300, y: 237 }, false, 2)
+  it('should keep the reach 24 screen px past the outline at the view zoom: 12 drawing px at 200%', () => {
+    // The oval's top is at y = 200: 12 drawing px above it is y = 188.
+    const near = drag('end', { x: 300, y: 50 }, { x: 300, y: 188 }, false, 2)
+    const far = drag('end', { x: 300, y: 50 }, { x: 300, y: 187 }, false, 2)
 
     expect(near).toMatchObject({ x2: 300, y2: 250, endBind: 'c' })
-    expect(far).toMatchObject({ x2: 300, y2: 237 })
+    expect(far).toMatchObject({ x2: 300, y2: 187 })
     expect('endBind' in far).toBe(false)
+    expect(drag('end', { x: 300, y: 50 }, { x: 300, y: 187 }, false, 1)).toMatchObject({ x2: 300, y2: 250, endBind: 'c' })
   })
 
   it('should snap to 45° around the other end’s stored point, not its painted one, with Shift', () => {
