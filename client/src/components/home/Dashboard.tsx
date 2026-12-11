@@ -201,6 +201,6 @@ function ProgressSlot({ progress }: { progress: CardProgress | null }) {
   if (!progress) return null;
   if (progress.kind === "count") return <>{`${progress.done}/${progress.total}`}</>;
   return (
-    <MilestoneStrip reading={progress.reading} tone="neutral" layout="inline" />
+    <MilestoneStrip reading={progress.reading} tone="neutral" />
   );
 }

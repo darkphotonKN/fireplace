@@ -140,6 +140,16 @@ export function findMilestone<T extends MilestoneSourceItem>(
   return { milestone, item, steps };
 }
 
+/**
+ * A milestone's progress in words, as a strip or ribbon segment titles it for
+ * anyone hovering (FS-FSFEC R21).
+ */
+export function progressTitle(m: Milestone): string {
+  if (m.closed) return `${m.title}: done`;
+  if (m.steps.total === 0) return `${m.title}: not done`;
+  return `${m.title}: ${m.steps.done}/${m.steps.total} steps`;
+}
+
 /** Task steps only: note children are shown but never counted (R1, R6). */
 function stepsOf(items: readonly MilestoneSourceItem[], parentId: string) {
   const steps = items.filter(

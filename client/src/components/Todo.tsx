@@ -85,7 +85,7 @@ import {
 } from '@/lib/nesting';
 import { pagesOf, PAGE_SIZE } from '@/lib/paging';
 import ChecklistGrid from '@/components/ChecklistGrid';
-import MilestoneStrip from '@/components/MilestoneStrip';
+import MilestoneRibbon from '@/components/MilestoneRibbon';
 import MilestoneComposer from '@/components/MilestoneComposer';
 import { isTask, readMilestones } from '@/lib/milestones';
 import { MATCH_WASH, searchRows } from '@/lib/itemSearch';
@@ -1868,7 +1868,7 @@ export default function Todo({
               Outside the scrolling list area so it never scrolls away. Long-
               term only, which is exactly where the milestone reading exists
               (R15, R22). */}
-          {canUseGrid && <MilestoneStrip reading={milestoneReading} />}
+          {canUseGrid && <MilestoneRibbon reading={milestoneReading} />}
 
           {/* List area (FS-0008 R13). The card has no height of its own, so
               sticky would have nothing to stick inside — this box supplies
