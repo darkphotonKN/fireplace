@@ -16,27 +16,30 @@ export interface ItemSearchBoxProps {
  * the cursor in the box; Escape clears too. The browser's own cancel glyph is
  * hidden so the × is the one way to clear by pointer.
  *
- * Drawn quiet: a glass and the room it will type into, no border. The whole
- * width is the hit area, so clicking the glass or the space focuses it, and a
- * plain 1px coral rule, even along its length, runs under it while it has
- * focus or holds a query. It never grows: the space is kept from the start.
+ * Drawn as a ready field: a glass, its placeholder and a plain 1px neutral
+ * rule under the whole width, no border. The whole width is the hit area, so
+ * clicking the glass or the space focuses it; then a coral rule of the same
+ * weight draws over the neutral one from left to right and the glass turns
+ * coral. It never grows: the space is kept from the start.
  */
 export function ItemSearchBox({ value, onChange }: ItemSearchBoxProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   return (
-    <label
-      data-has-query={value !== '' || undefined}
-      className="group/search relative flex h-8 w-40 cursor-text items-center gap-1.5 pr-1"
-    >
+    <label className="group/search relative flex h-8 w-44 cursor-text items-center gap-1.5 pr-1">
       <Search
         aria-hidden
         strokeWidth={1.75}
-        className="h-4 w-4 shrink-0 text-foreground/50 transition-colors duration-300 group-hover/search:text-primary group-focus-within/search:text-primary group-data-[has-query]/search:text-primary"
+        className="h-4 w-4 shrink-0 text-foreground/50 transition-colors duration-200 group-focus-within/search:text-primary"
+      />
+      {/* The resting rule, and the coral one that draws over it on focus. */}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-foreground/20 transition-colors duration-200 group-hover/search:bg-foreground/35"
       />
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-px origin-left scale-x-0 bg-primary transition-transform duration-200 ease-out group-focus-within/search:scale-x-100 group-data-[has-query]/search:scale-x-100"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-px origin-left scale-x-0 bg-primary transition-transform duration-300 ease-out group-focus-within/search:scale-x-100"
       />
       <input
         ref={inputRef}
@@ -51,7 +54,7 @@ export function ItemSearchBox({ value, onChange }: ItemSearchBoxProps) {
         }}
         placeholder="Search items"
         aria-label="Search items"
-        className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-transparent placeholder:transition-colors focus:placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none"
+        className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none"
       />
       {value !== '' && (
         <button
