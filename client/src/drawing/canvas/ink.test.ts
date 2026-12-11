@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { contrastRatio, haloTextShadow, inkHalo, labelInk, type Backdrop } from './ink'
+import { contrastRatio, haloTextShadow, inkHalo, labelInk, paintedColour, paintedInk, type Backdrop } from './ink'
 import { DARK_FALLBACK_LOOK, FALLBACK_LOOK } from './fireLook'
 
 // A dark paper that halos too-dark ink, and a light one that halos nothing. Arbitrary values: the
 // rule is under test here, the fire tokens in fireLook.test.ts.
-const DARK: Backdrop = { paper: '#0b0d17', halo: '#cfd3e3' }
-const LIGHT: Backdrop = { paper: '#fbf7f0', halo: null }
+const DARK: Backdrop = { paper: '#0b0d17', halo: '#cfd3e3', inkPainted: '#2B211C' }
+const LIGHT: Backdrop = { paper: '#fbf7f0', halo: null, inkPainted: '#2B211C' }
 
 describe('contrastRatio (WCAG 2)', () => {
   it.each([
@@ -104,5 +104,45 @@ describe("on the fire look's papers (FS-KP5R3 R112)", () => {
   ])('should keep %s (%s) in its halo class: on the dark paper haloed = %s, on the light paper never', (_, ink, haloed) => {
     expect(inkHalo(ink, DARK_FALLBACK_LOOK)).toBe(haloed ? DARK_FALLBACK_LOOK.halo : null)
     expect(inkHalo(ink, FALLBACK_LOOK)).toBeNull()
+  })
+})
+
+describe('the ink as painted (FS-KP5R3 R137–R140)', () => {
+  it.each(['#2B211C', '#2b211c'])('should paint the ink %s warm off-white on the dark paper, and as stored on the light', (ink) => {
+    expect(paintedColour(ink, DARK_FALLBACK_LOOK)).toBe('#eadfcf')
+    expect(paintedColour(ink, FALLBACK_LOOK)).toBe(ink)
+  })
+
+  it.each(['#E07A5F', '#F2A98A', '#B9583F', '#EC9B5F', '#000000', '#2B211D'])('should paint any other colour, %s, as stored', (stored) => {
+    expect(paintedColour(stored, DARK_FALLBACK_LOOK)).toBe(stored)
+    expect(paintedColour(stored, FALLBACK_LOOK)).toBe(stored)
+  })
+
+  it.each([
+    ['ink', '#2B211C', { colour: '#eadfcf', halo: null }],
+    ['coral', '#E07A5F', { colour: '#E07A5F', halo: null }],
+    ['rust', '#B9583F', { colour: '#B9583F', halo: null }],
+    ['an off-palette black', '#000000', { colour: '#000000', halo: DARK_FALLBACK_LOOK.halo }],
+  ])('should paint %s on the dark paper in its painted colour, on the halo only when that is too dark', (_, stored, ink) => {
+    expect(paintedInk(stored, DARK_FALLBACK_LOOK)).toEqual(ink)
+  })
+
+  it('should paint the ink on the light paper as today: as stored, with no halo', () => {
+    expect(paintedInk('#2B211C', FALLBACK_LOOK)).toEqual({ colour: '#2B211C', halo: null })
+  })
+
+  it('should decide a Label on the painted colours: unfilled ink is off-white with no halo, ink on an ink fill takes black', () => {
+    expect(labelInk('#2B211C', null, DARK_FALLBACK_LOOK)).toEqual({ colour: '#eadfcf', halo: null })
+    expect(labelInk('#2b211c', '#2B211C', DARK_FALLBACK_LOOK)).toEqual({ colour: '#000000', halo: null })
+    // A light ink on the light paper's ink fill still takes white, as today.
+    expect(labelInk('#2B211C', '#2B211C', FALLBACK_LOOK)).toEqual({ colour: '#ffffff', halo: null })
+  })
+
+  it.each([
+    ['coral', '#E07A5F', '#000000'],
+    ['peach', '#F2A98A', '#000000'],
+    ['white', '#ffffff', '#000000'],
+  ])('should judge a %s Label on an ink fill against the painted #EADFCF on the dark paper', (_, stroke, colour) => {
+    expect(labelInk(stroke, '#2B211C', DARK_FALLBACK_LOOK)).toEqual({ colour, halo: null })
   })
 })

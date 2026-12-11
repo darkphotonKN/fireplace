@@ -244,10 +244,12 @@ describe('makeThumbnail', () => {
       document.documentElement.classList.add('dark')
       document.documentElement.style.setProperty('--drawing-paper', '#1A1411')
       document.documentElement.style.setProperty('--drawing-halo', '#F2E6DA')
+      // The dark theme paints the ink off-white (FS-KP5R3 R137); a thumbnail keeps it dark (R143).
+      document.documentElement.style.setProperty('--drawing-ink-painted', '#EADFCF')
       const { createCanvas, made } = fakeCanvases(() => image('image/webp', 10_000))
       const text: Shape = { id: 't', type: 'text', x: 0, y: 0, text: 'hi', width: 24, height: 30, fontSize: 24, stroke: '#2B211C' }
 
-      await makeThumbnail([text], { createCanvas })
+      await makeThumbnail([text, rect(0, 40, 60, 60)], { createCanvas })
 
       const [{ context, paperFills }] = made
       const glow = context.createLinearGradient.mock.results[0].value
@@ -255,6 +257,7 @@ describe('makeThumbnail', () => {
       expect(glow.addColorStop.mock.calls[0]).toEqual([0, '#ec9b5f14'])
       // One fill of the stored ink and no halo pass under it: the dark theme would halo it.
       expect(context.fillText.mock.results.map((result) => result.value)).toEqual(['#2B211C'])
+      expect(context.stroke.mock.results.map((result) => result.value)).toEqual(['#2B211C'])
     })
 
     it('should paint the dot grid through its own fit, so a far-flung drawing gets spaced-out dots 1 frame px wide', async () => {

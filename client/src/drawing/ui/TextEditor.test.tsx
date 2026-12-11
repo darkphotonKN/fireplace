@@ -1,14 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { cssFontFamily } from '../canvas/fonts'
 import { TEXT_FONT_FAMILY } from '../model/text'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
 import { TextEditor } from './TextEditor'
 import type { TextEdit } from '../editor/editorState'
 import type { Backdrop } from '../canvas/ink'
+import { DARK_FALLBACK_LOOK, FALLBACK_LOOK } from '../canvas/fireLook'
 
 // A dark paper that halos too-dark ink, as the canvas paints on in the dark theme.
-const DARK: Backdrop = { paper: '#0b0d17', halo: '#cfd3e3' }
+const DARK: Backdrop = { paper: '#0b0d17', halo: '#cfd3e3', inkPainted: '#eadfcf' }
 
 describe('TextEditor', () => {
   const edit: TextEdit = { id: null, at: { x: 40, y: 50 }, text: '', fontSize: 24, stroke: '#1e1e1e' }
@@ -55,7 +56,24 @@ describe('TextEditor', () => {
   })
 
   it('should give a too-dark ink no halo on a paper that has none', () => {
-    expect(renderEditor({}, { paper: '#fbf7f0', halo: null }).textarea.style.textShadow).toBe('')
+    expect(renderEditor({}, { paper: '#fbf7f0', halo: null, inkPainted: '#2B211C' }).textarea.style.textShadow).toBe('')
+  })
+
+  it('should show an ink text off-white with no halo on the dark paper, and repaint on a theme switch, still open (FS-KP5R3 R139)', () => {
+    const props = { edit: { ...edit, stroke: '#2B211C' }, measurer: fakeTextMeasurer(), onChange: vi.fn(), onCommit: vi.fn() }
+    const { rerender } = render(<TextEditor {...props} backdrop={DARK_FALLBACK_LOOK} />)
+    const textarea = screen.getByRole('textbox', { name: 'Text' }) as HTMLTextAreaElement
+
+    expect(textarea.style.color).toBe('rgb(234, 223, 207)')
+    expect(textarea.style.textShadow).toBe('')
+
+    rerender(<TextEditor {...props} backdrop={FALLBACK_LOOK} />)
+
+    expect(screen.getByRole('textbox', { name: 'Text' })).toBe(textarea)
+    expect(document.activeElement).toBe(textarea)
+    expect(textarea.style.color).toBe('rgb(43, 33, 28)')
+    expect(textarea.style.textShadow).toBe('')
+    expect(props.onCommit).not.toHaveBeenCalled()
   })
 
   it('should give a readable ink no halo', () => {
@@ -219,5 +237,34 @@ describe('TextEditor', () => {
     expect(hint.style.left).toBe('80px')
     expect(parseFloat(hint.style.top)).toBeGreaterThanOrEqual(100 + 30 * 2)
     expect(hint.style.fontSize).toBe('')
+  })
+
+  describe('the finish hint, shown on a first edit or when stuck (FS-KP5R3 R148–R150)', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('should describe itself by the hint only while it shows, and show it again at three plain Enters, typing each', () => {
+      vi.useFakeTimers()
+      const { textarea } = renderEditor()
+      const hint = screen.getByText(/↵ to finish$/)
+      expect(textarea).toHaveAttribute('aria-describedby', hint.id)
+
+      act(() => vi.advanceTimersByTime(3000))
+      expect(screen.queryByText(/↵ to finish$/)).toBeNull()
+      expect(textarea).not.toHaveAttribute('aria-describedby')
+
+      // Each plain Enter left to the textarea, as its new line.
+      for (let i = 0; i < 3; i++) expect(fireEvent.keyDown(textarea, { key: 'Enter' })).toBe(true)
+      expect(textarea).toHaveAccessibleDescription(screen.getByText(/↵ to finish$/).textContent!)
+    })
+
+    it("should read the user's own record: none on open once the account has seen it", () => {
+      window.localStorage.setItem('drawingFinishHintSeen:u1', '1')
+      render(<TextEditor edit={edit} measurer={fakeTextMeasurer()} backdrop={DARK} onChange={vi.fn()} onCommit={vi.fn()} userId="u1" />)
+
+      expect(screen.queryByText(/↵ to finish$/)).toBeNull()
+      expect(screen.getByRole('textbox', { name: 'Text' })).not.toHaveAttribute('aria-describedby')
+    })
   })
 })

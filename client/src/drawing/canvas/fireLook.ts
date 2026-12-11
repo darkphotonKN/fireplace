@@ -3,7 +3,8 @@ import type { Backdrop } from './ink'
 
 /**
  * The fire look the canvas paints in (FS-KP5R3 R7): warm paper, an ember dot grid, a soft ember
- * glow, the accent of the selection, Marquee and handles, and the halo too-dark ink gets. All of it
+ * glow, the accent of the selection, Marquee and handles, the halo too-dark ink gets, and the colour
+ * the ink paints in on this paper (R137). All of it
  * is the `--drawing-*` tokens in `globals.css`, one set per theme.
  *
  * Every colour is lowercase hex: `#rrggbb`, or `#rrggbbaa` where it is translucent, and the paper is
@@ -26,6 +27,7 @@ export const FALLBACK_LOOK: Readonly<FireLook> = Object.freeze({
   glow: '#ec9b5f14',
   accent: '#d4573b',
   halo: null,
+  inkPainted: '#2b211c',
 })
 
 /**
@@ -38,6 +40,7 @@ export const DARK_FALLBACK_LOOK: Readonly<FireLook> = Object.freeze({
   glow: '#e07a5f1a',
   accent: '#f76f53',
   halo: '#eadfcf',
+  inkPainted: '#eadfcf',
 })
 
 /** What reading the tokens needs from a computed style. */
@@ -88,6 +91,7 @@ function hexColour(css: string): string | null {
 export function readFireLook(style: TokenSource, fallback: Readonly<FireLook> = FALLBACK_LOOK): FireLook {
   const reported = (name: string) => style.getPropertyValue(`--drawing-${name}`).trim()
   const token = (name: 'paper' | 'grid' | 'glow' | 'accent') => hexColour(reported(name)) ?? fallback[name]
+  const inkPainted = hexColour(reported('ink-painted'))
   const paper = token('paper')
   const halo = reported('halo')
   return {
@@ -96,6 +100,8 @@ export function readFireLook(style: TokenSource, fallback: Readonly<FireLook> = 
     glow: token('glow'),
     accent: token('accent'),
     halo: halo === 'none' ? null : (hexColour(halo) ?? fallback.halo),
+    // An ink is painted opaque: a translucent token falls back, as the paper does.
+    inkPainted: inkPainted?.length === 7 ? inkPainted : fallback.inkPainted,
   }
 }
 
@@ -105,7 +111,12 @@ function readShownLook(root: HTMLElement): FireLook {
 }
 
 const sameLook = (a: FireLook, b: FireLook) =>
-  a.paper === b.paper && a.grid === b.grid && a.glow === b.glow && a.accent === b.accent && a.halo === b.halo
+  a.paper === b.paper &&
+  a.grid === b.grid &&
+  a.glow === b.glow &&
+  a.accent === b.accent &&
+  a.halo === b.halo &&
+  a.inkPainted === b.inkPainted
 
 /**
  * The shown theme's fire look, read at mount and again each time `<html>`'s class changes

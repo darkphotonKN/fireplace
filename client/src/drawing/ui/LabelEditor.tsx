@@ -6,6 +6,7 @@ import type { LabelEditorLayout } from '../model/label'
 import type { Font } from '../model/text'
 import { FinishHint } from './FinishHint'
 import { isComposing, isFinishKey } from './finishKey'
+import { useFinishHint } from './useFinishHint'
 
 export interface LabelEditorProps {
   /** Where and how the text shows: the layout the finished Label will paint with. */
@@ -23,6 +24,8 @@ export interface LabelEditorProps {
   onCommit: () => void
   /** Close the edit, leaving the Label as it was. */
   onCancel: () => void
+  /** The signed-in user, whose record says whether the finish hint shows on open (R149). Absent is no user known. */
+  userId?: string
   /** The view the canvas paints through: the editor sits on the Label's paint and follows it (R86). */
   view?: View
 }
@@ -34,7 +37,8 @@ export interface LabelEditorProps {
  * shape's ink and halo. It scrolls only when
  * the layout says so, and never shows past its box. Where it sits is the caller's: this only
  * shows and keys the text. Enter is a new line and Enter with ⌘, Ctrl, Alt or Shift finishes, as in
- * the text overlay, but Escape cancels (FS-KP5R3 R127–R129); a hint below the box says so (R130).
+ * the text overlay, but Escape cancels (FS-KP5R3 R127–R129); a hint below the box says so on a first edit or when
+ * the user seems stuck (R130, R147–R151).
  */
 export function LabelEditor({
   layout,
@@ -46,10 +50,12 @@ export function LabelEditor({
   onChange,
   onCommit,
   onCancel,
+  userId,
   view = START_VIEW,
 }: LabelEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const hintId = useId()
+  const hint = useFinishHint(userId)
 
   // Focused on open, caret at the end.
   useLayoutEffect(() => {
@@ -61,6 +67,8 @@ export function LabelEditor({
   }, [])
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Counted for the finish hint (R150) before anything else sees it; never prevented or stopped there.
+    hint.keyDown(event.nativeEvent)
     // Delete and Backspace edit the Label; they never reach the page's shape handlers.
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.stopPropagation()
@@ -93,10 +101,16 @@ export function LabelEditor({
       <textarea
         ref={ref}
         aria-label="Label"
-        aria-describedby={hintId}
+        aria-describedby={hint.phase ? hintId : undefined}
         value={text}
         spellCheck={false}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          hint.changed()
+          onChange(event.target.value)
+        }}
+        onPaste={hint.interrupted}
+        onCut={hint.interrupted}
+        onCompositionStart={hint.interrupted}
         onKeyDown={onKeyDown}
         onBlur={onBlur}
         style={{
@@ -129,8 +143,10 @@ export function LabelEditor({
           textShadow: haloTextShadow(ink.halo, zoom),
         }}
       />
-      {/* Centred under the box, as its lines are. */}
-      <FinishHint id={hintId} left={at.x + (box.width * zoom) / 2} top={at.y + box.height * zoom} centred />
+      {/* Centred under the box, as its lines are, while it shows (R148). */}
+      {hint.phase && (
+        <FinishHint id={hintId} left={at.x + (box.width * zoom) / 2} top={at.y + box.height * zoom} centred fading={hint.phase === 'fading'} />
+      )}
     </>
   )
 }

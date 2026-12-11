@@ -23,7 +23,7 @@ describe('STYLE_PALETTE', () => {
   it('should contain the default style, so the panel shows it active on first load', () => {
     expect(STYLE_PALETTE.strokes).toContain(DEFAULT_STYLE.stroke)
     expect(STYLE_PALETTE.fills).toContain(DEFAULT_STYLE.fill)
-    expect(STYLE_PALETTE.widths.find((w) => w.value === DEFAULT_STYLE.strokeWidth)?.name).toBe('medium')
+    expect(STYLE_PALETTE.widths.find((w) => w.value === DEFAULT_STYLE.strokeWidth)?.name).toBe('thin')
   })
 
   it('should offer font sizes S 12, M 16, L 24 and XL 36 px, the text sizes', () => {

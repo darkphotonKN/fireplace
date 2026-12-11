@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
 import { Minus, MoveHorizontal, MoveRight, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { FALLBACK_LOOK } from '../canvas/fireLook'
 import { cssFontFamily } from '../canvas/fonts'
+import { paintedColour, type Backdrop } from '../canvas/ink'
 import type { Corners } from '../model/corners'
 import { MIXED, type ShownStyle } from '../model/restyle'
 import { STYLE_PALETTE, sameColour, type Arrowheads, type Style } from '../model/style'
@@ -34,6 +36,11 @@ export interface StylePanelProps {
   corners?: Corners | typeof MIXED
   /** Reports the corners a click picked. */
   onPickCorners?: (corners: Corners) => void
+  /**
+   * The shown theme's paper, so each swatch shows the colour it paints there (FS-KP5R3 R142): the
+   * ink's in the paper's painted ink. Absent is the light paper, where every swatch is as stored.
+   */
+  backdrop?: Backdrop
 }
 
 interface Choice<P = Partial<Style>> {
@@ -131,14 +138,14 @@ function Group<P>({ label, caption, kind, choices, onPick }: GroupProps<P>) {
   )
 }
 
-/** A swatch painted its stored `colour`, as the canvas paints it; `null` is the "no fill" mark. */
-const swatch = (colour: string | null) =>
+/** A swatch painted `colour` as the canvas paints it on `backdrop`; `null` is the "no fill" mark. */
+const swatch = (colour: string | null, backdrop: Backdrop) =>
   colour === null ? (
     <span className="swatch relative h-5 w-5 overflow-hidden rounded-full border border-foreground/30" aria-hidden="true">
       <span className="absolute -top-0.5 left-1/2 h-6 w-px rotate-45 bg-muted-foreground" />
     </span>
   ) : (
-    <span className="swatch h-5 w-5 rounded-full border border-foreground/15" aria-hidden="true" style={{ background: colour }} />
+    <span className="swatch h-5 w-5 rounded-full border border-foreground/15" aria-hidden="true" style={{ background: paintedColour(colour, backdrop) }} />
   )
 
 /** The Arrowheads choices in order (R91): the name each button ends with, its tooltip and icon. */
@@ -188,7 +195,16 @@ function CornersGroup({ value, onPick }: { value: Corners | typeof MIXED; onPick
  * active. The Arrowheads group, after Width, shows when `arrowheads` is given, and the Corners group, after it, when
  * `corners` is. One group per row, so it stays narrow on a 375px screen.
  */
-export function StylePanel({ style, onPick, sizeCaption = 'Text size', arrowheads, onPickArrowheads, corners, onPickCorners }: StylePanelProps) {
+export function StylePanel({
+  style,
+  onPick,
+  sizeCaption = 'Text size',
+  arrowheads,
+  onPickArrowheads,
+  corners,
+  onPickCorners,
+  backdrop = FALLBACK_LOOK,
+}: StylePanelProps) {
   const { stroke, fill, strokeWidth, fontSize } = style
   const strokes: Choice[] = STYLE_PALETTE.strokes.map((colour) => ({
     key: colour,
@@ -196,7 +212,7 @@ export function StylePanel({ style, onPick, sizeCaption = 'Text size', arrowhead
     title: colourName(colour),
     active: stroke !== MIXED && stroke !== undefined && sameColour(stroke, colour),
     pick: { stroke: colour },
-    content: swatch(colour),
+    content: swatch(colour, backdrop),
   }))
   const fills: Choice[] = STYLE_PALETTE.fills.map((colour) => ({
     key: colour ?? 'none',
@@ -204,7 +220,7 @@ export function StylePanel({ style, onPick, sizeCaption = 'Text size', arrowhead
     title: colour === null ? 'No fill' : colourName(colour),
     active: fill !== MIXED && fill !== undefined && sameColour(fill, colour),
     pick: { fill: colour },
-    content: swatch(colour),
+    content: swatch(colour, backdrop),
   }))
   const widths: Choice[] = STYLE_PALETTE.widths.map(({ name, value }) => ({
     key: name,

@@ -9,6 +9,7 @@ export const BROWSER_LIGHT_TOKENS: Readonly<Record<string, string>> = {
   '--drawing-glow': 'rgba(236, 155, 95, .08)',
   '--drawing-accent': '#d4573b',
   '--drawing-halo': 'none',
+  '--drawing-ink-painted': '#2b211c',
 }
 
 export const BROWSER_DARK_TOKENS: Readonly<Record<string, string>> = {
@@ -17,6 +18,7 @@ export const BROWSER_DARK_TOKENS: Readonly<Record<string, string>> = {
   '--drawing-glow': 'rgba(224, 122, 95, .1)',
   '--drawing-accent': '#f76f53',
   '--drawing-halo': '#eadfcf',
+  '--drawing-ink-painted': '#eadfcf',
 }
 
 /** A computed style that answers these tokens, as the browser would. */

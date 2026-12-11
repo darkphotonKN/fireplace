@@ -15,7 +15,7 @@ describe('createShape', () => {
       height: 40,
       stroke: '#2B211C',
       fill: null,
-      strokeWidth: 2,
+      strokeWidth: 1,
       fontSize: 16,
     })
   })
@@ -65,7 +65,7 @@ describe('createLine', () => {
         startArrow: false,
         endArrow: false,
         stroke: '#2B211C',
-        strokeWidth: 2,
+        strokeWidth: 1,
         fontSize: 16,
       })
     })
@@ -78,17 +78,17 @@ describe('createLine', () => {
   })
 
   it('should take the stroke, width and font size of the given style, and no fill or label', () => {
-    const boxStyle = { stroke: '#2f9e44', fill: '#e03131', strokeWidth: 1, fontSize: 16 }
+    const boxStyle = { stroke: '#2f9e44', fill: '#e03131', strokeWidth: 4, fontSize: 16 }
     const line = createLine({ x: 0, y: 0 }, { x: 40, y: 0 }, () => 'id-s', boxStyle)
 
     expect(line).toStrictEqual({
-      id: 'id-s', type: 'line', x1: 0, y1: 0, x2: 40, y2: 0, startArrow: false, endArrow: false, stroke: '#2f9e44', strokeWidth: 1, fontSize: 16,
+      id: 'id-s', type: 'line', x1: 0, y1: 0, x2: 40, y2: 0, startArrow: false, endArrow: false, stroke: '#2f9e44', strokeWidth: 4, fontSize: 16,
     })
   })
 })
 
 describe('DEFAULT_STYLE', () => {
-  it('should be the ink, 2px, no fill, font size M', () => {
-    expect(DEFAULT_STYLE).toEqual({ stroke: '#2B211C', fill: null, strokeWidth: 2, fontSize: 16 })
+  it('should be the ink, thin 1px, no fill, font size M', () => {
+    expect(DEFAULT_STYLE).toEqual({ stroke: '#2B211C', fill: null, strokeWidth: 1, fontSize: 16 })
   })
 })

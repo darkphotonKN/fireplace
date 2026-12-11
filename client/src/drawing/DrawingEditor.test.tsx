@@ -29,7 +29,7 @@ describe('DrawingEditor', () => {
     vi.unstubAllGlobals()
   })
 
-  function renderEditor(initial: Drawing = [], props: { readOnly?: boolean } = {}, Editor: typeof DrawingEditor = DrawingEditor) {
+  function renderEditor(initial: Drawing = [], props: { readOnly?: boolean; userId?: string } = {}, Editor: typeof DrawingEditor = DrawingEditor) {
     const onChange = vi.fn<(next: Drawing) => void>()
     render(
       <>
@@ -672,6 +672,26 @@ describe('DrawingEditor', () => {
       expect(ctx.transform).toHaveBeenLastCalledWith(
         expect.closeTo(0.368), 0, 0, expect.closeTo(0.368), expect.closeTo(48 + 3500 * 0.368), expect.closeTo(32 + 2800 * 0.368),
       )
+    })
+  })
+
+  describe('the finish hint (FS-KP5R3 R149, R151)', () => {
+    it("should spend the user's first showing on a first Label edit, so a later text edit opens with none", () => {
+      const { canvas } = renderEditor([box], { userId: 'u1' })
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 400, clientY: 300 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 400, clientY: 300 })
+      act(() => canvas.focus())
+      fireEvent.keyDown(canvas, { key: 'Enter' })
+
+      expect(screen.getByRole('textbox', { name: 'Label' })).toHaveAccessibleDescription(/↵ to finish$/)
+      expect(window.localStorage.getItem('drawingFinishHintSeen:u1')).not.toBeNull()
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Label' }), { key: 'Escape' })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Text' }))
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 100, clientY: 100 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 100, clientY: 100 })
+      expect(screen.getByRole('textbox', { name: 'Text' })).not.toHaveAttribute('aria-describedby')
+      expect(screen.queryByText(/↵ to finish$/)).toBeNull()
     })
   })
 

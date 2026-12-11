@@ -1106,7 +1106,7 @@ describe('editorReducer drawing with line', () => {
       { type: 'drawEnd', point: to, shift: false, id: 'new' },
     ])
   const line = (x1: number, y1: number, x2: number, y2: number): LineShape => ({
-    id: 'new', type: 'line', x1, y1, x2, y2, startArrow: false, endArrow: false, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 16,
+    id: 'new', type: 'line', x1, y1, x2, y2, startArrow: false, endArrow: false, stroke: DEFAULT_STYLE.stroke, strokeWidth: 1, fontSize: 16,
   })
 
   it('should clear the Selection when Line is chosen', () => {
@@ -1228,7 +1228,7 @@ describe('editorReducer drawing with arrow', () => {
 
     expect(next.shapes).toEqual([
       existing,
-      { id: 'new', type: 'line', x1: 90, y1: 80, x2: 10, y2: 20, startArrow: false, endArrow: true, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 16 },
+      { id: 'new', type: 'line', x1: 90, y1: 80, x2: 10, y2: 20, startArrow: false, endArrow: true, stroke: DEFAULT_STYLE.stroke, strokeWidth: 1, fontSize: 16 },
     ])
     expect(next.tool).toBe('select')
     expect(next.selectedIds).toEqual(new Set(['new']))
@@ -1273,7 +1273,7 @@ describe.each(['line', 'arrow'] as const)('editorReducer Shift snap with %s', (t
     ])
 
     expect(next.shapes[1]).toEqual({
-      id: 'new', type: 'line', x1: 100, y1: 100, x2: 100, y2: 50, ...arrows, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 16,
+      id: 'new', type: 'line', x1: 100, y1: 100, x2: 100, y2: 50, ...arrows, stroke: DEFAULT_STYLE.stroke, strokeWidth: 1, fontSize: 16,
     })
     expect(next.tool).toBe('select')
   })
@@ -2253,6 +2253,7 @@ describe('editorReducer the Current style', () => {
   it('should start as the default style', () => {
     expect(initialEditorState().currentStyle).toEqual(DEFAULT_CURRENT_STYLE)
     expect(initialEditorState().currentStyle.fontSize).toBe(16)
+    expect(initialEditorState().currentStyle.strokeWidth).toBe(1)
   })
 
   const picks: { name: string; style: Partial<Style>; want: Style }[] = [
@@ -2463,20 +2464,20 @@ describe('editorReducer the Current style', () => {
     it('should keep the same shapes on a same-value pick (no save), still setting the Current style', () => {
       const start = { ...selected(), currentStyle: { ...DEFAULT_CURRENT_STYLE, strokeWidth: 4 } }
 
-      const next = editorReducer(start, pickStyle({ strokeWidth: 2 }))
+      const next = editorReducer(start, pickStyle({ strokeWidth: 1 }))
 
       expect(next.shapes).toBe(start.shapes)
-      expect(next.currentStyle.strokeWidth).toBe(2)
+      expect(next.currentStyle.strokeWidth).toBe(1)
     })
 
     it('should restyle every shape in the Selection set in one change', () => {
       const start = { ...selected(), selectedIds: new Set(['old', 'other']) }
 
-      const next = editorReducer(start, pickStyle({ strokeWidth: 1 }))
+      const next = editorReducer(start, pickStyle({ strokeWidth: 4 }))
 
       expect(next.shapes).toEqual([
-        { ...existing, strokeWidth: 1 },
-        { ...other, strokeWidth: 1 },
+        { ...existing, strokeWidth: 4 },
+        { ...other, strokeWidth: 4 },
       ])
     })
 

@@ -140,15 +140,20 @@ shapes store the ink values. `grid` and `glow` carry their alpha as `#rrggbbaa`.
 | Ember glow (even, a little warmer toward the bottom) | `--drawing-glow` | `#EC9B5F14` | `#E07A5F1A` |
 | Selection, Marquee, handles | `--drawing-accent` | `#D4573B` (3.5:1) | `#F76F53` (5.6:1) |
 | Halo under too-dark ink | `--drawing-halo` | `none` | `#EADFCF` |
+| Ink as painted (the ink swatch's colour on each paper) | `--drawing-ink-painted` | `#2B211C` | `#EADFCF` |
 | Ink palette: ink, coral, peach, rust, amber | `--drawing-ink`, `--drawing-ink-coral`, `-peach`, `-rust`, `-amber` | `#2B211C` `#E07A5F` `#F2A98A` `#B9583F` `#EC9B5F` | same |
 
 - **Usage rule: the drawing canvas and its editor, nothing else.** The paper is not a page or card
   surface; the editor's toolbar and style panel float on it as ordinary `bg-card` tiles.
-- **The ink palette is the same in both themes on purpose.** A shape stores the palette value, so
-  a drawing reads the same whoever opens it in whichever theme. The theme changes the paper, not
-  the ink. In the dark, ink too dark for the paper (the ink itself) is painted on the warm
-  `--drawing-halo`; the light paper has no halo. `model/style.ts` `STYLE_PALETTE` holds the same
-  values, and a test holds the two equal: change both or neither.
+- **The stored ink palette is the same in both themes on purpose.** A shape stores the palette
+  value, so a drawing reads right whoever opens it in whichever theme, and nothing is rewritten on
+  a theme switch. Coral, peach, rust and amber paint their stored value on both papers. The ink
+  alone paints by theme: itself on the light paper, and `--drawing-ink-painted` (warm off-white)
+  on the dark one, with no halo, in strokes, fills, text, Labels and its panel swatch. The halo
+  (`--drawing-halo`) remains for any other stored colour too dark for the dark paper; the light
+  paper has no halo. Thumbnails always paint on the light paper. `model/style.ts`
+  `STYLE_PALETTE` holds the same values as the `--drawing-ink*` tokens, and a test holds the two
+  equal: change both or neither.
 - On the light paper coral, peach and amber are under the 3:1 the ink rule asks (about 2.6:1,
   1.7:1 and 1.9:1), and that paper has no halo to lift them. There they are accents and fills,
   not the ink to write in; the ink and rust (about 13.6:1 and 4.0:1) read.
