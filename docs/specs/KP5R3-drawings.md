@@ -1019,7 +1019,7 @@ DRAWING_COPY_GONE`.
 - `CONTEXT.md` entries for the new terms. These are routed to `domain-model`.
 
 ## Change: Room to breathe
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 Today the board is exactly the visible canvas. Every pointer a move, a resize, a line-end drag or
@@ -1210,7 +1210,7 @@ keys for tools).
 - Changing the thumbnail's frame or fit (R49).
 
 ## Change: Arrowheads
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 Today a line's arrowheads are fixed when it is drawn. The Line tool makes none and the Arrow tool
@@ -1300,7 +1300,7 @@ heads follow the curve's tangent; neither change needs the other to ship.
 - A keyboard shortcut for arrowheads (§Change: Number keys for tools, Out of Scope).
 
 ## Change: Bent arrows
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 A line today is a straight segment between two points (`model/shape.ts LineShape`). Selected
@@ -1419,7 +1419,7 @@ set. Neither change is needed for this one to ship.
 - Bending boxes, text along a curve, Labels rotated to follow a line.
 
 ## Change: Three fonts
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 Text and Labels have one face today, a system sans stack (`model/text.ts TEXT_FONT_FAMILY`, "not
@@ -1541,7 +1541,7 @@ Interaction: under a zoom, the overlays set the shape's face at its size times t
 - Using Caveat anywhere outside the drawing editor.
 
 ## Change: Warm paper, softer glow
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 The paper today is `#FBF7F0` (light) and `#221D19` (dark), and the ember glow is a radial
@@ -1630,7 +1630,7 @@ one to ship: until it lands, the view is the canvas.
 - A user setting for the paper or the glow.
 
 ## Change: Number keys for tools
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 The toolbar is click only (`ui/Toolbar.tsx`: "Click only"). Its tools are, in order, Select,
