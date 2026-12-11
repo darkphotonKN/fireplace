@@ -2037,7 +2037,7 @@ reason.
 - Per-corner radii.
 
 ## Change: Light ink on dark paper
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 The ink, the first palette swatch (`#2B211C`, `model/style.ts PALETTE_COLOURS[0]`, the
@@ -2157,7 +2157,7 @@ either theme, because the stored value never changes. *(owner decision)*
 - A user setting for ink colours.
 
 ## Change: Thin by default
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 The Current style starts each mount at the medium stroke width, 2px (`model/style.ts
@@ -2214,7 +2214,7 @@ reason.
 - Retuning the line hit margin, arrowhead size or Label padding.
 
 ## Change: A quieter finish hint
-Status: work-order
+Status: shipped
 Date: 2026-12-11
 
 The finish hint (R130) shows for as long as either editor is open: "⌘↵ to finish" on a Mac,
