@@ -12,7 +12,6 @@ vi.mock('./clipboardKeys', () => ({ classifyClipboardKey: () => 'cut' }))
 
 describe('useClipboardKeys cut the reducer would refuse', () => {
   const a: BoxShape = { id: 'a', type: 'rectangle', x: 10, y: 10, width: 100, height: 50, ...DEFAULT_STYLE }
-  const canvas = () => ({ width: 800, height: 600 })
 
   it('should neither store nor dispatch while a gesture is in progress', () => {
     const state = {
@@ -22,7 +21,7 @@ describe('useClipboardKeys cut the reducer would refuse', () => {
     }
     const dispatch = vi.fn()
     const clipboard = fakeClipboard()
-    renderHook(() => useClipboardKeys(state, dispatch, clipboard, canvas, true))
+    renderHook(() => useClipboardKeys(state, dispatch, clipboard, true))
 
     fireEvent.keyDown(document.body, { key: 'x', ctrlKey: true })
 

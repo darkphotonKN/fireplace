@@ -7,8 +7,8 @@ export const SELECTION_GAP = 4
 
 /**
  * The highlight box for a selected shape: its bounding box grown by the gap on every side.
- * For a line that is its endpoints' box, so a horizontal or vertical line still gets a visible
- * box.
+ * For a line that is its curve's box, the bulge included (straight, its endpoints' box), so a
+ * horizontal or vertical line still gets a visible box.
  */
 export function selectionBox(shape: Shape): Box {
   const box = shapeBounds(shape)

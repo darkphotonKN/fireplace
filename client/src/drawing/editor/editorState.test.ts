@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Point } from '../model/geometry'
 import type { BoxType, LineShape, Shape, TextShape } from '../model/shape'
-import { DEFAULT_CURRENT_STYLE, DEFAULT_STYLE, type Style } from '../model/style'
-import { buildText, newTextStyle } from '../model/text'
+import { DEFAULT_CURRENT_STYLE, DEFAULT_STYLE, type Arrowheads, type Style } from '../model/style'
+import { buildText, newTextStyle, type Font, type TextMeasurer } from '../model/text'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
 import {
   draftPreview,
@@ -14,8 +14,9 @@ import {
   type EditorAction,
   type EditorState,
   type Tool,
+  unreportedChange,
 } from './editorState'
-import { EMPTY_HISTORY, HISTORY_DEPTH } from './history'
+import { canUndo, EMPTY_HISTORY, HISTORY_DEPTH } from './history'
 
 const existing: Shape = { id: 'old', type: 'rectangle', x: 0, y: 0, width: 10, height: 10, ...DEFAULT_STYLE }
 
@@ -39,7 +40,7 @@ describe('initialEditorState', () => {
   it('should start on Select with no selection, no draft and an empty drawing', () => {
     expect(initialEditorState()).toEqual({
       tool: 'select', shapes: [], selectedIds: new Set(), draft: null, move: null, marquee: null, resize: null, editing: null,
-      labelEdit: null, currentStyle: DEFAULT_CURRENT_STYLE, history: EMPTY_HISTORY,
+      labelEdit: null, currentStyle: DEFAULT_CURRENT_STYLE, currentArrowheads: 'one', history: EMPTY_HISTORY,
     })
   })
 
@@ -267,7 +268,7 @@ describe('editorReducer pressAt selection', () => {
     const selected = editorReducer(start, { type: 'pressAt', shift: false, point: { x: 10, y: 10 } })
     const cleared = run(selected, [
       { type: 'pressAt', shift: false, point: { x: 300, y: 300 } },
-      { type: 'moveEnd', shift: false, point: { x: 300, y: 300 }, canvas: { width: 800, height: 600 } },
+      { type: 'moveEnd', shift: false, point: { x: 300, y: 300 } },
     ])
 
     expect(selected.shapes).toBe(start.shapes)
@@ -279,7 +280,7 @@ describe('editorReducer pressAt selection', () => {
 
     const clicked = run(start, [
       { type: 'pressAt', shift: false, point: { x: 300, y: 300 } },
-      { type: 'moveEnd', shift: false, point: { x: 300, y: 300 }, canvas: { width: 800, height: 600 } },
+      { type: 'moveEnd', shift: false, point: { x: 300, y: 300 } },
     ])
 
     expect(clicked).toEqual(start)
@@ -291,7 +292,7 @@ describe('editorReducer pressAt selection', () => {
 
     const clicked = run(start, [
       { type: 'pressAt', shift: false, point: { x: 0, y: 0 } },
-      { type: 'moveEnd', shift: false, point: { x: 0, y: 0 }, canvas: { width: 800, height: 600 } },
+      { type: 'moveEnd', shift: false, point: { x: 0, y: 0 } },
     ])
 
     expect(clicked).toEqual(start)
@@ -312,12 +313,11 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
   }
   const text: TextShape = { id: 'text', type: 'text', x: 40, y: 200, text: 'hello', fontSize: 16, width: 40, height: 20, stroke: '#1e1e1e' }
   const shapes: Shape[] = [rect, oval, line, text]
-  const canvas = { width: 800, height: 600 }
-  /** A point on each shape, by id. */
+  /** A point on each shape, by id: on the line, off its middle, where a lone selected line has its bend handle. */
   const on: Record<string, Point> = {
     rect: { x: 10, y: 10 },
     oval: { x: 350, y: 200 },
-    line: { x: 250, y: 50 },
+    line: { x: 230, y: 50 },
     text: { x: 50, y: 210 },
   }
 
@@ -349,8 +349,8 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
 
       const pressed = press(start, id, true)
       const dragged = run(pressed, [
-        { type: 'moveUpdate', point: { x: 500, y: 400 }, canvas },
-        { type: 'moveEnd', shift: false, point: { x: 520, y: 420 }, canvas },
+        { type: 'moveUpdate', point: { x: 500, y: 400 } },
+        { type: 'moveEnd', shift: false, point: { x: 520, y: 420 } },
       ])
 
       expect(pressed.move).toBeNull()
@@ -364,7 +364,7 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
     const start = initialEditorState(shapes)
     const stale = run(start, [
       { type: 'pressAt', shift: false, point: on.rect },
-      { type: 'moveUpdate', point: { x: 80, y: 80 }, canvas },
+      { type: 'moveUpdate', point: { x: 80, y: 80 } },
     ])
 
     const pressed = press(stale, 'oval', true)
@@ -401,7 +401,7 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
 
     const released = run(start, [
       { type: 'pressAt', shift: false, point: on.line },
-      { type: 'moveEnd', shift: false, point: on.line, canvas },
+      { type: 'moveEnd', shift: false, point: on.line },
     ])
 
     expect(released.selectedIds).toEqual(new Set(['rect', 'line']))
@@ -422,10 +422,10 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
 
       const pressed = press(start, id, false)
       const moving = run(pressed, [
-        { type: 'moveUpdate', point: { x: from.x + 10, y: from.y + 5 }, canvas },
-        { type: 'moveUpdate', point: { x: from.x + 30, y: from.y + 20 }, canvas },
+        { type: 'moveUpdate', point: { x: from.x + 10, y: from.y + 5 } },
+        { type: 'moveUpdate', point: { x: from.x + 30, y: from.y + 20 } },
       ])
-      const ended = editorReducer(moving, { type: 'moveEnd', shift: false, point: { x: from.x + 40, y: from.y + 25 }, canvas })
+      const ended = editorReducer(moving, { type: 'moveEnd', shift: false, point: { x: from.x + 40, y: from.y + 25 } })
 
       // Pointer-moves never touch the committed list, so they never save.
       expect(moving.shapes).toBe(start.shapes)
@@ -437,27 +437,26 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
       expect(ended.selectedIds).toBe(start.selectedIds)
     })
 
-    it('should clamp the pointer, not the group, so other members may leave the canvas', () => {
+    it('should follow the pointer past any edge, the whole group into negative coordinates', () => {
       const start = withSelection(['rect', 'oval', 'line', 'text'])
 
       const ended = run(press(start, 'rect', false), [
-        { type: 'moveUpdate', point: { x: 900, y: 900 }, canvas },
-        { type: 'moveEnd', shift: false, point: { x: -100, y: 900 }, canvas },
+        { type: 'moveUpdate', point: { x: 900, y: 900 } },
+        { type: 'moveEnd', shift: false, point: { x: -100, y: 900 } },
       ])
 
-      // Pointer (10, 10) → clamped (0, 600): every member shifts by (-10, 590).
-      expect(ended.shapes).toEqual(shapes.map((shape) => shift(shape, -10, 590)))
-      expect(ended.shapes[1]).toMatchObject({ y: 740 })
+      // Pointer (10, 10) → (-100, 900): every member shifts by (-110, 890), unclamped.
+      expect(ended.shapes).toEqual(shapes.map((shape) => shift(shape, -110, 890)))
     })
 
     it('should keep the shapes array identical when a group move ends where it started', () => {
       const start = withSelection(['rect', 'oval', 'text'])
       const pressed = press(start, 'oval', false)
 
-      const plainClick = editorReducer(pressed, { type: 'moveEnd', shift: false, point: on.oval, canvas })
+      const plainClick = editorReducer(pressed, { type: 'moveEnd', shift: false, point: on.oval })
       const backToStart = run(pressed, [
-        { type: 'moveUpdate', point: { x: 500, y: 400 }, canvas },
-        { type: 'moveEnd', shift: false, point: on.oval, canvas },
+        { type: 'moveUpdate', point: { x: 500, y: 400 } },
+        { type: 'moveEnd', shift: false, point: on.oval },
       ])
 
       expect(plainClick.shapes).toBe(start.shapes)
@@ -469,7 +468,7 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
       const start = withSelection(['rect', 'oval', 'line', 'text'])
 
       const cancelled = run(press(start, 'line', false), [
-        { type: 'moveUpdate', point: { x: 500, y: 400 }, canvas },
+        { type: 'moveUpdate', point: { x: 500, y: 400 } },
         { type: 'moveCancel' },
       ])
 
@@ -483,7 +482,7 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
       const start = withSelection(['gone', 'rect', 'text'])
 
       const pressed = press(start, 'text', false)
-      const ended = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: on.text.x + 5, y: on.text.y + 5 }, canvas })
+      const ended = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: on.text.x + 5, y: on.text.y + 5 } })
 
       expect(pressed.move?.start).toEqual([rect, text])
       expect(ended.shapes).toEqual([shift(rect, 5, 5), oval, line, shift(text, 5, 5)])
@@ -493,7 +492,7 @@ describe('editorReducer Shift-press and plain press with several shapes', () => 
       const start = withSelection(['rect', 'line', 'text'])
       const stale = run(start, [
         { type: 'pressAt', shift: false, point: on.rect },
-        { type: 'moveUpdate', point: { x: 80, y: 80 }, canvas },
+        { type: 'moveUpdate', point: { x: 80, y: 80 } },
       ])
 
       const onEmpty = editorReducer(stale, { type: 'pressAt', shift: false, point: { x: 700, y: 500 } })
@@ -525,7 +524,6 @@ describe('editorReducer move', () => {
   const lower: Shape = { id: 'lower', type: 'rectangle', x: 0, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
   const upper: Shape = { id: 'upper', type: 'ellipse', x: 50, y: 50, width: 100, height: 100, ...DEFAULT_STYLE }
   const shapes = [lower, upper]
-  const canvas = { width: 400, height: 300 }
 
   /** One Select press, as the canvas dispatches it. */
   function pressAt(state: EditorState, point: { x: number; y: number }): EditorState {
@@ -535,7 +533,7 @@ describe('editorReducer move', () => {
   it('should select an unselected shape and move it in the same gesture', () => {
     const pressed = pressAt(initialEditorState(shapes), { x: 10, y: 10 })
 
-    const moving = editorReducer(pressed, { type: 'moveUpdate', point: { x: 30, y: 25 }, canvas })
+    const moving = editorReducer(pressed, { type: 'moveUpdate', point: { x: 30, y: 25 } })
 
     expect(moving.selectedIds).toEqual(new Set(['lower']))
     expect(sceneShapes(moving)).toEqual([{ ...lower, x: 20, y: 15 }, upper])
@@ -553,8 +551,8 @@ describe('editorReducer move', () => {
     const pressed = pressAt(start, { x: 10, y: 10 })
 
     const moving = run(pressed, [
-      { type: 'moveUpdate', point: { x: 30, y: 25 }, canvas },
-      { type: 'moveUpdate', point: { x: 60, y: 45 }, canvas },
+      { type: 'moveUpdate', point: { x: 30, y: 25 } },
+      { type: 'moveUpdate', point: { x: 60, y: 45 } },
     ])
 
     expect(moving.shapes).toBe(start.shapes)
@@ -564,8 +562,8 @@ describe('editorReducer move', () => {
     const pressed = pressAt({ ...initialEditorState(shapes), selectedIds: new Set(['lower']) }, { x: 10, y: 10 })
 
     const ended = run(pressed, [
-      { type: 'moveUpdate', point: { x: 30, y: 25 }, canvas },
-      { type: 'moveEnd', shift: false, point: { x: 40, y: 35 }, canvas },
+      { type: 'moveUpdate', point: { x: 30, y: 25 } },
+      { type: 'moveEnd', shift: false, point: { x: 40, y: 35 } },
     ])
 
     expect(ended.shapes).toEqual([{ ...lower, x: 30, y: 25 }, upper])
@@ -573,25 +571,25 @@ describe('editorReducer move', () => {
     expect(ended.selectedIds).toEqual(new Set(['lower']))
   })
 
-  it('should clamp the pointer to the canvas size given with each update', () => {
+  it('should drop a shape where the pointer leaves it, however far, negative coordinates included', () => {
     const pressed = pressAt(initialEditorState(shapes), { x: 10, y: 10 })
 
     const ended = run(pressed, [
-      { type: 'moveUpdate', point: { x: 900, y: 900 }, canvas },
-      { type: 'moveEnd', shift: false, point: { x: 900, y: 900 }, canvas: { width: 200, height: 100 } },
+      { type: 'moveUpdate', point: { x: 900, y: 900 } },
+      { type: 'moveEnd', shift: false, point: { x: -500, y: -40 } },
     ])
 
-    expect(ended.shapes[0]).toEqual({ ...lower, x: 190, y: 90 })
+    expect(ended.shapes[0]).toEqual({ ...lower, x: lower.x - 510, y: lower.y - 50 })
   })
 
   it('should leave the shapes array identical when the move ends where it started', () => {
     const start = initialEditorState(shapes)
     const pressed = pressAt(start, { x: 10, y: 10 })
 
-    const plainClick = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 10, y: 10 }, canvas })
+    const plainClick = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 10, y: 10 } })
     const backToStart = run(pressed, [
-      { type: 'moveUpdate', point: { x: 80, y: 80 }, canvas },
-      { type: 'moveEnd', shift: false, point: { x: 10, y: 10 }, canvas },
+      { type: 'moveUpdate', point: { x: 80, y: 80 } },
+      { type: 'moveEnd', shift: false, point: { x: 10, y: 10 } },
     ])
 
     expect(plainClick.shapes).toBe(start.shapes)
@@ -604,7 +602,7 @@ describe('editorReducer move', () => {
     const pressed = pressAt(initialEditorState(shapes), { x: 10, y: 10 })
     const vanished: EditorState = { ...pressed, shapes: [upper] }
 
-    const ended = editorReducer(vanished, { type: 'moveEnd', shift: false, point: { x: 40, y: 35 }, canvas })
+    const ended = editorReducer(vanished, { type: 'moveEnd', shift: false, point: { x: 40, y: 35 } })
 
     expect(ended.shapes).toBe(vanished.shapes)
     expect(sceneShapes({ ...vanished, move: { ...vanished.move!, current: [{ ...lower, x: 5 }] } })).toBe(
@@ -617,7 +615,7 @@ describe('editorReducer move', () => {
     const pressed = pressAt(start, { x: 10, y: 10 })
 
     const cancelled = run(pressed, [
-      { type: 'moveUpdate', point: { x: 80, y: 80 }, canvas },
+      { type: 'moveUpdate', point: { x: 80, y: 80 } },
       { type: 'moveCancel' },
     ])
 
@@ -630,7 +628,7 @@ describe('editorReducer move', () => {
   it('should start no move on a press of empty canvas', () => {
     const pressed = pressAt(initialEditorState(shapes), { x: 350, y: 250 })
 
-    const dragged = editorReducer(pressed, { type: 'moveUpdate', point: { x: 0, y: 0 }, canvas })
+    const dragged = editorReducer(pressed, { type: 'moveUpdate', point: { x: 0, y: 0 } })
 
     expect(pressed.move).toBeNull()
     expect(dragged.move).toBeNull()
@@ -642,7 +640,7 @@ describe('editorReducer move', () => {
     function staleMove(start: EditorState): EditorState {
       return run(start, [
         { type: 'pressAt', shift: false, point: { x: 10, y: 10 } },
-        { type: 'moveUpdate', point: { x: 80, y: 80 }, canvas },
+        { type: 'moveUpdate', point: { x: 80, y: 80 } },
       ])
     }
 
@@ -661,7 +659,7 @@ describe('editorReducer move', () => {
       const start = initialEditorState(shapes)
       const pressed = pressAt(staleMove(start), { x: 350, y: 250 })
 
-      const released = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 360, y: 260 }, canvas })
+      const released = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 360, y: 260 } })
 
       expect(released.shapes).toBe(start.shapes)
     })
@@ -688,7 +686,7 @@ describe('editorReducer move', () => {
   it('should ignore moveEnd and moveCancel with no move in progress', () => {
     const start = initialEditorState(shapes)
 
-    expect(editorReducer(start, { type: 'moveEnd', shift: false, point: { x: 10, y: 10 }, canvas })).toBe(start)
+    expect(editorReducer(start, { type: 'moveEnd', shift: false, point: { x: 10, y: 10 } })).toBe(start)
     expect(editorReducer(start, { type: 'moveCancel' })).toBe(start)
   })
 
@@ -709,7 +707,6 @@ describe('editorReducer Marquee', () => {
   const text: TextShape = { id: 'text', type: 'text', x: 40, y: 150, text: 'hi', fontSize: 16, width: 16, height: 20, stroke: '#1e1e1e' }
   const far: Shape = { id: 'far', type: 'rectangle', x: 500, y: 400, width: 40, height: 40, ...DEFAULT_STYLE }
   const shapes: Shape[] = [rect, oval, line, text, far]
-  const canvas = { width: 800, height: 600 }
   const empty: Point = { x: 20, y: 20 }
   const withSelection = (ids: string[]): EditorState => ({ ...initialEditorState(shapes), selectedIds: new Set(ids) })
 
@@ -720,8 +717,8 @@ describe('editorReducer Marquee', () => {
     { pressShift = false, releaseShift = pressShift }: { pressShift?: boolean; releaseShift?: boolean } = {},
   ): EditorState {
     const pressed = editorReducer(state, { type: 'pressAt', shift: pressShift, point: empty })
-    const dragged = run(pressed, path.map((point): EditorAction => ({ type: 'moveUpdate', point, canvas })))
-    return editorReducer(dragged, { type: 'moveEnd', shift: releaseShift, point: path[path.length - 1] ?? empty, canvas })
+    const dragged = run(pressed, path.map((point): EditorAction => ({ type: 'moveUpdate', point })))
+    return editorReducer(dragged, { type: 'moveEnd', shift: releaseShift, point: path[path.length - 1] ?? empty })
   }
 
   describe('a click (≤ 3 px) on empty canvas', () => {
@@ -740,14 +737,25 @@ describe('editorReducer Marquee', () => {
     ])('should clear the Selection at release after $name, drawing no Marquee', ({ path }) => {
       const start = withSelection(['far', 'rect'])
       const pressed = editorReducer(start, { type: 'pressAt', shift: false, point: empty })
-      const dragged = run(pressed, path.map((point): EditorAction => ({ type: 'moveUpdate', point, canvas })))
+      const dragged = run(pressed, path.map((point): EditorAction => ({ type: 'moveUpdate', point })))
 
-      const released = editorReducer(dragged, { type: 'moveEnd', shift: false, point: path[path.length - 1] ?? empty, canvas })
+      const released = editorReducer(dragged, { type: 'moveEnd', shift: false, point: path[path.length - 1] ?? empty })
 
       expect(marqueeBox(dragged.marquee)).toBeNull()
       expect(released.selectedIds).toEqual(new Set())
       expect(released.marquee).toBeNull()
       expect(gestureInProgress(released)).toBe(false)
+    })
+
+    it('should keep the threshold 3 screen px at the view zoom: 25 drawing px is a click at 10%', () => {
+      const start = withSelection(['far'])
+      const pressed = editorReducer(start, { type: 'pressAt', shift: false, point: empty, zoom: 0.1 })
+      const dragged = editorReducer(pressed, { type: 'moveUpdate', point: { x: 45, y: 20 }, zoom: 0.1 })
+
+      const released = editorReducer(dragged, { type: 'moveEnd', shift: false, point: { x: 45, y: 20 }, zoom: 0.1 })
+
+      expect(marqueeBox(dragged.marquee)).toBeNull()
+      expect(released.selectedIds).toEqual(new Set())
     })
 
     it('should leave the Selection unchanged for a Shift-click', () => {
@@ -773,19 +781,19 @@ describe('editorReducer Marquee', () => {
     it('should become a Marquee spanning the press and the pointer, in any direction', () => {
       const pressed = editorReducer(initialEditorState(shapes), { type: 'pressAt', shift: false, point: { x: 300, y: 300 } })
 
-      const upLeft = editorReducer(pressed, { type: 'moveUpdate', point: { x: 250, y: 280 }, canvas })
-      const downRight = editorReducer(pressed, { type: 'moveUpdate', point: { x: 340, y: 360 }, canvas })
+      const upLeft = editorReducer(pressed, { type: 'moveUpdate', point: { x: 250, y: 280 } })
+      const downRight = editorReducer(pressed, { type: 'moveUpdate', point: { x: 340, y: 360 } })
 
       expect(marqueeBox(upLeft.marquee)).toEqual({ x: 250, y: 280, width: 50, height: 20 })
       expect(marqueeBox(downRight.marquee)).toEqual({ x: 300, y: 300, width: 40, height: 60 })
     })
 
-    it('should clamp the pointer corner to the canvas', () => {
+    it('should follow the pointer corner past any edge, unclamped', () => {
       const pressed = editorReducer(initialEditorState(shapes), { type: 'pressAt', shift: false, point: { x: 300, y: 300 } })
 
-      const outside = editorReducer(pressed, { type: 'moveUpdate', point: { x: -90, y: 9000 }, canvas })
+      const outside = editorReducer(pressed, { type: 'moveUpdate', point: { x: -90, y: 9000 } })
 
-      expect(marqueeBox(outside.marquee)).toEqual({ x: 0, y: 300, width: 300, height: 300 })
+      expect(marqueeBox(outside.marquee)).toEqual({ x: -90, y: 300, width: 390, height: 8700 })
     })
 
     it('should stay a Marquee once past the threshold, even back near the press', () => {
@@ -797,7 +805,7 @@ describe('editorReducer Marquee', () => {
     it('should count a release past the threshold with no move in between', () => {
       const pressed = editorReducer(initialEditorState(shapes), { type: 'pressAt', shift: false, point: empty })
 
-      const released = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 220, y: 220 }, canvas })
+      const released = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 220, y: 220 } })
 
       expect(released.selectedIds).toEqual(new Set(['rect', 'line', 'text']))
     })
@@ -806,7 +814,7 @@ describe('editorReducer Marquee', () => {
       const start = withSelection(['far'])
       const pressed = editorReducer(start, { type: 'pressAt', shift: false, point: empty })
 
-      const dragged = editorReducer(pressed, { type: 'moveUpdate', point: { x: 220, y: 220 }, canvas })
+      const dragged = editorReducer(pressed, { type: 'moveUpdate', point: { x: 220, y: 220 } })
 
       expect(dragged.selectedIds).toBe(start.selectedIds)
       expect(dragged.shapes).toBe(start.shapes)
@@ -828,7 +836,7 @@ describe('editorReducer Marquee', () => {
       // Up-left from (230, 190), just above the oval, to (20, 20): the same three shapes.
       const pressed = editorReducer(start, { type: 'pressAt', shift: false, point: { x: 230, y: 190 } })
 
-      const released = editorReducer(pressed, { type: 'moveEnd', shift: false, point: empty, canvas })
+      const released = editorReducer(pressed, { type: 'moveEnd', shift: false, point: empty })
 
       expect(released.selectedIds).toEqual(new Set(['rect', 'line', 'text']))
     })
@@ -872,7 +880,7 @@ describe('editorReducer Marquee', () => {
     const start = withSelection(['far'])
     const dragged = run(start, [
       { type: 'pressAt', shift: false, point: empty },
-      { type: 'moveUpdate', point: { x: 220, y: 220 }, canvas },
+      { type: 'moveUpdate', point: { x: 220, y: 220 } },
     ])
 
     const cancelled = editorReducer(dragged, { type: 'moveCancel' })
@@ -885,7 +893,7 @@ describe('editorReducer Marquee', () => {
   it('should ignore Delete mid-Marquee', () => {
     const dragged = run(withSelection(['far']), [
       { type: 'pressAt', shift: false, point: empty },
-      { type: 'moveUpdate', point: { x: 220, y: 220 }, canvas },
+      { type: 'moveUpdate', point: { x: 220, y: 220 } },
     ])
 
     expect(editorReducer(dragged, { type: 'deleteShapes', ids: new Set(['far']) })).toBe(dragged)
@@ -895,11 +903,11 @@ describe('editorReducer Marquee', () => {
   it('should drop a Marquee whose release was lost on a fresh press of a shape', () => {
     const stale = run(withSelection(['far']), [
       { type: 'pressAt', shift: false, point: empty },
-      { type: 'moveUpdate', point: { x: 220, y: 220 }, canvas },
+      { type: 'moveUpdate', point: { x: 220, y: 220 } },
     ])
 
     const pressed = editorReducer(stale, { type: 'pressAt', shift: false, point: { x: 50, y: 50 } })
-    const released = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 50, y: 50 }, canvas })
+    const released = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 50, y: 50 } })
 
     expect(pressed.marquee).toBeNull()
     expect(released.selectedIds).toEqual(new Set(['rect']))
@@ -908,7 +916,7 @@ describe('editorReducer Marquee', () => {
   it('should drop the Marquee on a tool change', () => {
     const dragged = run(initialEditorState(shapes), [
       { type: 'pressAt', shift: false, point: empty },
-      { type: 'moveUpdate', point: { x: 220, y: 220 }, canvas },
+      { type: 'moveUpdate', point: { x: 220, y: 220 } },
     ])
 
     expect(editorReducer(dragged, chooseTool('rectangle')).marquee).toBeNull()
@@ -1336,13 +1344,24 @@ describe('editorReducer selecting and moving a line', () => {
     strokeWidth: 4, fontSize: 24,
   }
   const rect: Shape = { id: 'rect', type: 'rectangle', x: 0, y: 0, width: 100, height: 100, ...DEFAULT_STYLE }
-  const canvas = { width: 400, height: 300 }
 
   it('should select a line pressed near its stroke and start moving it', () => {
     const pressed = editorReducer(initialEditorState([line]), { type: 'pressAt', shift: false, point: { x: 70, y: 56 } })
 
     expect(pressed.selectedIds).toEqual(new Set(['line']))
     expect(pressed.move).toEqual({ start: [line], press: { x: 70, y: 56 }, current: [line] })
+  })
+
+  it('should hit a line within 6 screen px at the view zoom: a press, a Text press and a double-click', () => {
+    // 50 drawing px off the stroke is 5 screen px at 10%, and 20 is 80 at 400%.
+    const near = { x: 70, y: 100 }
+    const pressed = editorReducer(initialEditorState([line]), { type: 'pressAt', shift: false, point: near, zoom: 0.1 })
+    const missed = editorReducer(initialEditorState([line]), { type: 'pressAt', shift: false, point: { x: 70, y: 70 }, zoom: 4 })
+    const opened = editorReducer(initialEditorState([line]), { type: 'doubleClickAt', point: near, zoom: 0.1 })
+
+    expect(pressed.selectedIds).toEqual(new Set(['line']))
+    expect(missed.selectedIds).toEqual(new Set())
+    expect(opened.labelEdit).toEqual({ id: 'line', text: '' })
   })
 
   it('should not select a line pressed farther than its tolerance', () => {
@@ -1365,32 +1384,32 @@ describe('editorReducer selecting and moving a line', () => {
     const start = initialEditorState([rect, line])
     const pressed = editorReducer(start, { type: 'pressAt', shift: false, point: { x: 70, y: 50 } })
 
-    const moving = editorReducer(pressed, { type: 'moveUpdate', point: { x: 90, y: 60 }, canvas })
+    const moving = editorReducer(pressed, { type: 'moveUpdate', point: { x: 90, y: 60 } })
     expect(moving.shapes).toBe(start.shapes)
     expect(sceneShapes(moving)).toEqual([rect, { ...line, x1: 40, y1: 60, x2: 140, y2: 60 }])
 
-    const ended = editorReducer(moving, { type: 'moveEnd', shift: false, point: { x: 100, y: 200 }, canvas })
+    const ended = editorReducer(moving, { type: 'moveEnd', shift: false, point: { x: 100, y: 200 } })
     expect(ended.shapes).toEqual([rect, { ...line, x1: 50, y1: 200, x2: 150, y2: 200 }])
     expect(ended.move).toBeNull()
     expect(ended.selectedIds).toEqual(new Set(['line']))
   })
 
-  it('should clamp the pointer to the canvas when moving a line', () => {
+  it('should follow the pointer past any edge when moving a line', () => {
     const pressed = editorReducer(initialEditorState([line]), { type: 'pressAt', shift: false, point: { x: 70, y: 50 } })
 
-    const ended = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 900, y: -900 }, canvas })
+    const ended = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 900, y: -900 } })
 
-    expect(ended.shapes).toEqual([{ ...line, x1: 350, y1: 0, x2: 450, y2: 0 }])
+    expect(ended.shapes).toEqual([{ ...line, x1: line.x1 + 830, y1: line.y1 - 950, x2: line.x2 + 830, y2: line.y2 - 950 }])
   })
 
   it('should keep the shapes array identical when a line move ends where it started', () => {
     const start = initialEditorState([line])
     const pressed = editorReducer(start, { type: 'pressAt', shift: false, point: { x: 70, y: 50 } })
 
-    const plainClick = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 70, y: 50 }, canvas })
+    const plainClick = editorReducer(pressed, { type: 'moveEnd', shift: false, point: { x: 70, y: 50 } })
     const backToStart = run(pressed, [
-      { type: 'moveUpdate', point: { x: 200, y: 200 }, canvas },
-      { type: 'moveEnd', shift: false, point: { x: 70, y: 50 }, canvas },
+      { type: 'moveUpdate', point: { x: 200, y: 200 } },
+      { type: 'moveEnd', shift: false, point: { x: 70, y: 50 } },
     ])
 
     expect(plainClick.shapes).toBe(start.shapes)
@@ -1403,7 +1422,7 @@ describe('editorReducer selecting and moving a line', () => {
 
     const cancelled = run(start, [
       { type: 'pressAt', shift: false, point: { x: 70, y: 50 } },
-      { type: 'moveUpdate', point: { x: 200, y: 200 }, canvas },
+      { type: 'moveUpdate', point: { x: 200, y: 200 } },
       { type: 'moveCancel' },
     ])
 
@@ -1554,6 +1573,146 @@ describe('editorReducer text and the Current style', () => {
     ])
 
     expect(next.shapes).toEqual([{ ...own, text: 'hello', width: 5 * 16 * 0.5, height: 20 }])
+  })
+})
+
+describe('editorReducer the Current font (FS-KP5R3 R106)', () => {
+  const measurer = fakeTextMeasurer()
+  const pickFont = (font: Style['font']): EditorAction => ({ type: 'pickStyle', style: { font }, id: '', measurer })
+  const hand: TextShape = buildText({ x: 40, y: 50 }, 'hi', 16, '#1971c2', 'h', measurer, 'hand')
+
+  it('should open and commit new text in a font picked with nothing selected', () => {
+    const editing = run(initialEditorState(), [pickFont('hand'), chooseTool('text'), { type: 'textPress', point: { x: 200, y: 200 } }])
+
+    expect(editing.editing?.font).toBe('hand')
+
+    const next = run(editing, [{ type: 'editText', text: 'hey' }, { type: 'commitText', id: 't1', measurer }])
+
+    expect(next.shapes).toEqual([buildText({ x: 200, y: 200 }, 'hey', 24, DEFAULT_STYLE.stroke, 't1', measurer, 'hand')])
+  })
+
+  it('should draw a box and a line in the Current font, Fireplace stored and Plain not', () => {
+    const draw = (tool: 'rectangle' | 'line', font: Style['font']) =>
+      run(initialEditorState(), [
+        pickFont(font),
+        chooseTool(tool),
+        { type: 'drawStart', point: { x: 10, y: 10 }, shift: false },
+        { type: 'drawEnd', point: { x: 60, y: 60 }, shift: false, id: 'n' },
+      ]).shapes[0]
+
+    expect(draw('rectangle', 'fireplace').font).toBe('fireplace')
+    expect(draw('line', 'fireplace').font).toBe('fireplace')
+    expect(draw('rectangle', 'plain')).not.toHaveProperty('font')
+  })
+
+  it('should keep an edited text in its own face, re-measured in it, whatever the Current font', () => {
+    const next = run({ ...initialEditorState([hand]), currentStyle: { ...DEFAULT_CURRENT_STYLE, font: 'fireplace' } }, [
+      chooseTool('text'),
+      { type: 'textPress', point: { x: 45, y: 55 } },
+      { type: 'editText', text: 'hello' },
+      { type: 'commitText', id: 'unused', measurer },
+    ])
+
+    expect(next.shapes).toEqual([{ ...hand, text: 'hello', width: 5 * 16 * 0.4 }])
+  })
+
+  it('should restyle a selected text to Hand, re-measured, as one undo step that restores Plain and its old box', () => {
+    const plain = buildText({ x: 0, y: 0 }, 'abc', 24, DEFAULT_STYLE.stroke, 'p', measurer)
+    const start = { ...initialEditorState([plain]), selectedIds: new Set(['p']) }
+
+    const picked = editorReducer(start, pickFont('hand'))
+
+    expect(picked.shapes).toEqual([{ ...plain, font: 'hand', width: 3 * 24 * 0.4 }])
+    expect(picked.currentStyle.font).toBe('hand')
+    expect(editorReducer(picked, { type: 'undo' }).shapes).toEqual([plain])
+  })
+})
+
+describe('editorReducer a face arriving (FS-KP5R3 R109)', () => {
+  const measurer = fakeTextMeasurer()
+  // Before a face loads, the canvas measures it in the fallback: here, every face as Plain.
+  const fallback: TextMeasurer = { lineWidth: (line, fontSize) => measurer.lineWidth(line, fontSize, 'plain') }
+  const hand = buildText({ x: 40, y: 50 }, 'hi', 16, '#1971c2', 'h', fallback, 'hand')
+  const lora = buildText({ x: 40, y: 150 }, 'hi', 16, '#1971c2', 'f', fallback, 'fireplace')
+  const plain = buildText({ x: 40, y: 250 }, 'hi', 16, '#1971c2', 'p', fallback)
+  const handBox: Shape = { id: 'r', type: 'rectangle', x: 300, y: 300, width: 80, height: 40, ...DEFAULT_STYLE, label: 'hi', font: 'hand' }
+  const arrived = (font: Font): EditorAction => ({ type: 'remeasureFont', font, measurer })
+  const handMeasured = { ...hand, width: 2 * 16 * 0.4 }
+  const draw: EditorAction[] = [
+    chooseTool('rectangle'),
+    { type: 'drawStart', point: { x: 600, y: 400 }, shift: false },
+    { type: 'drawEnd', point: { x: 650, y: 450 }, id: 'n', shift: false },
+  ]
+
+  it('should re-measure every text in the face that arrived, and nothing else, as no undo step', () => {
+    const start = initialEditorState([hand, lora, plain, handBox])
+
+    const next = editorReducer(start, arrived('hand'))
+
+    expect(next.shapes).toEqual([handMeasured, lora, plain, handBox])
+    expect(next.history.past).toEqual([])
+    // Marked as a re-measure's change, from the shapes it found to the ones it left.
+    expect(next.remeasured?.from).toBe(start.shapes)
+    expect(next.remeasured?.to).toBe(next.shapes)
+  })
+
+  it('should change nothing when no text in the face needs a new box', () => {
+    const start = initialEditorState([handMeasured, plain, handBox])
+
+    expect(editorReducer(start, arrived('hand'))).toBe(start)
+    expect(editorReducer(start, arrived('fireplace'))).toBe(start)
+  })
+
+  it('should re-measure the History and a move under way, so neither brings a fallback box back', () => {
+    const changed = run(initialEditorState([hand]), draw)
+    const undone = run(changed, [arrived('hand'), { type: 'undo' }])
+
+    expect(undone.shapes).toEqual([handMeasured])
+
+    const moving = run(initialEditorState([hand]), [{ type: 'pressAt', point: { x: 42, y: 52 }, shift: false }])
+    const moved = run(moving, [arrived('hand'), { type: 'moveEnd', point: { x: 52, y: 62 }, shift: false }])
+
+    expect(moved.shapes).toEqual([{ ...handMeasured, x: 50, y: 60 }])
+  })
+
+  it('should leave every later change to the shapes the user\'s, an undo back to the re-measured ones included', () => {
+    const remeasured = editorReducer(initialEditorState([hand]), arrived('hand'))
+
+    const changed = run(remeasured, draw)
+    const undone = editorReducer(changed, { type: 'undo' })
+
+    expect(changed.remeasured).toBeUndefined()
+    expect(undone.shapes).toBe(remeasured.shapes)
+    expect(undone.remeasured).toBeUndefined()
+  })
+
+  describe('unreportedChange', () => {
+    it('should not count a re-measure from the reported shapes, one face or two back to back, as a change', () => {
+      const start = initialEditorState([hand, lora])
+
+      expect(unreportedChange(editorReducer(start, arrived('hand')), start.shapes)).toBe(false)
+      expect(unreportedChange(run(start, [arrived('hand'), arrived('fireplace')]), start.shapes)).toBe(false)
+    })
+
+    it('should still count a user change a re-measure lands on before it was reported, with the new box', () => {
+      const start = initialEditorState([hand])
+
+      const both = run(start, [...draw, arrived('hand')])
+
+      expect(both.shapes[0]).toEqual(handMeasured)
+      expect(both.shapes).toHaveLength(2)
+      expect(unreportedChange(both, start.shapes)).toBe(true)
+    })
+
+    it('should still count a user change when the re-measure after it changes only the History', () => {
+      const start = initialEditorState([hand])
+
+      const both = run(start, [{ type: 'deleteShapes', ids: new Set(['h']) }, arrived('hand')])
+
+      expect(both.shapes).toEqual([])
+      expect(both.history.past).toEqual([[handMeasured]])
+      expect(unreportedChange(both, start.shapes)).toBe(true)
+    })
   })
 })
 
@@ -1891,7 +2050,7 @@ describe('editorReducer editing a Label', () => {
       for (const start of [unchanged, blankOnNone]) {
         const next = editorReducer(start, commitLabel)
         expect(next.shapes).toBe(start.shapes)
-        expect(next.history).toBe(start.history)
+        expect(next.history.past).toEqual([])
         expect(next.labelEdit).toBeNull()
         expect(next.selectedIds.size).toBe(1)
       }
@@ -1903,7 +2062,7 @@ describe('editorReducer editing a Label', () => {
       const next = editorReducer(start, { type: 'cancelLabel' })
 
       expect(next.shapes).toBe(start.shapes)
-      expect(next.history).toBe(start.history)
+      expect(next.history.past).toEqual([])
       expect(next.labelEdit).toBeNull()
       expect(next.tool).toBe('select')
       expect(next.selectedIds).toEqual(new Set(['b']))
@@ -1942,11 +2101,10 @@ describe('editorReducer editing a Label', () => {
 
     it('should refuse Select all, paste, duplicate and a Text press while it is open', () => {
       const start = editingBox('new')
-      const canvas = { width: 1000, height: 1000 }
       const refused: EditorAction[] = [
         { type: 'selectAll' },
-        { type: 'paste', shapes: [oval], ids: ['p'], count: 1, canvas },
-        { type: 'duplicate', ids: ['d'], canvas },
+        { type: 'paste', shapes: [oval], ids: ['p'], count: 1 },
+        { type: 'duplicate', ids: ['d'] },
       ]
 
       for (const action of refused) expect(editorReducer(start, action)).toBe(start)
@@ -2133,7 +2291,7 @@ describe('editorReducer the Current style', () => {
 
     const next = run(initialEditorState([styled]), [
       { type: 'pressAt', point: { x: 5, y: 5 }, shift: false },
-      { type: 'moveEnd', point: { x: 5, y: 5 }, canvas: { width: 100, height: 100 }, shift: false },
+      { type: 'moveEnd', point: { x: 5, y: 5 }, shift: false },
     ])
 
     expect(next.selectedIds).toEqual(new Set(['old']))
@@ -2224,12 +2382,11 @@ describe('editorReducer the Current style', () => {
 
   describe('with a shape selected', () => {
     const other: Shape = { ...existing, id: 'other', x: 50, y: 50 }
-    const canvas = { width: 100, height: 100 }
 
     function selected(): EditorState {
       return run(initialEditorState([existing, other]), [
         { type: 'pressAt', point: { x: 5, y: 5 }, shift: false },
-        { type: 'moveEnd', point: { x: 5, y: 5 }, canvas, shift: false },
+        { type: 'moveEnd', point: { x: 5, y: 5 }, shift: false },
       ])
     }
 
@@ -2272,6 +2429,17 @@ describe('editorReducer the Current style', () => {
       ])
     })
 
+    it('should keep a bent line’s bend when it is restyled (FS-KP5R3 R101)', () => {
+      const bent: LineShape = {
+        id: 'bent', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, startArrow: false, endArrow: true, bend: 30, stroke: '#1e1e1e', strokeWidth: 2, fontSize: 24,
+      }
+      const start = { ...initialEditorState([bent]), selectedIds: new Set(['bent']) }
+
+      const next = editorReducer(start, pickStyle({ stroke: '#e03131' }))
+
+      expect(next.shapes).toEqual([{ ...bent, stroke: '#e03131' }])
+    })
+
     it('should restyle nothing mid-move and only set the Current style', () => {
       const moving = run(selected(), [{ type: 'pressAt', point: { x: 5, y: 5 }, shift: false }])
 
@@ -2293,9 +2461,87 @@ describe('editorReducer the Current style', () => {
   })
 })
 
+describe('editorReducer the Current arrowheads', () => {
+  const measurer = fakeTextMeasurer()
+  const headless: LineShape = {
+    id: 'l', type: 'line', x1: 0, y1: 100, x2: 100, y2: 100, startArrow: false, endArrow: false, stroke: DEFAULT_STYLE.stroke, strokeWidth: 2, fontSize: 24,
+  }
+  const pickArrowheads = (arrowheads: Arrowheads, id = 'unused'): EditorAction => ({ type: 'pickArrowheads', arrowheads, id, measurer })
+  const drawWith = (tool: Tool, arrowheads: Arrowheads): EditorAction[] => [
+    pickArrowheads(arrowheads),
+    chooseTool(tool),
+    { type: 'drawStart', point: { x: 10, y: 10 }, shift: false },
+    { type: 'drawMove', point: { x: 90, y: 10 }, shift: false },
+  ]
+  const release: EditorAction = { type: 'drawEnd', point: { x: 90, y: 10 }, shift: false, id: 'new' }
+  const heads = (shape: Shape | undefined) => shape?.type === 'line' && { startArrow: shape.startArrow, endArrow: shape.endArrow }
+
+  it.each<[Arrowheads, boolean, boolean]>([
+    ['both', true, true],
+    ['one', false, true],
+    ['none', false, false],
+  ])('should draw and preview the Arrow tool with %s', (arrowheads, startArrow, endArrow) => {
+    const drawing = run(initialEditorState(), drawWith('arrow', arrowheads))
+
+    expect(draftPreview(drawing.draft)).toMatchObject({ type: 'line', startArrow, endArrow })
+    expect(heads(editorReducer(drawing, release).shapes[0])).toEqual({ startArrow, endArrow })
+  })
+
+  it('should draw the Line tool headless whatever the Current arrowheads', () => {
+    const drawing = run(initialEditorState(), drawWith('line', 'both'))
+
+    expect(draftPreview(drawing.draft)).toMatchObject({ startArrow: false, endArrow: false })
+    expect(heads(editorReducer(drawing, release).shapes[0])).toEqual({ startArrow: false, endArrow: false })
+  })
+
+  it('should keep the heads an arrow started with when a pick comes mid-draw, changing only the Current arrowheads', () => {
+    const drawing = run(initialEditorState(), drawWith('arrow', 'one'))
+
+    const picked = editorReducer(drawing, pickArrowheads('both'))
+
+    expect(picked.currentArrowheads).toBe('both')
+    expect(draftPreview(picked.draft)).toMatchObject({ startArrow: false, endArrow: true })
+    expect(heads(editorReducer(picked, release).shapes[0])).toEqual({ startArrow: false, endArrow: true })
+  })
+
+  it('should give the selected lines the heads in one undo step, keeping the Selection, and become the Current arrowheads', () => {
+    const start: EditorState = { ...initialEditorState([existing, headless]), selectedIds: new Set(['old', 'l']) }
+
+    const next = editorReducer(start, pickArrowheads('both'))
+
+    expect(next.shapes).toEqual([existing, { ...headless, startArrow: true, endArrow: true }])
+    expect(next.shapes[0]).toBe(existing)
+    expect(next.selectedIds).toBe(start.selectedIds)
+    expect(next.currentArrowheads).toBe('both')
+    const undone = editorReducer(next, { type: 'undo' })
+    expect(undone.shapes).toEqual(start.shapes)
+    expect(canUndo(undone.history)).toBe(false)
+  })
+
+  it('should keep the same shapes, recording no step, when the pick changes no line', () => {
+    const startOnly = { ...headless, startArrow: true }
+    const start: EditorState = { ...initialEditorState([startOnly]), selectedIds: new Set(['l']), currentArrowheads: 'none' }
+
+    const next = editorReducer(start, pickArrowheads('one'))
+
+    expect(next.shapes).toBe(start.shapes)
+    expect(canUndo(next.history)).toBe(false)
+    expect(next.currentArrowheads).toBe('one')
+  })
+
+  it('should commit an open text edit first, as every pick does', () => {
+    const typing = run(initialEditorState(), [chooseTool('text'), { type: 'textPress', point: { x: 40, y: 50 } }, { type: 'editText', text: 'ab' }])
+
+    const next = editorReducer(typing, pickArrowheads('none', 'n1'))
+
+    expect(next.editing).toBeNull()
+    expect(next.shapes).toEqual([buildText({ x: 40, y: 50 }, 'ab', 24, DEFAULT_STYLE.stroke, 'n1', measurer)])
+    expect(next.currentArrowheads).toBe('none')
+  })
+})
+
 describe('editorReducer undo', () => {
   const m = fakeTextMeasurer()
-  const canvas = { width: 800, height: 600 }
   const a: Shape = { id: 'a', type: 'rectangle', x: 10, y: 10, width: 100, height: 50, ...DEFAULT_STYLE }
   const b: Shape = { id: 'b', type: 'rectangle', x: 300, y: 300, width: 100, height: 50, ...DEFAULT_STYLE }
   const t: TextShape = buildText({ x: 500, y: 100 }, 'hi', 16, '#1e1e1e', 't', m)
@@ -2310,8 +2556,8 @@ describe('editorReducer undo', () => {
   ]
   const moveBy = (from: Point, to: Point): EditorAction[] => [
     { type: 'pressAt', point: from, shift: false },
-    { type: 'moveUpdate', point: to, canvas },
-    { type: 'moveEnd', point: to, canvas, shift: false },
+    { type: 'moveUpdate', point: to },
+    { type: 'moveEnd', point: to, shift: false },
   ]
   const pick = (style: Partial<Style>): EditorAction => ({ type: 'pickStyle', style, id: 'unused', measurer: m })
   const editTextAt = (point: Point, text: string, id = 'nt'): EditorAction[] => [
@@ -2358,7 +2604,7 @@ describe('editorReducer undo', () => {
       start: loaded,
       actions: [
         { type: 'pressAt', point: { x: 20, y: 20 }, shift: false },
-        { type: 'moveEnd', point: { x: 20, y: 20 }, canvas, shift: false },
+        { type: 'moveEnd', point: { x: 20, y: 20 }, shift: false },
         { type: 'selectAll' },
         { type: 'clearSelection' },
       ],
@@ -2457,8 +2703,8 @@ describe('editorReducer undo', () => {
 
   const refused: { name: string; actions: EditorAction[] }[] = [
     { name: 'mid-draw', actions: [chooseTool('rectangle'), { type: 'drawStart', point: { x: 600, y: 400 }, shift: false }] },
-    { name: 'mid-move', actions: [{ type: 'pressAt', point: { x: 20, y: 20 }, shift: false }, { type: 'moveUpdate', point: { x: 40, y: 40 }, canvas }] },
-    { name: 'mid-Marquee', actions: [{ type: 'pressAt', point: { x: 5, y: 5 }, shift: false }, { type: 'moveUpdate', point: { x: 200, y: 80 }, canvas }] },
+    { name: 'mid-move', actions: [{ type: 'pressAt', point: { x: 20, y: 20 }, shift: false }, { type: 'moveUpdate', point: { x: 40, y: 40 } }] },
+    { name: 'mid-Marquee', actions: [{ type: 'pressAt', point: { x: 5, y: 5 }, shift: false }, { type: 'moveUpdate', point: { x: 200, y: 80 } }] },
     { name: 'while a text edit is open and the action carries no commit (the keys)', actions: [chooseTool('text'), { type: 'textPress', point: { x: 600, y: 20 } }, { type: 'editText', text: 'x' }] },
   ]
 
@@ -2748,7 +2994,6 @@ describe('editorReducer undo', () => {
 })
 
 describe('editorReducer paste', () => {
-  const canvas = { width: 800, height: 600 }
   const a: Shape = { id: 'a', type: 'rectangle', x: 10, y: 10, width: 100, height: 50, ...DEFAULT_STYLE }
   const b: Shape = { id: 'b', type: 'ellipse', x: 300, y: 300, width: 100, height: 50, ...DEFAULT_STYLE }
   const arrow: LineShape = {
@@ -2756,28 +3001,21 @@ describe('editorReducer paste', () => {
   }
   const text: TextShape = { id: 't', type: 'text', x: 500, y: 100, text: 'hi', fontSize: 24, width: 61, height: 57, stroke: '#2f9e44' }
   const loaded = () => initialEditorState([a, b])
-  const paste = (shapes: Shape[], ids: string[], count = 1, extent = canvas): EditorAction => ({
+  const paste = (shapes: Shape[], ids: string[], count = 1): EditorAction => ({
     type: 'paste',
     shapes,
     ids,
     count,
-    canvas: extent,
   })
 
-  it('should clamp the group’s top-left to the extent the action carries, keeping its layout', () => {
-    const small = { width: 100, height: 80 }
+  it('should land at the source plus the offset however far away, unclamped, keeping the layout', () => {
+    const far = { ...b, x: -5000, y: 9000 }
 
-    // The group {a, b} is anchored at a's (10, 10): (26, 26) is on the small canvas, so b, already
-    // off it, still moves 16 px with its group.
-    const next = editorReducer(loaded(), paste([a, b], ['p1', 'p2'], 1, small))
+    const next = editorReducer(loaded(), paste([a, far], ['p1', 'p2']))
     expect(next.shapes.slice(2)).toEqual([
       { ...a, id: 'p1', x: 26, y: 26 },
-      { ...b, id: 'p2', x: 316, y: 316 },
+      { ...far, id: 'p2', x: -4984, y: 9016 },
     ])
-
-    // b alone: (300, 300) + 16 clamps to the small canvas's corner.
-    const edge = editorReducer(loaded(), paste([b], ['p'], 1, small))
-    expect(edge.shapes[2]).toEqual({ ...b, id: 'p', x: 100, y: 80 })
   })
 
   it.each([
@@ -2831,7 +3069,7 @@ describe('editorReducer paste', () => {
   const refused: { name: string; actions: EditorAction[] }[] = [
     { name: 'mid-draw', actions: [chooseTool('rectangle'), { type: 'drawStart', point: { x: 600, y: 400 }, shift: false }] },
     { name: 'mid-move', actions: [{ type: 'pressAt', point: { x: 20, y: 20 }, shift: false }] },
-    { name: 'mid-Marquee', actions: [{ type: 'pressAt', point: { x: 700, y: 500 }, shift: false }, { type: 'moveUpdate', point: { x: 750, y: 550 }, canvas }] },
+    { name: 'mid-Marquee', actions: [{ type: 'pressAt', point: { x: 700, y: 500 }, shift: false }, { type: 'moveUpdate', point: { x: 750, y: 550 } }] },
     { name: 'with a text edit open', actions: [chooseTool('text'), { type: 'textPress', point: { x: 700, y: 20 } }] },
   ]
 
@@ -2856,7 +3094,6 @@ describe('editorReducer paste', () => {
 })
 
 describe('editorReducer duplicate', () => {
-  const canvas = { width: 800, height: 600 }
   const a: Shape = { id: 'a', type: 'rectangle', x: 10, y: 10, width: 100, height: 50, ...DEFAULT_STYLE }
   const b: Shape = { id: 'b', type: 'ellipse', x: 300, y: 300, width: 100, height: 50, ...DEFAULT_STYLE }
   const arrow: LineShape = {
@@ -2864,7 +3101,7 @@ describe('editorReducer duplicate', () => {
   }
   const text: TextShape = { id: 't', type: 'text', x: 500, y: 100, text: 'hi', fontSize: 24, width: 61, height: 57, stroke: '#2f9e44' }
   const selecting = (shapes: Shape[], ids: string[]): EditorState => ({ ...initialEditorState(shapes), selectedIds: new Set(ids) })
-  const duplicate = (ids: string[], extent = canvas): EditorAction => ({ type: 'duplicate', ids, canvas: extent })
+  const duplicate = (ids: string[]): EditorAction => ({ type: 'duplicate', ids })
 
   it('should append copies of the selected shapes in list order, one step out, with the given ids, everything else kept', () => {
     // Selected out of list order: the copies still follow the list.
@@ -2901,17 +3138,14 @@ describe('editorReducer duplicate', () => {
     },
   )
 
-  it('should clamp the group’s top-left to the extent the action carries, keeping its layout', () => {
-    const small = { width: 100, height: 80 }
+  it('should land one step from where the shapes are however far away, unclamped, keeping the layout', () => {
+    const far = { ...b, x: -5000, y: 9000 }
 
-    const group = editorReducer(selecting([a, b], ['a', 'b']), duplicate(['d1', 'd2'], small))
+    const group = editorReducer(selecting([a, far], ['a', 'b']), duplicate(['d1', 'd2']))
     expect(group.shapes.slice(2)).toEqual([
       { ...a, id: 'd1', x: 26, y: 26 },
-      { ...b, id: 'd2', x: 316, y: 316 },
+      { ...far, id: 'd2', x: -4984, y: 9016 },
     ])
-
-    const edge = editorReducer(selecting([a, b], ['b']), duplicate(['d'], small))
-    expect(edge.shapes[2]).toEqual({ ...b, id: 'd', x: 100, y: 80 })
   })
 
   it('should skip stale ids, copying only the shapes that exist', () => {
@@ -2939,7 +3173,7 @@ describe('editorReducer duplicate', () => {
   const refused: { name: string; actions: EditorAction[] }[] = [
     { name: 'mid-draw', actions: [chooseTool('rectangle'), { type: 'drawStart', point: { x: 600, y: 400 }, shift: false }] },
     { name: 'mid-move', actions: [{ type: 'pressAt', point: { x: 20, y: 20 }, shift: false }] },
-    { name: 'mid-Marquee', actions: [{ type: 'pressAt', point: { x: 700, y: 500 }, shift: false }, { type: 'moveUpdate', point: { x: 750, y: 550 }, canvas }] },
+    { name: 'mid-Marquee', actions: [{ type: 'pressAt', point: { x: 700, y: 500 }, shift: false }, { type: 'moveUpdate', point: { x: 750, y: 550 } }] },
     { name: 'with a text edit open', actions: [chooseTool('text'), { type: 'textPress', point: { x: 700, y: 20 } }] },
   ]
 
@@ -2967,15 +3201,14 @@ describe('editorReducer resizing and dragging line ends', () => {
   const below: Shape = { id: 'u', type: 'rectangle', x: 190, y: 150, width: 100, height: 100, ...DEFAULT_STYLE }
   const line: LineShape = { id: 'l', type: 'line', x1: 100, y1: 300, x2: 300, y2: 300, startArrow: false, endArrow: true, ...DEFAULT_STYLE }
   const words: TextShape = { id: 't', type: 'text', x: 400, y: 400, text: 'hi', fontSize: 16, width: 16, height: 20, stroke: '#ffffff' }
-  const canvas = { width: 1000, height: 800 }
   const corner = { x: 204, y: 164 }
 
   function selected(ids: string[], shapes: Shape[] = [below, box, line, words]): EditorState {
     return { ...initialEditorState(shapes), selectedIds: new Set(ids) }
   }
   const press = (point: Point, shift = false): EditorAction => ({ type: 'pressAt', point, shift })
-  const moveTo = (point: Point, shift = false): EditorAction => ({ type: 'moveUpdate', point, canvas, shift })
-  const release = (point: Point, shift = false): EditorAction => ({ type: 'moveEnd', point, canvas, shift })
+  const moveTo = (point: Point, shift = false): EditorAction => ({ type: 'moveUpdate', point, shift })
+  const release = (point: Point, shift = false): EditorAction => ({ type: 'moveEnd', point, shift })
 
   it('should grab a lone selected box’s handle, even over another shape, without moving or reselecting it', () => {
     const start = selected(['b'])
@@ -2987,6 +3220,15 @@ describe('editorReducer resizing and dragging line ends', () => {
     expect(grabbed.selectedIds).toBe(start.selectedIds)
     expect(grabbed.shapes).toBe(start.shapes)
     expect(gestureInProgress(grabbed)).toBe(true)
+  })
+
+  it('should grab a handle within 6 screen px at the view zoom, and not beyond', () => {
+    // 50 drawing px off the corner is 5 screen px at 10%; 2 is 8 at 400%.
+    const far = editorReducer(selected(['b']), { type: 'pressAt', point: { x: 254, y: 164 }, shift: false, zoom: 0.1 })
+    const close = editorReducer(selected(['b']), { type: 'pressAt', point: { x: 206, y: 164 }, shift: false, zoom: 4 })
+
+    expect(far.resize).toMatchObject({ id: 'b', handle: 'se' })
+    expect(close.resize).toBeNull()
   })
 
   it('should show the resize live, keep it out of the Drawing, and commit it once at release, still selected', () => {
@@ -3069,5 +3311,54 @@ describe('editorReducer resizing and dragging line ends', () => {
     expect(editorReducer(grabbed, { type: 'undo' })).toBe(grabbed)
     expect(editorReducer(grabbed, { type: 'deleteShapes', ids: new Set(['b']) })).toBe(grabbed)
     expect(editorReducer(grabbed, { type: 'doubleClickAt', point: corner })).toBe(grabbed)
+  })
+
+  describe('bending a line by its middle handle', () => {
+    const middle = { x: 200, y: 300 }
+
+    it('should bend live, commit once at release, and undo straight and redo bent in one step each', () => {
+      const grabbed = editorReducer(selected(['l']), press(middle))
+      expect(grabbed.resize).toMatchObject({ id: 'l', handle: 'bend' })
+
+      const dragging = editorReducer(grabbed, moveTo({ x: 230, y: 340 }))
+      expect(dragging.shapes).toBe(grabbed.shapes)
+      expect(sceneShapes(dragging)[2]).toEqual({ ...line, bend: 40 })
+
+      const done = editorReducer(dragging, release({ x: 180, y: 350 }))
+      expect(done.shapes[2]).toEqual({ ...line, bend: 50 })
+      expect(done.history.past).toEqual([grabbed.shapes])
+      expect(done.selectedIds).toEqual(new Set(['l']))
+
+      const undone = editorReducer(done, { type: 'undo' })
+      expect(undone.shapes[2]).toBe(line)
+      expect(editorReducer(undone, { type: 'redo' }).shapes[2]).toEqual({ ...line, bend: 50 })
+    })
+
+    it('should snap straight within 6 screen px at the view zoom, a straight line left with no step', () => {
+      const start = selected(['l'])
+      const atZoom = (zoom: number, y: number) =>
+        run(start, [
+          { type: 'pressAt', point: middle, shift: false, zoom },
+          { type: 'moveUpdate', point: { x: 200, y }, zoom },
+          { type: 'moveEnd', point: { x: 200, y }, shift: false, zoom },
+        ])
+
+      // 10 drawing px is 5 screen px at 50%: straight, nothing saved.
+      const snapped = atZoom(0.5, 310)
+      expect(snapped.shapes).toBe(start.shapes)
+      expect(snapped.history).toBe(start.history)
+      // At 100% it is 10 screen px: bent.
+      expect(atZoom(1, 310).shapes[2]).toEqual({ ...line, bend: 10 })
+    })
+
+    it('should change nothing for a press without movement, and open the Label editor on a double-click', () => {
+      const start = selected(['l'], [below, box, { ...line, label: 'go' }, words])
+
+      const clicked = run(start, [press(middle), release(middle), press(middle), release(middle)])
+      expect(clicked.shapes).toBe(start.shapes)
+      expect(clicked.history).toBe(start.history)
+
+      expect(editorReducer(clicked, { type: 'doubleClickAt', point: middle }).labelEdit).toEqual({ id: 'l', text: 'go' })
+    })
   })
 })

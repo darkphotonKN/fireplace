@@ -53,10 +53,13 @@ export function inkHalo(stored: string, backdrop: Backdrop): string | null {
   return contrastRatio(stored, backdrop.paper) < MIN_INK_CONTRAST ? backdrop.halo : null
 }
 
-/** `halo` as a CSS `text-shadow` the way the canvas paints it, for an edit overlay; none for `null`. */
-export function haloTextShadow(halo: string | null): string | undefined {
+/**
+ * `halo` as a CSS `text-shadow` the way the canvas paints it at `zoom` (a halo scales with its ink),
+ * for an edit overlay; none for `null`.
+ */
+export function haloTextShadow(halo: string | null, zoom = 1): string | undefined {
   if (!halo) return undefined
-  return Array.from({ length: HALO_PASSES }, () => `0 0 ${HALO_BLUR}px ${halo}`).join(', ')
+  return Array.from({ length: HALO_PASSES }, () => `0 0 ${HALO_BLUR * zoom}px ${halo}`).join(', ')
 }
 
 /** The contrast a Label needs on its shape's fill (WCAG AA for text; tunable). */

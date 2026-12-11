@@ -2,21 +2,25 @@ import './test/pointerEvents'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { DrawingEditor } from './DrawingEditor'
-import { DEFAULT_STYLE } from './model/style'
-import type { BoxShape, Drawing } from './model/shape'
+import { cssFontFamily } from './canvas/fonts'
+import { WHEEL_ZOOM_RATE } from './canvas/view'
+import { DEFAULT_CURRENT_STYLE, DEFAULT_STYLE } from './model/style'
+import type { BoxShape, Drawing, LineShape, TextShape } from './model/shape'
 import { installFakeCanvasContext, type FakeCanvasContext } from './test/fakeCanvasContext'
 import { installFakeResizeObserver } from './test/fakeResizeObserver'
 
 const primary = { pointerId: 1, button: 0, isPrimary: true, pointerType: 'mouse' }
 
-const box: BoxShape = { id: 'b', type: 'rectangle', x: 300, y: 300, width: 80, height: 40, ...DEFAULT_STYLE }
+// Centred on the 800 × 600 canvas, so the editor opens fitted at 100% with (0, 0) top-left (R83).
+const box: BoxShape = { id: 'b', type: 'rectangle', x: 360, y: 280, width: 80, height: 40, ...DEFAULT_STYLE }
 
 describe('DrawingEditor', () => {
   let ctx: FakeCanvasContext
+  let container: ReturnType<typeof installFakeResizeObserver>
 
   beforeEach(() => {
     ctx = installFakeCanvasContext()
-    installFakeResizeObserver(800, 600)
+    container = installFakeResizeObserver(800, 600)
     HTMLCanvasElement.prototype.setPointerCapture = () => {}
   })
 
@@ -25,13 +29,13 @@ describe('DrawingEditor', () => {
     vi.unstubAllGlobals()
   })
 
-  function renderEditor(initial: Drawing = [], props: { readOnly?: boolean } = {}) {
+  function renderEditor(initial: Drawing = [], props: { readOnly?: boolean } = {}, Editor: typeof DrawingEditor = DrawingEditor) {
     const onChange = vi.fn<(next: Drawing) => void>()
     render(
       <>
         <input aria-label="Outer" />
         <div style={{ position: 'relative', width: 800, height: 600 }}>
-          <DrawingEditor initial={initial} onChange={onChange} {...props} />
+          <Editor initial={initial} onChange={onChange} {...props} />
         </div>
       </>,
     )
@@ -62,7 +66,118 @@ describe('DrawingEditor', () => {
     const { onChange } = renderEditor([box])
 
     expect(onChange).not.toHaveBeenCalled()
-    expect(ctx.strokeRect).toHaveBeenCalledWith(300, 300, 80, 40)
+    expect(ctx.strokeRect).toHaveBeenCalledWith(360, 280, 80, 40)
+  })
+
+  it('should restyle a labelled rectangle to Fireplace and open its Label editor in that face (FS-KP5R3 R108)', () => {
+    const { onChange, canvas, last } = renderEditor([{ ...box, label: 'Plan' }])
+
+    drag(canvas, [400, 300], [400, 300])
+    fireEvent.click(screen.getByRole('button', { name: 'Font Fireplace' }))
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(last()).toEqual([{ ...box, label: 'Plan', font: 'fireplace' }])
+    act(() => canvas.focus())
+    fireEvent.keyDown(canvas, { key: 'Enter' })
+
+    expect(screen.getByRole('textbox', { name: 'Label' }).style.fontFamily).toBe(cssFontFamily('fireplace'))
+  })
+
+  it('should re-measure a Hand text when Caveat arrives with no save and no undo step, saving the box with the next change (R109)', async () => {
+    // Saved before Caveat had loaded: its box measured in the fallback.
+    const hand: TextShape = { id: 'h', type: 'text', x: 40, y: 50, text: 'hi', fontSize: 16, width: 999, height: 20, stroke: '#1971c2', font: 'hand' }
+    let caveatLoads: (faces: FontFace[]) => void = () => {}
+    document.documentElement.style.setProperty('--font-caveat', 'Caveat')
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { load: (font: string) => new Promise<FontFace[]>((resolve) => font.includes('Caveat') && (caveatLoads = resolve)) },
+    })
+    try {
+      const { onChange, canvas, last } = renderEditor([hand])
+
+      await act(async () => caveatLoads([{} as FontFace]))
+
+      expect(onChange).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveProperty('disabled', true)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+      drag(canvas, [300, 300], [400, 350])
+
+      expect(onChange).toHaveBeenCalledTimes(1)
+      // The fake canvas measures a character 1px wide in every face.
+      expect(last()?.[0]).toEqual({ ...hand, width: 2 })
+    } finally {
+      Reflect.deleteProperty(document, 'fonts')
+      document.documentElement.style.removeProperty('--font-caveat')
+    }
+  })
+
+  it('should not save when Caveat and Lora arrive in separate renders, re-measuring both texts (R109)', async () => {
+    // Both saved before their faces had loaded.
+    const hand: TextShape = { id: 'h', type: 'text', x: 40, y: 50, text: 'hi', fontSize: 16, width: 999, height: 20, stroke: '#1971c2', font: 'hand' }
+    const lora: TextShape = { ...hand, id: 'f', y: 150, text: 'hey', font: 'fireplace' }
+    const loads: Record<string, (faces: FontFace[]) => void> = {}
+    document.documentElement.style.setProperty('--font-caveat', 'Caveat')
+    document.documentElement.style.setProperty('--font-lora', 'Lora')
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { load: (font: string) => new Promise<FontFace[]>((resolve) => (loads[font.includes('Caveat') ? 'hand' : 'fireplace'] = resolve)) },
+    })
+    try {
+      const { onChange, canvas, last } = renderEditor([hand, lora])
+
+      await act(async () => loads.hand([{} as FontFace]))
+      await act(async () => loads.fireplace([{} as FontFace]))
+
+      expect(onChange).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+      drag(canvas, [300, 300], [400, 350])
+      // The fake canvas measures a character 1px wide in every face.
+      expect(last()?.slice(0, 2)).toEqual([
+        { ...hand, width: 2 },
+        { ...lora, width: 3 },
+      ])
+    } finally {
+      Reflect.deleteProperty(document, 'fonts')
+      document.documentElement.style.removeProperty('--font-caveat')
+      document.documentElement.style.removeProperty('--font-lora')
+    }
+  })
+
+  it('should save a pick of Hand made before Caveat loads once, and re-measure the text when Caveat arrives without a second save (R109)', async () => {
+    // Centred on the 800 × 600 canvas, so the editor opens fitted at 100% with (0, 0) top-left (R83).
+    const plain: TextShape = { id: 'p', type: 'text', x: 397.5, y: 290, text: 'hello', fontSize: 16, width: 5, height: 20, stroke: '#1971c2' }
+    let caveatLoads: (faces: FontFace[]) => void = () => {}
+    let caveatHere = false
+    // Caveat measures twice the fallback's width, but only once it has loaded.
+    ctx.measureText.mockImplementation((text: string) => ({ width: caveatHere && ctx.font.includes('Caveat') ? 2 * text.length : text.length }))
+    document.documentElement.style.setProperty('--font-caveat', 'Caveat')
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { load: (font: string) => new Promise<FontFace[]>((resolve) => font.includes('Caveat') && (caveatLoads = resolve)) },
+    })
+    try {
+      // A fresh editor module, so its measurer measures on this test's canvas context.
+      vi.resetModules()
+      const { DrawingEditor: Fresh } = await import('./DrawingEditor')
+      const { onChange, canvas, last } = renderEditor([plain], {}, Fresh)
+
+      drag(canvas, [400, 300], [400, 300])
+      fireEvent.click(screen.getByRole('button', { name: 'Font Hand' }))
+      expect(onChange).toHaveBeenCalledTimes(1)
+      expect(last()).toEqual([{ ...plain, font: 'hand' }])
+
+      caveatHere = true
+      await act(async () => caveatLoads([{} as FontFace]))
+
+      expect(onChange).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+      drag(canvas, [300, 300], [400, 350])
+      expect(onChange).toHaveBeenCalledTimes(2)
+      expect(last()?.[0]).toEqual({ ...plain, font: 'hand', width: 10 })
+    } finally {
+      Reflect.deleteProperty(document, 'fonts')
+      document.documentElement.style.removeProperty('--font-caveat')
+    }
   })
 
   it('should draw, label, restyle and undo, reporting each committed change', () => {
@@ -89,6 +204,32 @@ describe('DrawingEditor', () => {
       [{ ...drawn, label: 'Plan', stroke: '#E07A5F' }],
       [{ ...drawn, label: 'Plan' }],
     ])
+  })
+
+  it('should draw the next arrow with the picked arrowheads, show a selected line\'s heads and restyle them in one save', () => {
+    const { onChange, canvas, last } = renderEditor([box])
+    const pressed = () =>
+      screen.queryAllByRole('button', { pressed: true }).map((b) => b.getAttribute('aria-label')).filter((n) => n?.startsWith('Arrowheads'))
+    expect(pressed()).toEqual(['Arrowheads one end'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Arrowheads both' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Arrow' }))
+    drag(canvas, [10, 20], [210, 20])
+    const [, arrow] = last()!
+    expect(arrow).toMatchObject({ type: 'line', startArrow: true, endArrow: true })
+    // The new arrow is selected: the group reads its heads.
+    expect(pressed()).toEqual(['Arrowheads both'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Arrowheads none' }))
+    expect(last()).toEqual([box, { ...arrow, startArrow: false, endArrow: false }])
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(last()).toEqual([box, arrow])
+    expect(onChange).toHaveBeenCalledTimes(3)
+
+    // A box alone hides the group.
+    fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 400, clientY: 300 })
+    fireEvent.pointerUp(canvas, { ...primary, clientX: 400, clientY: 300 })
+    expect(screen.queryByRole('group', { name: 'Arrowheads' })).toBeNull()
   })
 
   describe('shortcuts', () => {
@@ -141,37 +282,322 @@ describe('DrawingEditor', () => {
 
       fireEvent.keyDown(text, { key: 'a', ctrlKey: true })
       fireEvent.keyDown(text, { key: 'Delete' })
+      fireEvent.keyDown(text, { key: '2' })
 
       expect(onChange).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Text' }).getAttribute('aria-pressed')).toBe('true')
     })
   })
 
-  it('should paste inside the canvas as it is sized now, from the clipboard copy filled', () => {
-    const { canvas, last } = renderEditor([{ ...box, x: 700, y: 540 }])
+  describe('number keys for tools', () => {
+    const pressed = () => screen.getByRole('toolbar', { name: 'Tools' }).querySelector('[aria-pressed="true"]')!
+
+    it('should choose the tools 1–6 in toolbar order from the canvas or a toolbar button, preventing only those digits', () => {
+      const { canvas } = renderEditor()
+      act(() => canvas.focus())
+
+      const chosen = ['1', '2', '3', '4', '5', '6'].map((key) => {
+        const prevented = !fireEvent.keyDown(canvas, { key })
+        return [pressed().getAttribute('aria-keyshortcuts'), prevented]
+      })
+      expect(chosen).toEqual(['1', '2', '3', '4', '5', '6'].map((key) => [key, true]))
+
+      // From a focused toolbar button too; 7 and ⌘2 are left alone.
+      const select = screen.getByRole('button', { name: 'Select' })
+      act(() => select.focus())
+      fireEvent.keyDown(select, { key: '2' })
+      expect(screen.getByRole('button', { name: 'Rectangle' }).getAttribute('aria-pressed')).toBe('true')
+      expect(fireEvent.keyDown(select, { key: '7' })).toBe(true)
+      expect(fireEvent.keyDown(select, { key: '3', metaKey: true })).toBe(true)
+      expect(screen.getByRole('button', { name: 'Rectangle' }).getAttribute('aria-pressed')).toBe('true')
+    })
+
+    it('should ignore a digit mid-draw: the tool stays and the shape is drawn as without it', () => {
+      const { canvas, last } = renderEditor()
+      fireEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+      act(() => canvas.focus())
+
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 10, clientY: 20 })
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 60, clientY: 40 })
+      fireEvent.keyDown(canvas, { key: '3' })
+      expect(screen.getByRole('button', { name: 'Rectangle' }).getAttribute('aria-pressed')).toBe('true')
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 110, clientY: 70 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 110, clientY: 70 })
+
+      expect(last()).toEqual([expect.objectContaining({ type: 'rectangle', x: 10, y: 20, width: 100, height: 50 })])
+    })
+
+    it('should ignore a digit mid-bend: the tool stays and the line bends as without it', () => {
+      // Centred on the 800 × 600 canvas, so the editor opens fitted at 100% with (0, 0) top-left (R83).
+      const straight: LineShape = { id: 'l', type: 'line', x1: 300, y1: 300, x2: 500, y2: 300, startArrow: false, endArrow: false, ...DEFAULT_STYLE }
+      const { canvas, last } = renderEditor([straight])
+      act(() => canvas.focus())
+      // Select the line, then grab the bend handle at its middle.
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 350, clientY: 300 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 350, clientY: 300 })
+
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 400, clientY: 300 })
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 400, clientY: 330 })
+      fireEvent.keyDown(canvas, { key: '3' })
+      expect(screen.getByRole('button', { name: 'Select' }).getAttribute('aria-pressed')).toBe('true')
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 420, clientY: 340 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 420, clientY: 340 })
+
+      expect(last()).toEqual([{ ...straight, bend: 40 }])
+    })
+  })
+
+  it('should paste at the copy plus the offset, unclamped, even past the canvas edge', () => {
+    const { canvas, last } = renderEditor([{ ...box, x: 790, y: 590 }])
     act(() => canvas.focus())
     fireEvent.keyDown(canvas, { key: 'a', ctrlKey: true })
     fireEvent.keyDown(canvas, { key: 'c', ctrlKey: true })
 
     fireEvent.keyDown(canvas, { key: 'v', ctrlKey: true })
 
-    const pasted = last()![1] as BoxShape
-    expect(pasted.x + pasted.width).toBeLessThanOrEqual(800)
-    expect(pasted.y + pasted.height).toBeLessThanOrEqual(600)
+    expect(last()![1]).toMatchObject({ x: 806, y: 606 })
+  })
+
+  it('should drop a shape dragged past the canvas edge where it was released, at negative coordinates', () => {
+    const { canvas, last } = renderEditor([box])
+
+    drag(canvas, [370, 290], [-90, -40])
+
+    expect(last()).toEqual([{ ...box, x: -100, y: -50 }])
+  })
+
+  describe('the view', () => {
+    const ctrlWheel = (canvas: HTMLCanvasElement, deltaY: number, at: [number, number]) =>
+      fireEvent.wheel(canvas, { ctrlKey: true, deltaY, clientX: at[0], clientY: at[1] })
+
+    it('should zoom and pan with the wheel, painting through the view, and never report a change or add an undo step', () => {
+      const { onChange, canvas } = renderEditor([box])
+
+      ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
+      expect(ctx.transform).toHaveBeenLastCalledWith(expect.closeTo(2), 0, 0, expect.closeTo(2), expect.closeTo(0), expect.closeTo(0))
+      fireEvent.wheel(canvas, { deltaX: 20, deltaY: 40 })
+
+      expect(ctx.transform).toHaveBeenLastCalledWith(expect.closeTo(2), 0, 0, expect.closeTo(2), expect.closeTo(-20), expect.closeTo(-40))
+      // The shape still paints at its drawing coordinates, under the view's transform.
+      expect(ctx.strokeRect).toHaveBeenLastCalledWith(360, 280, 80, 40)
+      expect(onChange).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveProperty('disabled', true)
+    })
+
+    it('should press and hit through the view: a drag at 200% moves a shape half as far in the drawing', () => {
+      const { canvas, last } = renderEditor([box])
+      ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
+
+      drag(canvas, [740, 580], [840, 580])
+
+      expect(last()![0]).toMatchObject({ x: expect.closeTo(410), y: expect.closeTo(280) })
+    })
+
+    it('should open the text overlay over its text at 200% at twice its size, and keep it open and focused through a pan', () => {
+      const { onChange, canvas } = renderEditor()
+      ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
+      fireEvent.click(screen.getByRole('button', { name: 'Text' }))
+      fireEvent.pointerDown(canvas, { ...primary, clientX: 100, clientY: 60 })
+      const text = screen.getByRole('textbox', { name: 'Text' }) as HTMLTextAreaElement
+      const size = parseFloat(text.style.fontSize)
+
+      fireEvent.wheel(canvas, { deltaY: 30 })
+
+      expect(parseFloat(text.style.left)).toBeCloseTo(100)
+      expect(parseFloat(text.style.top)).toBeCloseTo(30)
+      expect(size).toBeCloseTo(2 * DEFAULT_CURRENT_STYLE.fontSize)
+      expect(screen.getByRole('textbox', { name: 'Text' })).toBe(text)
+      expect(document.activeElement).toBe(text)
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it('should pan with Space+drag while the editor has the keys, preventing Space and keeping the tool, never a change or an undo step', () => {
+      const { onChange, canvas } = renderEditor([box])
+      fireEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+      act(() => canvas.focus())
+
+      const prevented = !fireEvent.keyDown(canvas, { key: ' ' })
+      drag(canvas, [100, 100], [130, 140])
+      fireEvent.keyUp(canvas, { key: ' ' })
+
+      expect(prevented).toBe(true)
+      expect(ctx.transform).toHaveBeenLastCalledWith(1, 0, 0, 1, 30, 40)
+      expect(screen.getByRole('button', { name: 'Rectangle' }).getAttribute('aria-pressed')).toBe('true')
+      expect(canvas.style.cursor).toBe('crosshair')
+      expect(onChange).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveProperty('disabled', true)
+    })
+
+    it('should leave Space to a page field and to the text editor, which type it', () => {
+      const { canvas } = renderEditor()
+      const outer = screen.getByRole('textbox', { name: 'Outer' })
+      act(() => outer.focus())
+      expect(fireEvent.keyDown(outer, { key: ' ' })).toBe(true)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Text' }))
+      fireEvent.pointerDown(canvas, { ...primary, clientX: 20, clientY: 20 })
+      const text = screen.getByRole('textbox', { name: 'Text' })
+      expect(fireEvent.keyDown(text, { key: ' ' })).toBe(true)
+      expect(canvas.style.cursor).toBe('text')
+    })
+
+    it('should do nothing with Space pressed mid-draw until the draw ends: the shape is drawn as without it', () => {
+      const { canvas, last } = renderEditor()
+      fireEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+      act(() => canvas.focus())
+
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 10, clientY: 20 })
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 60, clientY: 40 })
+      const prevented = !fireEvent.keyDown(canvas, { key: ' ' })
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 110, clientY: 70 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 110, clientY: 70 })
+
+      expect(prevented).toBe(true)
+      expect(last()).toEqual([expect.objectContaining({ type: 'rectangle', x: 10, y: 20, width: 100, height: 50 })])
+      // The view never moved.
+      expect(ctx.transform).toHaveBeenLastCalledWith(1, 0, 0, 1, expect.closeTo(0), expect.closeTo(0))
+      // Held on after the draw, its repeat holds the pan.
+      fireEvent.keyDown(canvas, { key: ' ', repeat: true })
+      expect(canvas.style.cursor).toBe('grab')
+    })
+
+    it('should pan on a middle-button drag with a text edit open, keeping the edit open and focused', () => {
+      const { onChange, canvas } = renderEditor()
+      fireEvent.click(screen.getByRole('button', { name: 'Text' }))
+      fireEvent.pointerDown(canvas, { ...primary, clientX: 100, clientY: 60 })
+      const text = screen.getByRole('textbox', { name: 'Text' }) as HTMLTextAreaElement
+      const middle = { ...primary, button: 1 }
+
+      const notPrevented = fireEvent.mouseDown(canvas, { button: 1 })
+      fireEvent.pointerDown(canvas, { ...middle, buttons: 4, clientX: 300, clientY: 300 })
+      fireEvent.pointerMove(canvas, { ...middle, buttons: 4, clientX: 320, clientY: 330 })
+      fireEvent.pointerUp(canvas, { ...middle, buttons: 0, clientX: 320, clientY: 330 })
+
+      expect(notPrevented).toBe(false)
+      expect(parseFloat(text.style.left)).toBeCloseTo(120)
+      expect(parseFloat(text.style.top)).toBeCloseTo(90)
+      expect(screen.getByRole('textbox', { name: 'Text' })).toBe(text)
+      expect(document.activeElement).toBe(text)
+      expect(onChange).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the zoom control (R82)', () => {
+    // At zoom z about the 800 × 600 canvas's centre, from 110% at (0, 0): the drawing point under
+    // the centre, (400 / 1.1, 300 / 1.1), stays there.
+    const aboutCentre = (zoom: number) =>
+      [zoom, 0, 0, zoom, expect.closeTo(400 - (400 / 1.1) * zoom), expect.closeTo(300 - (300 / 1.1) * zoom)] as const
+
+    it('should follow the wheel, step about the centre, reset to 100% and fit, never a change or an undo step', () => {
+      const { onChange, canvas } = renderEditor([box])
+      const percent = screen.getByRole('button', { name: 'Reset zoom to 100%' })
+      expect(percent.textContent).toBe('100%')
+
+      fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -Math.log(1.1) / WHEEL_ZOOM_RATE, clientX: 0, clientY: 0 })
+      expect(percent.textContent).toBe('110%')
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
+      expect(ctx.transform).toHaveBeenLastCalledWith(...aboutCentre(1))
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+      expect(ctx.transform).toHaveBeenLastCalledWith(...aboutCentre(1.25))
+      expect(percent.textContent).toBe('125%')
+      fireEvent.click(percent)
+      expect(ctx.transform).toHaveBeenLastCalledWith(...aboutCentre(1))
+      fireEvent.click(screen.getByRole('button', { name: 'Fit to drawing' }))
+
+      // The box is centred on the canvas, so its fit is 100% with (0, 0) top-left.
+      expect(ctx.transform).toHaveBeenLastCalledWith(1, 0, 0, 1, expect.closeTo(0), expect.closeTo(0))
+      expect(onChange).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveProperty('disabled', true)
+    })
+
+    it('should fit the shapes as they are now', () => {
+      const { canvas } = renderEditor([box])
+      // The box, centred at (400, 300), dropped centred at (-60, -30).
+      drag(canvas, [370, 290], [-90, -40])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Fit to drawing' }))
+
+      expect(ctx.transform).toHaveBeenLastCalledWith(1, 0, 0, 1, expect.closeTo(460), expect.closeTo(330))
+    })
+
+    it('should leave an open text edit open and focused, and keep the keys while a zoom button has focus', () => {
+      const { onChange, canvas } = renderEditor()
+      fireEvent.click(screen.getByRole('button', { name: 'Text' }))
+      fireEvent.pointerDown(canvas, { ...primary, clientX: 100, clientY: 60 })
+      const text = screen.getByRole('textbox', { name: 'Text' })
+      fireEvent.change(text, { target: { value: 'Hi' } })
+
+      const zoomIn = screen.getByRole('button', { name: 'Zoom in' })
+      expect(fireEvent.mouseDown(zoomIn)).toBe(false)
+      fireEvent.click(zoomIn)
+      expect(screen.getByRole('textbox', { name: 'Text' })).toBe(text)
+      expect(document.activeElement).toBe(text)
+      expect(onChange).not.toHaveBeenCalled()
+
+      act(() => zoomIn.focus())
+      fireEvent.keyDown(zoomIn, { key: '2' })
+      expect(screen.getByRole('button', { name: 'Rectangle' }).getAttribute('aria-pressed')).toBe('true')
+    })
+  })
+
+  describe('opening fitted', () => {
+    const dot = (id: string, x: number, y: number): TextShape => ({ id, type: 'text', x, y, text: '.', width: 10, height: 10, stroke: '#2B211C', fontSize: 24 })
+    // Painted extent (-500, 200) to (2500, 2200): 3000 × 2000.
+    const spread = [dot('a', -500, 200), dot('b', 2490, 2190)]
+    // On 1200 × 800 the height is the tighter, (800 − 64) / 2000 = 0.368, and the extent's top-left
+    // lands 48 px in (centred across) and 32 px down.
+    const fittedTransform = [expect.closeTo(0.368), 0, 0, expect.closeTo(0.368), expect.closeTo(48 + 500 * 0.368), expect.closeTo(32 - 200 * 0.368)]
+
+    it('should fit a canvas with no size yet once it gets one, then keep the zoom and top-left through a resize', () => {
+      container.resize(0, 0)
+      renderEditor(spread)
+
+      container.resize(1200, 800)
+      expect(ctx.transform).toHaveBeenLastCalledWith(...fittedTransform)
+      container.resize(1000, 700)
+
+      expect(ctx.transform).toHaveBeenLastCalledWith(...fittedTransform)
+    })
+
+    it('should fit again on a remount, as Load theirs remounts the editor with the stored shapes', () => {
+      container.resize(1200, 800)
+      const { rerender } = render(<DrawingEditor key="mine" initial={[]} onChange={() => {}} />)
+      expect(ctx.transform).toHaveBeenLastCalledWith(1, 0, 0, 1, expect.closeTo(0), expect.closeTo(0))
+
+      rerender(<DrawingEditor key="theirs" initial={spread} onChange={() => {}} />)
+
+      expect(ctx.transform).toHaveBeenLastCalledWith(...fittedTransform)
+    })
+
+    it('should open the read-only viewer fitted, shapes at negative coordinates included', () => {
+      container.resize(1200, 800)
+      renderEditor(
+        spread.map((shape) => ({ ...shape, x: shape.x - 3000, y: shape.y - 3000 })),
+        { readOnly: true },
+      )
+
+      expect(ctx.transform).toHaveBeenLastCalledWith(
+        expect.closeTo(0.368), 0, 0, expect.closeTo(0.368), expect.closeTo(48 + 3500 * 0.368), expect.closeTo(32 + 2800 * 0.368),
+      )
+    })
   })
 
   describe('read-only', () => {
-    it('should show the drawing with no tools, no style panel, and nothing a press or key changes', () => {
+    it('should show the drawing with no tools, no style panel, no zoom control, and nothing a press or key changes', () => {
       const { onChange, canvas } = renderEditor([box], { readOnly: true })
 
       expect(screen.queryByRole('toolbar')).toBeNull()
-      expect(ctx.strokeRect).toHaveBeenCalledWith(300, 300, 80, 40)
-      drag(canvas, [310, 310], [400, 400])
-      fireEvent.doubleClick(canvas, { button: 0, clientX: 310, clientY: 310 })
+      expect(screen.queryByRole('group', { name: 'Zoom' })).toBeNull()
+      expect(ctx.strokeRect).toHaveBeenCalledWith(360, 280, 80, 40)
+      drag(canvas, [370, 290], [400, 400])
+      fireEvent.doubleClick(canvas, { button: 0, clientX: 370, clientY: 290 })
       act(() => canvas.focus())
       fireEvent.keyDown(canvas, { key: 'Delete' })
 
       expect(onChange).not.toHaveBeenCalled()
       expect(screen.queryByRole('textbox', { name: 'Label' })).toBeNull()
+      // No view to change: a wheel over it scrolls the page as before.
+      expect(fireEvent.wheel(canvas, { deltaY: 40, ctrlKey: true })).toBe(true)
     })
   })
 

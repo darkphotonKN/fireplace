@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { distanceToSegment, hitTest, LINE_HIT_TOLERANCE } from './hitTest'
+import { hitTest, LINE_HIT_TOLERANCE } from './hitTest'
 import type { Drawing, LineShape, Shape, TextShape } from './shape'
 import { DEFAULT_STYLE } from './style'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
@@ -53,27 +53,6 @@ describe('hitTest', () => {
   }
 })
 
-describe('distanceToSegment', () => {
-  const seg = { x1: 0, y1: 0, x2: 100, y2: 0 }
-
-  const cases: { name: string; seg: typeof seg; point: { x: number; y: number }; want: number }[] = [
-    { name: 'beside the middle', seg, point: { x: 50, y: 6 }, want: 6 },
-    { name: 'below the middle', seg, point: { x: 50, y: -3 }, want: 3 },
-    { name: 'beyond the end', seg, point: { x: 103, y: 4 }, want: 5 },
-    { name: 'beyond the start', seg, point: { x: -6, y: -8 }, want: 10 },
-    { name: 'on the segment', seg, point: { x: 30, y: 0 }, want: 0 },
-    { name: 'on an endpoint', seg, point: { x: 100, y: 0 }, want: 0 },
-    { name: 'beside a diagonal', seg: { x1: 0, y1: 0, x2: 10, y2: 10 }, point: { x: 0, y: 10 }, want: Math.SQRT2 * 5 },
-    { name: 'from a zero-length segment', seg: { x1: 5, y1: 5, x2: 5, y2: 5 }, point: { x: 8, y: 9 }, want: 5 },
-  ]
-
-  for (const tc of cases) {
-    it(`should measure the distance ${tc.name}`, () => {
-      expect(distanceToSegment(tc.point, tc.seg)).toBeCloseTo(tc.want, 10)
-    })
-  }
-})
-
 describe('hitTest lines', () => {
   const line: LineShape = {
     id: 'l',
@@ -117,6 +96,23 @@ describe('hitTest lines', () => {
       expect(hitTest(tc.shapes, tc.point)).toBe(tc.want)
     })
   }
+
+  it('should keep the tolerance 6 screen px at any zoom, a wide stroke still hit across its width', () => {
+    // At 10% 6 screen px is 60 drawing px; at 400%, 1.5.
+    expect(hitTest([line], { x: 50, y: 60 }, undefined, 0.1)).toBe('l')
+    expect(hitTest([line], { x: 50, y: 61 }, undefined, 0.1)).toBeNull()
+    expect(hitTest([line], { x: 50, y: 1.5 }, undefined, 4)).toBe('l')
+    expect(hitTest([line], { x: 50, y: 2 }, undefined, 4)).toBeNull()
+    expect(hitTest([thick], { x: 50, y: 10 }, undefined, 4)).toBe('t')
+  })
+
+  it('should measure a bent line to its curve: near the bulge hits, the chord far from it doesn’t', () => {
+    // Bent 40 px down: the curve's middle is at (50, 40).
+    const bent: LineShape = { ...line, id: 'b', bend: 40 }
+    expect(hitTest([bent], { x: 50, y: 46 })).toBe('b')
+    expect(hitTest([bent], { x: 50, y: 47 })).toBeNull()
+    expect(hitTest([bent], { x: 50, y: 0 })).toBeNull()
+  })
 })
 
 describe('hitTest line Labels', () => {
@@ -143,6 +139,15 @@ describe('hitTest line Labels', () => {
       expect(hitTest(tc.shapes, tc.point, measurer)).toBe(tc.want)
     })
   }
+
+  it('should move the label box to a bent line’s curve middle', () => {
+    // Bent 60 px down: the middle is (50, 100), the label box x 38..62, y 86..114.
+    const bent: LineShape = { ...labelled, bend: 60 }
+    // 12 px below the curve's lowest point: past the stroke tolerance, inside the label box.
+    expect(hitTest([bent], { x: 50, y: 112 }, measurer)).toBe('l')
+    // Where the Label sat while straight, far from the curve.
+    expect(hitTest([bent], { x: 50, y: 30 }, measurer)).toBeNull()
+  })
 
   it('should hit only the stroke when no measurer is given', () => {
     expect(hitTest([labelled], { x: 50, y: 30 })).toBeNull()

@@ -3,8 +3,9 @@ import type { BoxShape, LineShape, Shape, TextShape } from './shape'
 import { copiedShapes, PASTE_STEP, placeCopies } from './paste'
 
 const box: BoxShape = { id: 'b', type: 'ellipse', x: 10, y: 20, width: 30, height: 40, stroke: '#e03131', fill: '#ffc9c9', strokeWidth: 4, fontSize: 24 }
+// Bent, so every copy and placement below also keeps a bend (FS-KP5R3 R101); the dot keeps it too.
 const arrow: LineShape = {
-  id: 'l', type: 'line', x1: 0, y1: 0, x2: 50, y2: 60, startArrow: true, endArrow: true, stroke: '#1971c2', strokeWidth: 1, fontSize: 24,
+  id: 'l', type: 'line', x1: 0, y1: 0, x2: 50, y2: 60, startArrow: true, endArrow: true, bend: -15, stroke: '#1971c2', strokeWidth: 1, fontSize: 24,
 }
 const dot: LineShape = { ...arrow, id: 'dot', x1: 5, y1: 5, x2: 5, y2: 5, startArrow: false, endArrow: false }
 const text: TextShape = { id: 't', type: 'text', x: 100, y: 200, text: 'hi\nthere', fontSize: 24, width: 61, height: 57, stroke: '#2f9e44' }
@@ -39,14 +40,12 @@ describe('copiedShapes', () => {
 })
 
 describe('placeCopies', () => {
-  const canvas = { width: 800, height: 600 }
-
   it('should step 16 px by default', () => {
     expect(PASTE_STEP).toBe(16)
   })
 
   it('should give each copy its new id, in order, and move every shape by the same offset', () => {
-    const placed = placeCopies(drawing, ['n1', 'n2', 'n3', 'n4'], 32, canvas)
+    const placed = placeCopies(drawing, ['n1', 'n2', 'n3', 'n4'], 32)
 
     expect(placed).toEqual([
       { ...box, id: 'n1', x: 42, y: 52 },
@@ -60,7 +59,7 @@ describe('placeCopies', () => {
   it('should never change its inputs', () => {
     const shapes = [{ ...box }]
 
-    placeCopies(shapes, ['n'], 16, canvas)
+    placeCopies(shapes, ['n'], 16)
 
     expect(shapes).toEqual([box])
   })
@@ -74,56 +73,11 @@ describe('placeCopies', () => {
   const placedAt = (x: number, y: number): Shape[] => group(x, y).map((shape, i) => ({ ...shape, id: `n${i + 1}` }))
 
   it.each([
-    { name: 'well inside the canvas', from: { x: 100, y: 100 }, offset: 16, want: { x: 116, y: 116 } },
-    { name: 'near the right edge', from: { x: 790, y: 100 }, offset: 16, want: { x: 800, y: 116 } },
-    { name: 'near the bottom edge', from: { x: 100, y: 590 }, offset: 32, want: { x: 132, y: 600 } },
-    { name: 'near the bottom-right corner', from: { x: 795, y: 595 }, offset: 16, want: { x: 800, y: 600 } },
-    { name: 'already past the right edge', from: { x: 900, y: 100 }, offset: 16, want: { x: 800, y: 116 } },
-    { name: 'partly off the top-left', from: { x: -50, y: -30 }, offset: 16, want: { x: 0, y: 0 } },
-    { name: 'off the left only', from: { x: -50, y: 100 }, offset: 16, want: { x: 0, y: 116 } },
-  ])('should clamp the group’s top-left to the canvas, keeping its layout, $name', ({ from, offset, want }) => {
-    expect(placeCopies(group(from.x, from.y), ['n1', 'n2'], offset, canvas)).toEqual(placedAt(want.x, want.y))
+    { name: 'well inside the view', from: { x: 100, y: 100 }, offset: 16, want: { x: 116, y: 116 } },
+    { name: 'far past where any canvas reached', from: { x: 5000, y: 3000 }, offset: 16, want: { x: 5016, y: 3016 } },
+    { name: 'at negative coordinates', from: { x: -500, y: -300 }, offset: 32, want: { x: -468, y: -268 } },
+  ])('should place the group at its source plus the offset, unclamped, keeping its layout, $name', ({ from, offset, want }) => {
+    expect(placeCopies(group(from.x, from.y), ['n1', 'n2'], offset)).toEqual(placedAt(want.x, want.y))
   })
 
-  it('should stack repeated pastes at the edge on the clamped spot', () => {
-    const shapes = group(790, 590)
-
-    expect(placeCopies(shapes, ['n1', 'n2'], 32, canvas)).toEqual(placedAt(800, 600))
-    expect(placeCopies(shapes, ['n1', 'n2'], 48, canvas)).toEqual(placedAt(800, 600))
-  })
-
-  it('should move text x/y and both line endpoints by the clamped displacement, like a box', () => {
-    const shapes: Shape[] = [
-      { ...text, x: 700, y: 500 },
-      { ...arrow, x1: 760, y1: 560, x2: 720, y2: 590 },
-    ]
-
-    // Top-left (700, 500) + 160 clamps to (800, 600): a displacement of (100, 100).
-    expect(placeCopies(shapes, ['n1', 'n2'], 160, canvas)).toEqual([
-      { ...text, id: 'n1', x: 800, y: 600 },
-      { ...arrow, id: 'n2', x1: 860, y1: 660, x2: 820, y2: 690 },
-    ])
-  })
-
-  it('should anchor on the union of bounds, so a line’s endpoint can set the corner', () => {
-    const shapes: Shape[] = [
-      { ...box, x: 790, y: 10 },
-      { ...arrow, x1: 850, y1: 40, x2: 780, y2: 100 },
-    ]
-
-    // Top-left (780, 10) + 32 clamps x to 800: the displacement is (20, 32).
-    expect(placeCopies(shapes, ['n1', 'n2'], 32, canvas)).toEqual([
-      { ...box, id: 'n1', x: 810, y: 42 },
-      { ...arrow, id: 'n2', x1: 870, y1: 72, x2: 800, y2: 132 },
-    ])
-  })
-
-  it('should return fresh copies even when the clamp leaves no displacement', () => {
-    const shapes: Shape[] = [{ ...box, x: 800, y: 600 }]
-
-    const [placed] = placeCopies(shapes, ['n'], 16, canvas)
-
-    expect(placed).toEqual({ ...box, id: 'n', x: 800, y: 600 })
-    expect(placed).not.toBe(shapes[0])
-  })
 })

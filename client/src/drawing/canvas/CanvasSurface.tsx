@@ -1,7 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import type { EditorAction, Tool } from '../editor/editorState'
-import type { CanvasExtent, Point } from '../model/geometry'
-import { canvasSize, type CanvasSize } from './canvasSize'
+import type { Point } from '../model/geometry'
+import { canvasSize, type CanvasSize, type Size } from './canvasSize'
+import { screenPointOf } from './screenPoint'
+import { useViewPan } from './useViewPan'
+import { useViewWheel } from './useViewWheel'
+import { START_VIEW, toDrawing, type View } from './view'
 
 /** The editor actions this surface emits. */
 export type CanvasAction = Extract<
@@ -23,10 +27,13 @@ export type CanvasAction = Extract<
 >
 
 export interface CanvasSurfaceProps {
-  /** Paints the scene in CSS pixels over `extent`; the context arrives scaled and cleared. */
-  paint?: (ctx: CanvasRenderingContext2D, extent: CanvasExtent) => void
+  /**
+   * Paints the scene over `extent`, the canvas's CSS size; the context arrives scaled to CSS pixels
+   * (screen space) and cleared. Painting through the view is the caller's.
+   */
+  paint?: (ctx: CanvasRenderingContext2D, extent: Size) => void
   /** Told the canvas's CSS size at mount and at every change of it. */
-  onResize?: (extent: CanvasExtent) => void
+  onResize?: (extent: Size) => void
   /** Whether the canvas takes keyboard focus, so a host can tell when its keys are the editor's. */
   focusable?: boolean
   /** The active tool: a shape tool draws and shows a crosshair; Select selects on press. */
@@ -44,6 +51,23 @@ export interface CanvasSurfaceProps {
    * resize cursor over a handle. Absent, the tool's cursor always shows.
    */
   cursorAt?: (point: Point) => string | null
+  /**
+   * The view the scene is shown through (FS-KP5R3 R78): every pointer point is turned into drawing
+   * space through it before it is dispatched or asked about. Absent, 100% from (0, 0).
+   */
+  view?: View
+  /**
+   * Changes the view, given how to change the one in force (a state setter's updater, so wheel
+   * events between renders all count). Present, the wheel over the canvas zooms and pans and never
+   * reaches the page (R79, R80); absent, the wheel is left to the page (R88).
+   */
+  onViewChange?: (update: (view: View) => View) => void
+  /**
+   * Space is held for a pan (R80, R81): a primary drag pans the view instead of drawing, selecting
+   * or finishing an edit, under a `grab` cursor. A middle-button drag pans whatever this says. Both
+   * only where the view may change (`onViewChange`).
+   */
+  panKeyHeld?: boolean
 }
 
 const noPaint = () => {}
@@ -75,6 +99,9 @@ export function CanvasSurface({
   newId = randomId,
   onFinishEdit,
   cursorAt,
+  view = START_VIEW,
+  onViewChange,
+  panKeyHeld = false,
 }: CanvasSurfaceProps) {
   const boxRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -87,6 +114,10 @@ export function CanvasSurface({
   const draftPointer = useRef<number | null>(null)
   // The pointer that owns the Select press-and-move gesture, if any.
   const movingPointer = useRef<number | null>(null)
+  // Where, on screen, the gesture's pointer last was, and whether Shift is held (kept current by the
+  // Shift key too): a view change mid-gesture re-reads it in drawing space.
+  const lastPointer = useRef<{ screen: Point; shift: boolean } | null>(null)
+  const shownView = useRef(view)
 
   const repaint = useCallback(() => {
     const canvas = canvasRef.current
@@ -150,11 +181,15 @@ export function CanvasSurface({
     repaint()
   }, [paint, repaint])
 
-  // Shift pressed or released mid-draw re-derives the preview without pointer movement.
+  // Shift pressed or released mid-draw re-derives the preview without pointer movement. Mid-gesture
+  // it is also the pointer's Shift from now on, so a view change re-dispatches it as it is held.
   useLayoutEffect(() => {
     const onShift = (event: KeyboardEvent) => {
-      if (event.key !== 'Shift' || draftPointer.current === null) return
-      dispatch({ type: 'setShift', shift: event.type === 'keydown' })
+      if (event.key !== 'Shift') return
+      const shift = event.type === 'keydown'
+      if (lastPointer.current) lastPointer.current = { ...lastPointer.current, shift }
+      if (draftPointer.current === null) return
+      dispatch({ type: 'setShift', shift })
     }
     window.addEventListener('keydown', onShift)
     window.addEventListener('keyup', onShift)
@@ -164,29 +199,47 @@ export function CanvasSurface({
     }
   }, [dispatch])
 
-  const pointOf = (event: MouseEvent<HTMLCanvasElement>): Point => {
-    const rect = event.currentTarget.getBoundingClientRect()
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  useViewWheel(canvasRef, view, onViewChange)
+  // A pan has the pointer first; it never starts while a shape gesture owns one.
+  const pan = useViewPan(onViewChange, panKeyHeld)
+
+  // A pan or zoom mid-gesture carries the gesture on: the pointer, where it is on screen, is now
+  // over another drawing point, so the draw or move follows it there (R78).
+  useLayoutEffect(() => {
+    if (shownView.current === view) return
+    shownView.current = view
+    const last = lastPointer.current
+    if (!last) return
+    const point = toDrawing(view, last.screen)
+    if (movingPointer.current !== null) dispatch({ type: 'moveUpdate', point, shift: last.shift })
+    else if (draftPointer.current !== null) dispatch({ type: 'drawMove', point, shift: last.shift })
+  }, [view, dispatch])
+
+  /** The drawing point under the event's pointer, through the view; the model never sees screen space. */
+  const pointOf = (event: MouseEvent<HTMLCanvasElement>): Point => toDrawing(view, screenPointOf(event, event.currentTarget))
+
+  /** Notes where the gesture's pointer is on screen, then gives its drawing point. */
+  const trackedPointOf = (event: PointerEvent<HTMLCanvasElement>): Point => {
+    lastPointer.current = { screen: screenPointOf(event, event.currentTarget), shift: event.shiftKey }
+    return pointOf(event)
   }
 
   const isDrafting = (event: PointerEvent<HTMLCanvasElement>) => draftPointer.current === event.pointerId
   const isMoving = (event: PointerEvent<HTMLCanvasElement>) => movingPointer.current === event.pointerId
 
-  // The canvas's CSS size right now, which a move clamps the pointer to.
-  const extent = (): CanvasExtent => sizeRef.current?.css ?? { width: 0, height: 0 }
-
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (draftPointer.current === null && movingPointer.current === null && pan.onPointerDown(event)) return
     if (event.button !== 0 || !event.isPrimary) return
     if (onFinishEdit) {
       onFinishEdit()
       return
     }
-    const point = pointOf(event)
     if (tool === 'text') {
       // A click places text at the press point; the rest of the gesture does nothing.
-      dispatch({ type: 'textPress', point })
+      dispatch({ type: 'textPress', point: pointOf(event) })
       return
     }
+    const point = trackedPointOf(event)
     event.currentTarget.setPointerCapture(event.pointerId)
     if (tool === 'select') {
       // Press selects and starts moving the pressed shape in the same gesture;
@@ -206,17 +259,21 @@ export function CanvasSurface({
    * and a move reverts. Clearing ownership first makes any later event a no-op.
    */
   const cancelGesture = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (pan.onPointerEnd(event)) return
     if (isMoving(event)) {
       movingPointer.current = null
+      lastPointer.current = null
       dispatch({ type: 'moveCancel' })
       return
     }
     if (!isDrafting(event)) return
     draftPointer.current = null
+    lastPointer.current = null
     dispatch({ type: 'drawCancel' })
   }
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (pan.onPointerMove(event)) return
     // A hovering pointer reporting no button means its release never arrived: the gesture is lost
     // and keeps nothing. Touch only moves while in contact.
     if (event.buttons === 0 && HOVERING_POINTERS.has(event.pointerType)) {
@@ -227,31 +284,34 @@ export function CanvasSurface({
     }
     if (isMoving(event)) {
       // Shift squares a resized corner or snaps a dragged line end.
-      dispatch({ type: 'moveUpdate', point: pointOf(event), canvas: extent(), shift: event.shiftKey })
+      dispatch({ type: 'moveUpdate', point: trackedPointOf(event), shift: event.shiftKey })
       return
     }
     if (!isDrafting(event)) return
-    dispatch({ type: 'drawMove', point: pointOf(event), shift: event.shiftKey })
+    dispatch({ type: 'drawMove', point: trackedPointOf(event), shift: event.shiftKey })
   }
 
   const onPointerUp = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (pan.onPointerEnd(event)) return
     if (isMoving(event)) {
       movingPointer.current = null
+      lastPointer.current = null
       // The Shift state at release decides whether a Marquee adds.
-      dispatch({ type: 'moveEnd', point: pointOf(event), canvas: extent(), shift: event.shiftKey })
+      dispatch({ type: 'moveEnd', point: pointOf(event), shift: event.shiftKey })
       return
     }
     if (!isDrafting(event)) return
     draftPointer.current = null
+    lastPointer.current = null
     // The Shift state at release decides the shape.
     dispatch({ type: 'drawEnd', point: pointOf(event), shift: event.shiftKey, id: newId() })
   }
 
   // The double-click's presses have already selected (and maybe moved) under Select; the dblclick
   // that follows opens the editor on a text or a box's Label. While
-  // editing, presses only finish it.
+  // editing, presses only finish it; with Space held, they panned.
   const onDoubleClick = (event: MouseEvent<HTMLCanvasElement>) => {
-    if (event.button !== 0 || tool !== 'select' || onFinishEdit) return
+    if (event.button !== 0 || tool !== 'select' || onFinishEdit || pan.primaryPans) return
     dispatch({ type: 'doubleClickAt', point: pointOf(event) })
   }
 
@@ -262,12 +322,14 @@ export function CanvasSurface({
         tabIndex={focusable ? 0 : undefined}
         aria-label={focusable ? 'Canvas' : undefined}
         className="focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-        style={{ display: 'block', touchAction: 'none', cursor: (cursorAt && hoverCursor) ?? CURSORS[tool] }}
+        style={{ display: 'block', touchAction: 'none', cursor: pan.cursor ?? (cursorAt && hoverCursor) ?? CURSORS[tool] }}
         onPointerDown={onPointerDown}
         // A Text press's mousedown would move focus to the page, stealing it from the text overlay
-        // that press just opened; while editing, a press only finishes the edit. Any
-        // other press keeps its default, so a focused toolbar or style-panel button loses focus.
+        // that press just opened; while editing, a press only finishes the edit. A middle press
+        // pans (and leaves an open edit focused). Any other press keeps its default, so a focused
+        // toolbar or style-panel button loses focus.
         onMouseDown={(event) => {
+          pan.onMouseDown(event)
           if (tool === 'text' || onFinishEdit) event.preventDefault()
         }}
         onPointerMove={onPointerMove}

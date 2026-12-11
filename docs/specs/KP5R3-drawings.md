@@ -1017,3 +1017,684 @@ DRAWING_COPY_GONE`.
 - Changing the list `?type=` filter, the create or update `type` enum, or the calendar.
 - Raising gRPC message limits.
 - `CONTEXT.md` entries for the new terms. These are routed to `domain-model`.
+
+## Change: Room to breathe
+Status: work-order
+Date: 2026-12-11
+
+Today the board is exactly the visible canvas. Every pointer a move, a resize, a line-end drag or
+a Marquee reads is clamped to the canvas's CSS size (`model/geometry.ts clampToCanvas`, used by
+`move.ts`, `resize.ts`, `marquee.ts` and, through a move, `paste.ts`), so nothing can go past the
+edge, and there is no way to see more or less of a drawing. This change gives the editor a
+**view**, an offset and a zoom over a drawing with no edges. Shapes keep their coordinates in
+**drawing space** (CSS px at 100%, which is what is stored today); only what the canvas shows
+changes. The terms *view*, *drawing space* and *screen space* are used as defined here and routed
+to `domain-model` for `client/CONTEXT.md`.
+
+Client only: `client/src/drawing/` (`canvas/CanvasSurface.tsx`, `DrawingEditor.tsx`, the model's
+clamp users, `canvas/paint.ts`, the two overlays, a new zoom control). No document, server, proto
+or API change: the stored format already takes any finite number (R4, `drawingDocument.ts`), and
+the view isn't saved. R1–R76 stand. This section and the five after it add to R2's list ("Nothing
+is added" holds for everything else). Decisions marked *charter default C1* are the board-room
+charter's, approved by the owner. *Gap default* marks a detail picked here, with its reason.
+Interactions: the paper and glow stay fixed to the view while the grid follows it (§Change: Warm
+paper, softer glow, R115); a line's bend handle and its snap distance are screen sizes (§Change:
+Bent arrows, R99–R100); the number keys stay free because there is no hand tool (§Change: Number
+keys for tools).
+
+### Requirements
+
+- **R77.** **No edges.** A shape can sit anywhere in drawing space, negative coordinates included.
+  A move, a resize, a line-end drag, a Marquee, a paste and a duplicate no longer clamp the
+  pointer or the placement to the visible canvas. `clampToCanvas` goes, and so does the
+  `CanvasExtent` the editor's move, Marquee, paste and duplicate actions carry for it. A paste or
+  duplicate lands at the copied shapes' place plus the usual offset, even outside the view.
+  *(charter default C1: the board has no edges; the stored format already takes any finite
+  number)*
+- **R78.** **The view.** The editor shows drawing space through a view: an offset and a zoom from
+  **10% to 400%**. `CanvasSurface` turns every pointer position into drawing space before it
+  reaches the editor's state (presses, moves, double-clicks, the hover cursor), and the scene is
+  painted through the view. The model and the stored shapes never see screen coordinates.
+  *(charter default C1)*
+- **R79.** **Zoom.** Ctrl+wheel, ⌘+wheel and a trackpad pinch (browsers report it as a wheel with
+  Ctrl held) over the canvas zoom continuously about the pointer: the drawing point under the
+  pointer stays under it. The zoom stops at 10% and 400%. The rate is about 10% per mouse-wheel
+  notch, proportional to the delta for a trackpad (a tunable). The canvas listens to the wheel
+  non-passively and prevents its default, so a wheel or pinch over the canvas never zooms or
+  scrolls the page. *(charter default C1: Excalidraw/Figma habit; the rate is a gap default, a
+  tunable)*
+- **R80.** **Pan.** A plain wheel or a two-finger scroll over the canvas pans the view by its
+  delta, and Shift+wheel pans sideways. Wheel deltas in lines count 16 px a line. Holding Space
+  and dragging with the primary button, or dragging with the middle button, pans the view with
+  the pointer, with a `grab` cursor while Space is held and `grabbing` while dragging. There is
+  no hand tool. *(charter default C1: no hand tool, so 1–6 stay; Shift+wheel and line deltas are
+  gap defaults: a mouse wheel has no sideways axis, and Firefox reports lines)*
+- **R81.** **Space** pans only while the editor has the keys (R3). While a text field, the text
+  editor or the Label editor has focus, Space types a space. Space held during a draw, move,
+  resize, bend or Marquee does nothing until that gesture ends, and a pan never starts, ends or
+  cancels a shape gesture. Space never changes the tool, and a handled Space is
+  `preventDefault`ed so the page doesn't scroll. *(gap default: R3's focus rule, one gesture at a
+  time)*
+- **R82.** **The zoom control.** A small cluster in the editor's top-right corner, opposite the
+  style panel: **−**, the zoom as a whole percent ("100%"), **+**, **Fit**. − and + step to the
+  next stop down or up on 10, 25, 50, 75, 100, 125, 150, 200, 300, 400%, about the view's centre,
+  and each is disabled at its end stop. Clicking the percent resets to 100% about the view's
+  centre. Fit applies R83. The four are buttons named "Zoom out", "Reset zoom to 100%", "Zoom in"
+  and "Fit to drawing", each with a tooltip, focusable and styled like the toolbar's buttons. The
+  cluster belongs to the editor, so the board and a plan drawing page both have it. *(charter
+  default C1: one small control; the corner, stops and names are gap defaults: the style panel
+  holds the top-left, the clip note (R64) and the status chips hold the bottom corners, and round
+  stops read cleanly)*
+- **R83.** **Opening fitted, and Fit.** The view isn't saved. When the editor mounts, once the
+  canvas has a size, it fits: the painted extent of every shape (strokes, arrowheads and Labels,
+  measured as the thumbnail measures them, `thumbnail.ts paintedBoxes`) is centred with a 32 px
+  screen margin, at the largest zoom that shows all of it, but never above 100% and never below
+  10%. At 10% a larger drawing is centred and runs past the edges. An empty drawing opens at 100%
+  with drawing point (0, 0) at the canvas's top-left, as today. Fit applies the same rule to the
+  current shapes. A remount of the editor (a new `key`, as Load theirs does, R22) fits again.
+  *(charter default C1: opens fitted to content at most 100%, empty board at 100%, no document or
+  API change; the margin and the empty origin are gap defaults: today's look for a new board)*
+- **R84.** **Resizing the canvas** (window, sidebar) keeps the zoom and the drawing point at the
+  canvas's top-left, as the canvas behaves today. *(gap default: smallest, and nothing jumps when
+  a panel opens)*
+- **R85.** **Screen sizes stay screen sizes.** Handles (`HANDLE_SIZE` 8 px) and their hit area
+  (`HANDLE_HIT`), the line hit tolerance (`LINE_HIT_TOLERANCE` 6 px), the Marquee threshold, the
+  selection highlight's width and dash, the Marquee's outline and the grid's dots are the same
+  size on screen at every zoom: in drawing space they are divided by the zoom. Strokes, fills,
+  text, Labels, arrowheads and halos are drawing sizes and scale with the zoom. *(gap default:
+  grabbable at 10% and not giant at 400%, the Excalidraw habit)*
+- **R86.** **The overlays follow the view.** The text editor and the Label editor sit where their
+  text or Label paints, at its font size times the zoom, and follow a pan or zoom while open.
+  Panning or zooming never finishes an open edit. A primary press on the canvas still finishes
+  it, as today. *(gap default: a pan isn't an edit, and the overlay must sit on its paint at any
+  zoom)*
+- **R87.** **Paper, glow and grid.** The paper and the glow are fixed to the view: they fill the
+  canvas and never move with a pan or zoom. The dot grid is anchored to drawing space and moves
+  and scales with the view. Its dots stay 1 px in radius on screen, and its spacing doubles (24,
+  48, 96… drawing px) until neighbouring dots are at least 12 px apart on screen, so the grid
+  stays legible and its paint stays bounded at 10%. `paintPaper` splits into what is painted in
+  screen space and the grid, painted through the view. A thumbnail (R49) still paints the grid,
+  through its own fit. *(charter default C5: paper and glow fixed to the view, the grid follows
+  C1; the doubling is a gap default: bounded paint cost)*
+- **R88.** **The read-only viewer** (`DrawingEditor readOnly`, used for the loading state and a
+  deleted plan drawing, R52) opens with R83's fit. It has no zoom control and no wheel, Space or
+  middle-button handling, so a wheel over it scrolls the page as before. *(gap default: a deleted
+  drawing whose shapes sit off the old canvas must still show, and the viewer is not an editor)*
+- **R89.** **The same on a plan drawing page** (R51), because it is one editor (R1). The
+  browser's own page zoom (⌘/Ctrl with `+`, `−` or `0`) is left alone: the editor doesn't
+  prevent it, and a page zoom only changes the device pixel ratio, which the canvas already
+  tracks. *(charter default C1)*
+- **R90.** **The view is never a change.** A pan or zoom adds no undo step, isn't reported through
+  `onChange` and never autosaves. Thumbnails (R49) fit the shapes into their frame whatever the
+  view, negative coordinates included. *(charter default C1: the view isn't saved)*
+
+### Acceptance Criteria
+
+- [ ] A shape dragged past the canvas's right or top edge keeps going: released there, it is
+      stored at the dropped coordinates, negative ones included, and reloads there.
+- [ ] Resizing a box, dragging a line end and dragging a Marquee past the canvas edge follow the
+      pointer unclamped; a Marquee dragged past the edge selects shapes outside the view.
+- [ ] Paste and duplicate place copies at their source plus the offset, unclamped, even when that
+      is outside the view; the view doesn't move.
+- [ ] `clampToCanvas` and the `canvas: CanvasExtent` members of the move, Marquee, paste and
+      duplicate actions are gone; no model function takes the canvas size.
+- [ ] Ctrl+wheel and ⌘+wheel zoom about the pointer: the drawing point under the pointer before
+      the wheel is under it after (to within 1 px). A wheel with Ctrl held, as a pinch reports
+      itself, does the same.
+- [ ] The zoom never goes below 10% or above 400%, by wheel, pinch or buttons.
+- [ ] A wheel or pinch over the canvas never scrolls or zooms the page (its default is
+      prevented); over the toolbar, style panel or zoom control it is left alone.
+- [ ] A plain wheel pans by its delta; Shift+wheel pans sideways; a line-mode delta pans 16 px
+      a line.
+- [ ] Space+drag and middle-button drag pan the view with the pointer, with `grab` and
+      `grabbing` cursors; neither creates, moves or selects a shape, nor adds an undo step.
+- [ ] Space in the text editor, the Label editor or any page field types a space and never pans;
+      Space with the editor's keys is `preventDefault`ed.
+- [ ] Space pressed mid-draw does nothing until the draw ends; the drawn shape is as it would be
+      without it.
+- [ ] The zoom control sits top-right in the editor on `/board` and on a plan drawing page, with
+      "Zoom out", "Reset zoom to 100%", "Zoom in" and "Fit to drawing" buttons and tooltips; the
+      percent shows the zoom rounded to a whole number.
+- [ ] − and + step along 10, 25, 50, 75, 100, 125, 150, 200, 300, 400% about the view's centre;
+      − is disabled at 10% and + at 400%; from 110% (after a wheel), − goes to 100% and + to 125%.
+- [ ] Clicking the percent sets 100% about the view's centre.
+- [ ] Opening a drawing whose shapes span 3000 × 2000 px on a 1200 × 800 canvas shows all of them
+      centred with a 32 px margin, below 100%; a small drawing opens centred at 100%; an empty
+      board opens at 100% with (0, 0) at the top-left.
+- [ ] Fit applies the same rule to the current shapes, Labels and arrowheads included.
+- [ ] Load theirs after a conflict (R22) opens the loaded drawing fitted.
+- [ ] Resizing the window keeps the zoom and the top-left drawing point.
+- [ ] At 10% and at 400%, handles are 8 px on screen, a line is hit within 6 screen px, and the
+      selection highlight's dash is the same on screen as at 100%.
+- [ ] At 200%, a text's overlay opens over the text at twice its font size; panning with the
+      overlay open moves it with the text and keeps it open and focused.
+- [ ] Panning moves the dot grid with the shapes and leaves the paper and glow still; at 10% the
+      grid's dots are at least 12 px apart on screen.
+- [ ] A deleted plan drawing (R52's read-only view) with shapes at negative coordinates shows
+      them all, fitted, with no zoom control.
+- [ ] Panning and zooming never call `onChange`, never autosave, and leave Undo as it was.
+- [ ] The thumbnail of a drawing with shapes at negative coordinates frames them all (R49).
+- [ ] ⌘/Ctrl + `+`, `−`, `0` still zoom the browser page.
+- [ ] Tests in `canvas/CanvasSurface.test.tsx`, `canvas/paint.test.ts`, `DrawingEditor.test.tsx`
+      and the model tests cover the above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Empty board | Opens at 100%, (0, 0) top-left; Fit does the same (R83). |
+| One tiny shape | Fitted at 100%, centred; never zoomed in past 100% (R83). |
+| A drawing bigger than 10% can show | Centred at 10%, running past the edges (R83). |
+| Canvas has no size yet (hidden, 0 × 0) | No fit until it has a size; then it fits once (R83). |
+| Shape dragged far off-screen and released | Stored there; Fit or a pan brings it back (R77). |
+| Paste of shapes copied far away | Lands at source plus offset, maybe off-screen; the view stays (R77). |
+| Wheel while drawing or moving | Zoom or pan applies; the gesture continues at the same drawing point under the pointer (R78). |
+| Space pressed mid-gesture | Ignored until the gesture ends (R81). |
+| Space while the text or Label editor is open | Types a space (R81). |
+| Middle-button press while an edit is open | Pans; the edit stays open (R86). |
+| Pinch past 400% or under 10% | Stops at the limit (R79). |
+| Window resized | Zoom and top-left drawing point kept (R84). |
+| Browser page zoom changed | Canvas re-sizes its backing store as today; the view is unchanged (R89). |
+| Load theirs / Keep mine remounts the editor | Opens fitted again (R83). |
+| Read-only viewer | Fitted, no controls, wheel left to the page (R88). |
+| Touchscreen two-finger gesture | Not handled (Out of Scope). |
+
+### Out of Scope
+
+- Saving the view, per drawing or per account. *(charter default C1)*
+- A hand tool, zoom keyboard shortcuts (⌘0, Shift+1 and the like), scroll bars, a minimap,
+  rotating the view.
+- Auto-panning when a drag nears the canvas edge.
+- Touchscreen pinch and two-finger pan (pointer events on touch). *(gap default: the charter
+  names the wheel and a trackpad pinch; touch needs multi-pointer tracking)*
+- Changing the thumbnail's frame or fit (R49).
+
+## Change: Arrowheads
+Status: work-order
+Date: 2026-12-11
+
+Today a line's arrowheads are fixed when it is drawn. The Line tool makes none and the Arrow tool
+one at the release end (`editor/editorState.ts LINE_TOOL_ARROWS`), and nothing changes them after
+(`model/shape.ts ArrowFlags`: "set only by the tool that draws it"; `ui/StylePanel.tsx`: "No
+arrowhead toggles"). The model, the painter and the stored format already carry both flags
+(`startArrow`, `endArrow`; R4), so this change is a style-panel group and the editor plumbing
+behind it. Client only: `model/style.ts`, `model/restyle.ts`, `editor/editorState.ts`,
+`ui/StylePanel.tsx`, `DrawingEditor.tsx`. No document change, no new field. Decisions marked
+*charter default C2* are the board-room charter's, approved by the owner. *Gap default* marks a
+detail picked here, with its reason. Interaction: on a bent line (§Change: Bent arrows, R102) the
+heads follow the curve's tangent; neither change needs the other to ship.
+
+### Requirements
+
+- **R91.** **The Arrowheads group.** The style panel gains an **Arrowheads** group, a segmented
+  control like Width and Text size, after Width: **None**, **One end**, **Both**. The buttons are
+  named "Arrowheads none", "Arrowheads one end" and "Arrowheads both", marked with
+  `aria-pressed` like every other choice, with tooltips "None", "One end", "Both". Each shows a
+  small icon: `Minus`, `MoveRight`, `MoveHorizontal` from `lucide-react`, already a dependency.
+  *(charter default C2: none, one end, both; the icons and place are gap defaults: the toolbar
+  already draws Line and Arrow with the first two)*
+- **R92.** **What it shows.** With a selection, the group shows when the selection holds at least
+  one line, and reads only the lines: no heads is None, exactly one head at either end is One end
+  (a start-only line reads One end), two heads is Both, and lines that differ leave no choice
+  active (`MIXED`, as the other groups do). A selection without a line hides the group. With
+  nothing selected it shows the Current arrowheads, as every group shows the Current style.
+  *(charter default C2: a start-only line reads as one end; the display with nothing selected is
+  the same as the other style groups)*
+- **R93.** **Picking with a selection** changes every selected line in one change: one undo step
+  and one autosave, like any style pick (`pickStyle`). None clears both flags and Both sets both.
+  One end gives a headless line a head at its end, takes the start head off a two-headed line,
+  and leaves a line that already has exactly one head as it is, so a start-only line keeps its
+  start head. Boxes and text in the selection are untouched. A pick that changes no line is no
+  change: no step, no save. *(charter default C2: applies to selected lines; the One-end mapping
+  is a gap default: flipping direction is out, so a pick never moves a head)*
+- **R94.** **The next arrow.** Every pick also becomes the Current arrowheads, as every pick
+  becomes the Current style. It starts as One end on every mount. The Arrow tool draws with it:
+  None draws a headless line, One end a head at the release end (today's arrow), Both a head at
+  each end; its preview shows the same. The Line tool always draws headless, whatever the
+  choice. *(charter default C2: the Line tool stays headless, the Arrow tool uses the choice,
+  default one end)*
+- **R95.** **Nothing else changes.** Painting, the hit test, bounds, thumbnails, copy and paste
+  already read the flags, and the stored line is unchanged (R4). A pick made mid-gesture changes
+  only the Current arrowheads (as `pickStyle` does mid-gesture), so an arrow being drawn keeps
+  the heads it started with. *(charter default C2: the model already has the flags)*
+
+### Acceptance Criteria
+
+- [ ] With one line selected, the style panel shows Arrowheads with None, One end and Both, named
+      and with tooltips; with only boxes or text selected it doesn't show.
+- [ ] A headless line reads None; an end-only line and a start-only line both read One end; a
+      two-headed line reads Both; a headless line and a two-headed line selected together leave
+      none pressed.
+- [ ] With nothing selected the group shows, and One end is pressed on a fresh mount.
+- [ ] Both on a selected headless line gives it two heads in one undo step; Undo restores it
+      headless.
+- [ ] None on a selection of three lines and a rectangle clears every line's heads and leaves the
+      rectangle as it was, in one undo step and one save.
+- [ ] One end on a two-headed line leaves only the end head; on a start-only line, nothing
+      changes (no undo step, no save); on a headless line, an end head appears.
+- [ ] After picking Both with nothing selected, the Arrow tool draws a two-headed arrow and its
+      preview shows both heads; after None, it draws a headless line.
+- [ ] The Line tool draws a headless line whatever the Current arrowheads.
+- [ ] A saved and reloaded drawing keeps every line's heads; the stored line has the same fields
+      as before.
+- [ ] `ui/StylePanel.test.tsx`, `model/restyle.test.ts` and `editor/editorState.test.ts` cover the
+      above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Selection of lines with different heads | No choice pressed; a pick sets them all (R92, R93). |
+| Start-only line, pick One end | Unchanged; no step, no save (R93). |
+| Start-only line, pick Both | Gains the end head (R93). |
+| Zero-length line | Its flags change as picked; it still paints nothing (as today). |
+| Pick while an arrow is being drawn | Only the Current arrowheads change; the arrow keeps its start heads (R95). |
+| Pick while a text or Label edit is open | The edit commits first, as for every pick (existing `pickStyle`). |
+| Bent line (§Change: Bent arrows) | Heads follow the curve (R102). |
+| Selection of only stale ids | The panel shows the Current style, as today. |
+
+### Out of Scope
+
+- Flipping a line's direction or moving a head from one end to the other. *(charter default C2)*
+- Other head shapes (open, dot, bar), head size choices.
+- A keyboard shortcut for arrowheads (§Change: Number keys for tools, Out of Scope).
+
+## Change: Bent arrows
+Status: work-order
+Date: 2026-12-11
+
+A line today is a straight segment between two points (`model/shape.ts LineShape`). Selected
+alone, it shows two handles, one on each end (`model/resize.ts shapeHandles`). Everything about a
+line assumes it is straight: the painter strokes one segment (`canvas/paint.ts paintLine`), the
+heads point along it (`model/arrowhead.ts arrowheadPoints`, `lineShaft`), the hit test measures
+distance to it (`model/hitTest.ts distanceToSegment`), its bounds are its endpoints' box
+(`model/bounds.ts lineBounds`, read by selection, the Marquee, paste and the thumbnail), and its
+Label sits at its midpoint (`model/label.ts layoutLineLabel`). This change lets one line bend into
+a single smooth curve with Excalidraw's gesture, stored as one optional number. Client only. The
+document stays version 3 with one optional field on a line (`document/drawingDocument.ts`), which
+the servers store without reading (ADR-0022). Decisions marked *charter default C3* are the
+board-room charter's, approved by the owner. *Gap default* marks a detail picked here, with its
+reason. Interactions: the bend handle and the snap distance are screen sizes under the view
+(§Change: Room to breathe, R85); heads on a curve follow it whichever ends §Change: Arrowheads
+set. Neither change is needed for this one to ship.
+
+### Requirements
+
+- **R96.** **The bend.** A line may carry an optional **`bend`**: a finite number, the signed
+  distance in drawing px from the straight midpoint to the middle of the curve, along the line's
+  normal `n = (−(y2 − y1), x2 − x1) / length`. The line is then the quadratic Bézier from its
+  start to its end whose point at t = ½ is `midpoint + bend × n`, so its control point is
+  `midpoint + 2 × bend × n`. An absent `bend`, or 0, is a straight line. *(charter default C3: one
+  bend per line, one optional number, the signed offset of the curve's middle)*
+- **R97.** **Stored.** `bend` is written after `endArrow` and only when it is non-zero, so a
+  drawing with no bent line serializes exactly as before, old drawings open straight, and R13's
+  same-text save holds. On read, a `bend` that is present must be a finite number, or the whole
+  document is unreadable, as with every other field (R4); 0 reads as straight and is dropped on
+  the next write. The version stays 3. *(charter default C3: old lines open straight; Bounds: v3
+  with optional fields. Omitting 0 and the strict read are gap defaults: byte-identical old
+  drawings, and R4's rule of no partial reads)*
+- **R98.** **New lines are straight.** The Line and Arrow tools never set a bend.
+- **R99.** **The bend handle.** When exactly one line is selected and it has non-zero length, a
+  third handle shows at the curve's middle (the straight midpoint while straight), the same size
+  and look as the end handles and painted with them, above the line's Label. Over it the cursor
+  is `move`. Several selected shapes, or a zero-length line, show no bend handle. *(charter
+  default C3: one selected line shows a handle at its middle; the cursor and zero-length rule are
+  gap defaults: a zero-length line has no normal)*
+- **R100.** **Dragging the handle** bends the line live so that the curve passes through the
+  pointer's projection onto the perpendicular through the straight midpoint. The pointer's
+  movement along the line is ignored, because one number holds only the perpendicular part. The
+  release commits the drag as one undo step and one change. If the release leaves the curve's
+  middle within 6 px on screen of the straight midpoint, the line snaps straight and its `bend` is
+  removed. A press on the handle with no drag changes nothing and adds no step, so a double-click
+  there still opens the Label editor. A lost pointer or a cancel mid-drag reverts it, as a move
+  does. Shift does nothing special. *(charter default C3: drag back within ~6px snaps straight,
+  one undo step per drag. Projection, cancel and Shift are gap defaults: one number, and the same
+  as every other handle drag)*
+- **R101.** **The bend is kept.** Moving the line, dragging either end (with or without Shift's
+  45° snap), paste, duplicate, undo, redo and any style pick keep the stored `bend`, so the curve
+  keeps its depth in drawing px as its ends move. A line dragged to zero length paints nothing,
+  as today, and shows no bend handle; its `bend` is kept and returns when the line has length
+  again. *(charter default C3: moving an endpoint keeps the bend; the zero-length rule is a gap
+  default: no normal exists there)*
+- **R102.** **Everything follows the curve.** The stroke is the curve. Each arrowhead's tip is on
+  its end of the curve and points along the curve's tangent there (from the control point toward
+  the end), and the shaft stops at the head's base as it does today. The hit test measures the
+  distance to the curve, with the same tolerance. The line's bounds are the curve's tight box,
+  its extreme included, for the selection highlight, Marquee containment, paste placement, the
+  thumbnail's fit and the fit of §Change: Room to breathe (R83). A Label is centred on the
+  curve's middle, unrotated, with its gap clipped out of the curve as today; the Label editor
+  opens there. The thumbnail paints the curve (R49). *(charter default C3: arrowheads,
+  hit-testing, selection bounds, labels and thumbnails follow the curve)*
+
+### Acceptance Criteria
+
+- [ ] Selecting one line shows three handles: both ends and the middle; selecting two shapes, or
+      a zero-length line, shows no middle handle.
+- [ ] Dragging the middle handle bends the line live into a smooth curve that passes through the
+      handle; the handle follows the pointer only across the line, never along it.
+- [ ] Releasing the drag adds one undo step; Undo restores the straight line in one step, Redo
+      bends it again.
+- [ ] Releasing within 6 screen px of the straight midpoint leaves the line straight, with no
+      `bend` field stored, and adds no step if it started straight.
+- [ ] A press on the middle handle without movement changes nothing; a double-click there opens
+      the Label editor.
+- [ ] A bent line saved and reloaded is the same curve; a straight line stores no `bend`, and a
+      drawing with no bent lines serializes to the same string as before this change.
+- [ ] A document with `"bend": "x"` or `"bend": null` on a line is unreadable (R4); `"bend": 0`
+      reads as straight.
+- [ ] Moving a bent line, dragging either end, copying, pasting and duplicating keep its `bend`
+      value unchanged.
+- [ ] A bent arrow's head points along the curve at its end and its shaft never pokes past the
+      tip, for one head and two.
+- [ ] A press within 6 px of the curve selects the line; a press on the straight chord far from
+      the curve doesn't.
+- [ ] The selection highlight wraps the curve, including its farthest point; a Marquee around
+      the chord but not the bulge doesn't select it.
+- [ ] A Label on a bent line sits at the curve's middle with the curve gapped under it; the
+      Label editor opens there.
+- [ ] The thumbnail of a drawing with a bent arrow shows the curve, fitted with its bulge.
+- [ ] Tests in `model/` (geometry of the curve, bounds, hit test, arrowheads, label layout,
+      resize), `document/drawingDocument.test.ts`, `editor/editorState.test.ts`,
+      `canvas/paint.test.ts` and `thumbnail.test.ts` cover the above; `npm test`, `npm run lint`
+      and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Old drawing (no `bend` anywhere) | Opens straight; re-saves byte-identical (R97). |
+| Bend dragged back near straight | Snaps straight, `bend` removed (R100). |
+| Bent line dragged to zero length | Paints nothing, no bend handle; bend returns with length (R101). |
+| Bent line with a Label, handle under the Label | The handle paints above the Label and takes the press; a double-click there edits the Label (R99, R100). |
+| Very deep bend | Allowed; bounds, hit test and thumbnail follow the bulge (R102). |
+| Shift-snapping an end of a bent line | The end snaps as today; the bend is kept (R101). |
+| Drag lost (pointer capture lost) | Reverts, no step (R100). |
+| Stale tab on the build before this change saves a bent line's drawing | That build writes only the fields it knows, so the bend is dropped on its save; reloading the tab fixes it. Accepted: v3 stays, no version gate (Bounds). |
+| Zoomed to 10% or 400% | The handle is 8 px and the snap 6 px on screen (R85). |
+
+### Out of Scope
+
+- Several bend points, elbow arrows, arrows bound to shapes. *(charter default C3)*
+- A "straighten" button or menu item (dragging back snaps straight).
+- Bending boxes, text along a curve, Labels rotated to follow a line.
+
+## Change: Three fonts
+Status: work-order
+Date: 2026-12-11
+
+Text and Labels have one face today, a system sans stack (`model/text.ts TEXT_FONT_FAMILY`, "not
+user-choosable"). The painter and the measurer build their font string from it with
+`textFont(fontSize)` (`canvas/paint.ts`, `canvas/canvasTextMeasurer.ts`), the two overlays set it
+as their `fontFamily` (`ui/TextEditor.tsx`, `ui/LabelEditor.tsx`), and every measure goes through
+`TextMeasurer.lineWidth(line, fontSize)` (`model/text.ts`, `model/label.ts`). The app already
+loads Lora through `next/font/google` as `--font-lora` (`src/app/layout.tsx`). This change adds a
+**Font** group with three faces. Client only: `client/src/drawing/`, `src/app/layout.tsx` for
+Caveat. No new npm dependency (`next/font/google` is part of Next). The document stays version 3
+with one optional field per shape. Decisions marked *charter default C4* are the board-room
+charter's, approved by the owner. *Gap default* marks a detail picked here, with its reason.
+Interaction: under a zoom, the overlays set the shape's face at its size times the zoom
+(§Change: Room to breathe, R86).
+
+### Requirements
+
+- **R103.** **The Font group.** The style panel gains a **Font** group, a segmented control after
+  the font-size group: **Fireplace** (Lora), **Plain** (today's sans stack, unchanged), **Hand**
+  (Caveat), in that order. The buttons are named "Font Fireplace", "Font Plain" and "Font Hand",
+  marked with `aria-pressed` like every other choice, and each word is set in its own face.
+  *(charter default C4; the words in their own face are a gap default: the choice shows itself,
+  for one style attribute)*
+- **R104.** **What has a font.** Text, rectangles, ellipses and lines each have a font, exactly
+  where they have a font size today (`model/restyle.ts STYLE_KEYS`). For text it is the text's
+  face; for a box or a line it is its Label's, held whether or not it has a Label. The group shows
+  for any non-empty selection, with no choice pressed when the shapes differ (`MIXED`), and with
+  nothing selected it shows the Current font. *(charter default C4 names text and box labels;
+  lines are included as a gap default: a line carries a Label and a font size exactly as a box
+  does, and leaving it out would split one rule in two)*
+- **R105.** **Stored.** Each shape may carry an optional **`font`**: `"fireplace"` or `"hand"`.
+  Plain is stored as no `font` key, so a drawing with only Plain shapes serializes exactly as
+  before, old drawings open in Plain unchanged, and R13's same-text save holds. On read, a `font`
+  that is present must be `"fireplace"`, `"plain"` or `"hand"`, or the whole document is
+  unreadable (R4); `"plain"` reads as Plain and is written as absent. The version stays 3.
+  *(charter default C4: stored per shape as an optional field, missing = Plain. Omitting Plain
+  and the strict read are gap defaults: byte-identical old drawings, and R4's rule)*
+- **R106.** **New shapes and the Current font.** A new text, box or line takes the Current font,
+  as it takes the Current font size. The Current font starts Plain on every mount, so new text
+  starts Plain. A pick with a selection restyles every selected shape in one change (one undo
+  step, one autosave) and becomes the Current font, as every pick does (`pickStyle`). *(charter
+  default C4: new text starts Plain)*
+- **R107.** **The faces.** Fireplace is the Lora that `layout.tsx` already loads (`--font-lora`),
+  upright, at weight 400. Hand is Caveat, declared in `layout.tsx` beside Lora through
+  `next/font/google` as one variable file: latin subset, `display: 'swap'`, `preload: false`, CSS
+  variable `--font-caveat`, so a page that never draws doesn't fetch it. Plain is
+  `TEXT_FONT_FAMILY`, unchanged. S, M and L are the same px in every face. *(charter default C4:
+  Lora already loaded, Caveat one variable file via next/font. `preload: false` and equal sizes
+  are gap defaults: no cost off the drawing pages, and the smallest rule)*
+- **R108.** **One font string.** A canvas can't read a CSS variable, so the editor reads each
+  face's resolved family from the root's computed style (`--font-lora`, `--font-caveat`), as the
+  fire look reads its tokens (`canvas/fireLook.ts`), and falls back to the Plain stack where a
+  variable is missing. The painter, the measurer, the Label layout and both overlays use one font
+  string per size and face, so `textFont` and `TextMeasurer.lineWidth` take the face. A text's
+  stored box is measured in its face, and a font pick on a text re-measures it in the same
+  change, as a size pick does (`resizeText`). A box's Label wraps and shrinks in its face
+  (`layoutBoxLabel`). *(gap default: one source of truth for paint and measure, the pattern
+  `fireLook.ts` already uses)*
+- **R109.** **Fonts arriving.** A canvas can't draw a web font before it has loaded. When the
+  editor mounts it asks for Fireplace and Hand (`document.fonts.load`) and paints with the
+  fallback meanwhile. When a face loads, the editor re-measures every text in that face and
+  repaints, once per face. The re-measure isn't a user change: it adds no undo step and doesn't
+  autosave by itself, and corrected boxes go out with the next real save. Picking a face that
+  hasn't loaded yet starts its load and repaints when it arrives. A face that fails to load
+  leaves its shapes in the fallback, with nothing shown. *(charter default C4: the canvas
+  re-measures and repaints once fonts load. No save of its own is a gap default: opening a
+  drawing must not write it)*
+- **R110.** **Thumbnails** (R49) paint and fit with the faces that have loaded by then. A
+  thumbnail made before a face arrives uses the fallback, and the next save makes it again.
+  *(gap default: a save is never held waiting for a font)*
+
+### Acceptance Criteria
+
+- [ ] With nothing selected, the style panel shows Font with Fireplace, Plain and Hand, each word
+      in its own face, and Plain pressed on a fresh mount.
+- [ ] Selecting a text, a rectangle, an ellipse or a line shows Font with its face pressed; a
+      selection of a Plain text and a Hand rectangle presses none.
+- [ ] Picking Hand on a selected text repaints it in Caveat and re-measures its box, in one undo
+      step; Undo restores Plain and its old box.
+- [ ] Picking Fireplace on a labelled rectangle repaints its Label in Lora, wrapped and shrunk in
+      Lora; the Label editor opens in Lora.
+- [ ] After picking Hand with nothing selected, a new text is typed and painted in Caveat, and
+      the overlay shows Caveat at the same size and place as the paint.
+- [ ] A Plain shape stores no `font` key; a drawing with only Plain shapes serializes to the same
+      string as before this change; old drawings open unchanged.
+- [ ] A document with `"font": "comic"` on a shape is unreadable (R4); `"font": "plain"` reads as
+      Plain and is written without the key.
+- [ ] `layout.tsx` declares Caveat with `preload: false` and `--font-caveat`; no new package is in
+      `package.json`; a page without the editor fetches no Caveat file.
+- [ ] Opening a drawing with Hand text before Caveat has loaded paints the fallback, then repaints
+      in Caveat with a re-measured box, with no undo step and no save.
+- [ ] A missing `--font-caveat` variable (a test without the layout) falls back to the Plain stack
+      without throwing.
+- [ ] Tests in `model/text.test.ts`, `model/label.test.ts`, `model/restyle.test.ts`,
+      `document/drawingDocument.test.ts`, `canvas/canvasTextMeasurer.test.ts`,
+      `canvas/paint.test.ts`, `ui/StylePanel.test.tsx`, `ui/TextEditor.test.tsx` and
+      `ui/LabelEditor.test.tsx` cover the above; `npm test`, `npm run lint` and `npm run build`
+      pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Old drawing, no `font` anywhere | Opens Plain, re-saves byte-identical (R105). |
+| Face not loaded yet | Fallback paint, then one re-measure and repaint per face; no step, no save (R109). |
+| Face fails to load (offline, blocked) | Stays in the fallback; nothing shown (R109). |
+| Text created in Hand before Caveat loads | Measured in the fallback, re-measured when it loads (R109). |
+| Font pick on an unlabelled box or line | Only its stored `font` changes; nothing repaints differently (R104). |
+| Font pick while a text or Label edit is open | The edit commits first, as for every pick. |
+| Thumbnail made before a face loads | Fallback in the thumbnail until the next save (R110). |
+| Stale tab on the build before this change saves | Drops the `font` keys it doesn't know; reloading fixes it. Accepted: v3 stays (Bounds). |
+| Another member opens a Hand drawing | Same faces load for them; the drawing reads the same (R8's rule for colour, here for face). |
+
+### Out of Scope
+
+- More faces, weights, italics, or bold and underline per text.
+- A per-account default font, or remembering the Current font between mounts.
+- Different S/M/L px per face.
+- Using Caveat anywhere outside the drawing editor.
+
+## Change: Warm paper, softer glow
+Status: work-order
+Date: 2026-12-11
+
+The paper today is `#FBF7F0` (light) and `#221D19` (dark), and the ember glow is a radial
+gradient centred on the middle of the bottom edge with a radius of ¾ of the canvas's longer side
+(`canvas/paint.ts paintPaper`). It fades from `--drawing-glow` (`#EC9B5F29` light, `#E07A5F33`
+dark) to clear, so it is strongest in a hot spot at the bottom edge. The charter's first idea was
+flat paper. **The owner overrode it: the glow stays, a little softer (less intrusive) and more
+even from top to bottom.** This section follows the override. The tokens live in
+`src/app/globals.css` (`--drawing-*`), mirrored by `FALLBACK_LOOK` and `DARK_FALLBACK_LOOK` in
+`canvas/fireLook.ts` (a test holds them equal) and documented in `client/docs/design-guideline.md`
+("Drawing paper and ink"). Client only, no document change. Decisions marked *charter default C5*
+are the board-room charter's, those marked *owner override C5* are the owner's, and *gap default*
+marks a detail picked here, with its reason. Interaction: the paper and glow are fixed to the
+view while the grid follows it (§Change: Room to breathe, R87). This section doesn't need that
+one to ship: until it lands, the view is the canvas.
+
+### Requirements
+
+- **R111.** **Warmer paper.** `--drawing-paper` becomes **`#F5EEE1`** (light, a warmer
+  off-white) and **`#26201B`** (dark, a warmer charcoal). The grid, the accent, the halo and the
+  ink palette are unchanged. *(charter default C5: hex is a starting point)*
+- **R112.** **Contrast holds** (WCAG 2, checked 2026-12-11). On `#F5EEE1` the accent `#D4573B` is
+  3.48:1, so the selection, Marquee and handles stay at or above 3:1; the ink is 13.6:1 and rust
+  4.0:1. On `#26201B` the accent `#F76F53` is 5.64:1, and the halo `#EADFCF` under the ink is
+  11.9:1. Every ink keeps its halo class under R8's 3:1 rule (`canvas/ink.ts`): on dark paper the
+  ink (1.02:1) gets the halo and rust (3.47:1) and the rest don't, as before; the light paper has
+  no halo. A tuned hex that breaks any of these is a tuning bug. *(charter default C5: contrast
+  checked against ink and halo)*
+- **R113.** **Softer glow.** `--drawing-glow` keeps its colour at about half its alpha:
+  **`#EC9B5F14`** light (was `29`) and **`#E07A5F1A`** dark (was `33`). *(owner override C5:
+  roughly half its current alpha in each theme)*
+- **R114.** **Even top to bottom.** The glow is a vertical linear gradient over the whole canvas:
+  the token's alpha at the bottom edge and 70% of it at the top edge, in the token's colour
+  throughout (so it never passes through grey), the same in every column. There is no radial
+  centre and no hot spot at the bottom edge; the top is only a little less warm than the bottom.
+  *(owner override C5: spread evenly, no hot spot at the bottom edge; the 70% is a gap default, a
+  tunable reading of "only a little less warm")*
+- **R115.** **Fixed to the view.** The paper and the glow are painted in screen space over the
+  whole canvas, under everything else, and don't move with a pan or zoom. The dot grid does
+  (§Change: Room to breathe, R87). *(owner override C5: paper and glow are fixed to the view, not
+  the world)*
+- **R116.** **Thumbnails, fallbacks and the guideline.** Thumbnails paint on the new light paper
+  and glow (`thumbnail.ts` paints with `FALLBACK_LOOK`) whatever theme is shown. A stored
+  thumbnail keeps its old paper until its drawing is next saved. `FALLBACK_LOOK` and
+  `DARK_FALLBACK_LOOK` match the new tokens. In `client/docs/design-guideline.md`, the "Drawing
+  paper and ink" table shows the new paper and glow values, the glow row reads "Ember glow (even,
+  a little warmer toward the bottom)", and the accent figures read 3.5:1 (light) and 5.6:1
+  (dark). *(charter default C5: thumbnails use the new light paper; tokens and guideline
+  updated)*
+
+### Acceptance Criteria
+
+- [ ] `globals.css` has `--drawing-paper: #F5EEE1` and `--drawing-glow: #EC9B5F14` in light, and
+      `#26201B` and `#E07A5F1A` in dark; the grid, accent, halo and ink tokens are unchanged.
+- [ ] `FALLBACK_LOOK` and `DARK_FALLBACK_LOOK` equal the new tokens, and the existing test that
+      holds them equal passes.
+- [ ] `paintPaper` paints the glow as one vertical linear gradient from the bottom edge (token
+      alpha) to the top edge (70% of it), in the glow's colour throughout; no radial gradient is
+      created.
+- [ ] On a tall canvas, the glow's alpha at mid-height is between the top and bottom alphas, and
+      every column is the same.
+- [ ] In the dark theme, ink-coloured strokes still paint on the halo; rust and the lighter inks
+      still don't.
+- [ ] A new thumbnail's background is `#F5EEE1` under the glow, in either theme.
+- [ ] `client/docs/design-guideline.md` shows the new paper and glow values, the glow's new
+      description and the accent's new contrast figures.
+- [ ] Switching the theme repaints with the new paper and glow, as today.
+- [ ] Tests in `canvas/paint.test.ts`, `canvas/fireLook.test.ts`, `canvas/ink.test.ts` and
+      `thumbnail.test.ts` cover the above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Token missing or unreadable | The theme's fallback look, now the new values (R116). |
+| Very short or very wide canvas | The gradient still spans bottom to top; no hot spot (R114). |
+| Thumbnails stored before this change | Keep the old paper until the drawing is next saved (R116). |
+| Before §Change: Room to breathe lands | Paper and glow fill the canvas as today; no view to fix them to (R115). |
+| Zoomed or panned (after Room to breathe) | Paper and glow don't move; the grid does (R115). |
+
+### Out of Scope
+
+- Flat paper with no glow (the charter's first idea, overridden by the owner).
+- New ink colours, a new grid colour, a new accent or halo.
+- Regenerating stored thumbnails.
+- A user setting for the paper or the glow.
+
+## Change: Number keys for tools
+Status: work-order
+Date: 2026-12-11
+
+The toolbar is click only (`ui/Toolbar.tsx`: "Click only"). Its tools are, in order, Select,
+Rectangle, Ellipse, Line, Arrow, Text (`TOOLS`). Each editor key listens on the document only
+while focus is inside the editor (`input/useDocumentKeyDown.ts`, R3), and each leaves a key typed
+into a text field alone (`input/deleteKey.ts targetKind`). This change adds keys 1–6 for the
+tools. Client only: `input/` (a new tool-key module and hook beside the others), `ui/Toolbar.tsx`,
+`DrawingEditor.tsx`. No document change. Decisions marked *charter default C6* are the
+board-room charter's, approved by the owner. *Gap default* marks a detail picked here, with its
+reason. Interaction: §Change: Room to breathe has no hand tool, so 1–6 stay six.
+
+### Requirements
+
+- **R117.** **Keys 1–6** choose Select, Rectangle, Ellipse, Line, Arrow and Text, in the
+  toolbar's order, exactly as clicking that tool's button does (the same `chooseTool`). The digit
+  is the character typed (`event.key` "1" to "6"), from the top row or the numpad, so a layout
+  that types digits with Shift works too. A handled digit is `preventDefault`ed. *(charter
+  default C6; reading `event.key` is a gap default: the key is the number the user sees)*
+- **R118.** **The same focus rule as every editor key (R3).** The digits act only while the
+  editor has the keys, and never while a text field, the text editor or the Label editor has
+  focus, where the digit is typed. A digit with Ctrl, ⌘ or Alt held is ignored and left to the
+  browser and the OS (⌘1 switches tabs). A digit during a pointer gesture (a draw, move, resize,
+  bend, Marquee or pan) is ignored, so a gesture is never cut short. Holding a key down repeats
+  the same choice, which changes nothing. *(charter default C6: never while typing, ignored with
+  Ctrl/⌘/Alt held; the gesture rule is a gap default: Delete already holds off mid-gesture)*
+- **R119.** **Each button shows its number**, small, in its bottom-right corner, in the muted
+  foreground and hidden from assistive tech (`aria-hidden`). The tooltip reads "Rectangle (2)".
+  The accessible name stays "Rectangle", and `aria-keyshortcuts="2"` carries the key. Undo and
+  Redo get no number. The toolbar stays one row and fits a 375 px screen. *(charter default C6:
+  a small corner number and the tooltip; the name and `aria-keyshortcuts` are gap defaults: the
+  name a screen reader reads doesn't change)*
+
+### Acceptance Criteria
+
+- [ ] With the canvas focused, pressing 1, 2, 3, 4, 5 and 6 makes Select, Rectangle, Ellipse,
+      Line, Arrow and Text the pressed tool, in turn; numpad digits do the same.
+- [ ] A handled digit is `preventDefault`ed; 7, 8, 9 and 0 do nothing and aren't prevented.
+- [ ] With a toolbar or style-panel button focused, the digits work too (focus inside the
+      editor, R3).
+- [ ] In the text editor, the Label editor, the board's or a plan's title field and any dialog,
+      a digit is typed and the tool doesn't change.
+- [ ] Ctrl+2, ⌘+2 and Alt+2 don't change the tool and aren't prevented.
+- [ ] A digit pressed mid-draw doesn't change the tool; the shape is drawn as it would be
+      without it.
+- [ ] Each tool button shows its number in its corner; hovering Rectangle shows "Rectangle (2)";
+      its accessible name is "Rectangle" and it has `aria-keyshortcuts="2"`.
+- [ ] Undo and Redo show no number.
+- [ ] The toolbar is one row at 375 px wide.
+- [ ] Tests in `input/` (the new key module and hook) and `ui/Toolbar.test.tsx` cover the above;
+      `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Focus on the page, outside the editor | No listener; the digit is the page's (R118, R3). |
+| Text or Label editor open and focused | The digit is typed (R118). |
+| A digit mid-gesture | Ignored (R118). |
+| A layout that types digits with Shift | Works: the typed character is the digit (R117). |
+| Key held down | Repeats the same choice; nothing changes (R118). |
+| Read-only viewer | No toolbar, no keys (as today). |
+
+### Out of Scope
+
+- Letter shortcuts (V, R, O and the like), rebinding keys, keys for style options or the zoom
+  control. *(charter default C6)*
+- A shortcuts help sheet.

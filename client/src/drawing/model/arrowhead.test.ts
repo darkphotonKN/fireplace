@@ -4,8 +4,11 @@ import {
   ARROWHEAD_LENGTH,
   arrowheadLength,
   arrowheadPoints,
+  curveShaft,
+  lineArrowheads,
   lineShaft,
 } from './arrowhead'
+import { curvePiece, distanceToCurve } from './curve'
 import type { Point } from './geometry'
 
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -110,5 +113,85 @@ describe('lineShaft', () => {
   it('should have no shaft for a zero-length line', () => {
     expect(lineShaft(line(true, true, 0))).toBeNull()
     expect(lineShaft(line(false, false, 0))).toBeNull()
+  })
+})
+
+describe('lineArrowheads', () => {
+  // Horizontal, bent 20 down: the control point is (50, 40).
+  const bent = { x1: 0, y1: 0, x2: 100, y2: 0, bend: 20, strokeWidth: 2 }
+
+  it('should point a bent line’s end head along the tangent there, from the control point to the end', () => {
+    const [[tip, left, right]] = lineArrowheads({ ...bent, startArrow: false, endArrow: true })
+    expect(tip).toEqual({ x: 100, y: 0 })
+    // The head's axis, from its base's middle to its tip, runs from (50, 40) toward (100, 0).
+    const baseMiddle = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 }
+    expect(between(angle(baseMiddle, tip), angle({ x: 50, y: 40 }, { x: 100, y: 0 }))).toBeCloseTo(0)
+  })
+
+  it('should point a start-only bent line’s head along its own tangent, from the control point to the start', () => {
+    const heads = lineArrowheads({ ...bent, startArrow: true, endArrow: false })
+    expect(heads).toHaveLength(1)
+    const [tip, left, right] = heads[0]
+    expect(tip).toEqual({ x: 0, y: 0 })
+    const baseMiddle = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 }
+    expect(between(angle(baseMiddle, tip), angle({ x: 50, y: 40 }, { x: 0, y: 0 }))).toBeCloseTo(0)
+  })
+
+  it('should give a straight line the heads along it, exactly as before', () => {
+    const straight = { x1: 0, y1: 0, x2: 60, y2: 80, strokeWidth: 4, startArrow: true, endArrow: true }
+    expect(lineArrowheads(straight)).toEqual([
+      arrowheadPoints({ x: 0, y: 0 }, { x: 60, y: 80 }, 4),
+      arrowheadPoints({ x: 60, y: 80 }, { x: 0, y: 0 }, 4),
+    ])
+    expect(lineArrowheads({ ...straight, startArrow: false, endArrow: false })).toEqual([])
+    expect(lineArrowheads({ ...straight, x2: 0, y2: 0 })).toEqual([])
+  })
+})
+
+describe('curveShaft', () => {
+  const bent = { x1: 0, y1: 0, x2: 100, y2: 0, bend: 20, strokeWidth: 4, startArrow: false, endArrow: false }
+
+  /** How far `point` lies behind `head`'s tip along its axis, and how far off the axis. */
+  const placeIn = ([tip, left, right]: readonly [Point, Point, Point], point: Point) => {
+    const baseMiddle = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 }
+    const length = dist(baseMiddle, tip)
+    const axis = { x: (tip.x - baseMiddle.x) / length, y: (tip.y - baseMiddle.y) / length }
+    const dx = tip.x - point.x
+    const dy = tip.y - point.y
+    return { depth: dx * axis.x + dy * axis.y, offAxis: Math.abs(dx * axis.y - dy * axis.x), baseDepth: length }
+  }
+
+  it('should be the whole curve, exactly, when neither end has a head', () => {
+    expect(curveShaft(bent)).toEqual(curvePiece(bent, 0, 1))
+  })
+
+  it('should stop on the curve at the end head’s base, from the start', () => {
+    const line = { ...bent, endArrow: true }
+    const shaft = curveShaft(line)!
+    const [head] = lineArrowheads(line)
+    expect(shaft.start).toEqual({ x: 0, y: 0 })
+    expect(distanceToCurve(shaft.end, line)).toBeLessThan(0.05)
+    const { depth, offAxis, baseDepth } = placeIn(head, shaft.end)
+    expect(depth).toBeCloseTo(baseDepth)
+    expect(offAxis).toBeLessThan(dist(head[1], head[2]) / 2)
+  })
+
+  it.each([
+    { name: 'gentle', bend: 20, strokeWidth: 4 },
+    { name: 'deep and thick', bend: -90, strokeWidth: 10 },
+  ])('should stop at both heads’ bases on a $name bent line with two heads, never past a tip', ({ bend, strokeWidth }) => {
+    const line = { ...bent, bend, strokeWidth, startArrow: true, endArrow: true }
+    const shaft = curveShaft(line)!
+    const [startHead, endHead] = lineArrowheads(line)
+    for (const [head, point] of [[startHead, shaft.start], [endHead, shaft.end]] as const) {
+      expect(distanceToCurve(point, line)).toBeLessThan(0.05)
+      const { depth, offAxis, baseDepth } = placeIn(head, point)
+      expect(depth).toBeCloseTo(baseDepth)
+      expect(offAxis).toBeLessThan(dist(head[1], head[2]) / 2)
+    }
+  })
+
+  it('should have no shaft when the heads take up the whole curve', () => {
+    expect(curveShaft({ ...bent, x2: 12, bend: 3, strokeWidth: 2, startArrow: true, endArrow: true })).toBeNull()
   })
 })

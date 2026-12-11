@@ -1,38 +1,31 @@
-import { isZeroLength, type Segment } from './bounds'
+import { isZeroLength } from './bounds'
+import { distanceToCurve } from './curve'
 import type { Box, Point } from './geometry'
 import { layoutLineLabel } from './label'
 import type { BoxShape, Drawing, LineShape, Shape, TextShape } from './shape'
 import type { TextMeasurer } from './text'
 
-/** How near the stroke, in CSS px, a press must be to hit a line. A tunable. */
+/** How near the stroke, in screen px, a press must be to hit a line. A tunable. */
 export const LINE_HIT_TOLERANCE = 6
 
 /**
  * The id of the topmost shape `point` hits, or null.
  * Topmost = latest in the list, across all types. A box shape is hit inside, edges inclusive,
- * no tolerance, and never when zero-width or zero-height. A line is hit near its stroke
- * and, given the `measurer` its Label is laid out with, anywhere in its label box.
+ * no tolerance, and never when zero-width or zero-height. A line is hit near its stroke, within
+ * LINE_HIT_TOLERANCE screen px at `zoom` (FS-KP5R3 R85) or half its stroke width, whichever is
+ * more, and, given the `measurer` its Label is laid out with, anywhere in its label box.
  */
-export function hitTest(shapes: Drawing, point: Point, measurer?: TextMeasurer): string | null {
+export function hitTest(shapes: Drawing, point: Point, measurer?: TextMeasurer, zoom = 1): string | null {
   for (let i = shapes.length - 1; i >= 0; i--) {
-    if (contains(shapes[i], point, measurer)) return shapes[i].id
+    if (contains(shapes[i], point, measurer, zoom)) return shapes[i].id
   }
   return null
 }
 
-/** The shortest distance from `point` to the segment `(x1,y1)–(x2,y2)`; a zero-length segment is a point. */
-export function distanceToSegment({ x: px, y: py }: Point, { x1, y1, x2, y2 }: Segment): number {
-  const dx = x2 - x1
-  const dy = y2 - y1
-  const lengthSquared = dx * dx + dy * dy
-  const t = lengthSquared === 0 ? 0 : clamp01(((px - x1) * dx + (py - y1) * dy) / lengthSquared)
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
-}
-
-function contains(shape: Shape, point: Point, measurer: TextMeasurer | undefined): boolean {
+function contains(shape: Shape, point: Point, measurer: TextMeasurer | undefined, zoom: number): boolean {
   switch (shape.type) {
     case 'line':
-      return lineContains(shape, point) || (measurer !== undefined && lineLabelContains(shape, point, measurer))
+      return lineContains(shape, point, zoom) || (measurer !== undefined && lineLabelContains(shape, point, measurer))
     case 'text':
       return textContains(shape, point)
     default:
@@ -47,12 +40,12 @@ function textContains(shape: TextShape, point: Point): boolean {
 }
 
 /**
- * Near the segment, boundary inclusive, never the arrowheads. Only a zero-length line
- * is degenerate; a horizontal or vertical one is hit normally.
+ * Near the curve (the segment while straight), boundary inclusive, never the arrowheads. Only a
+ * zero-length line is degenerate; a horizontal or vertical one is hit normally.
  */
-function lineContains(line: LineShape, point: Point): boolean {
+function lineContains(line: LineShape, point: Point, zoom: number): boolean {
   if (isZeroLength(line)) return false
-  return distanceToSegment(point, line) <= Math.max(LINE_HIT_TOLERANCE, line.strokeWidth / 2)
+  return distanceToCurve(point, line) <= Math.max(LINE_HIT_TOLERANCE / zoom, line.strokeWidth / 2)
 }
 
 /** Inside a labelled line's label box, padding and edges included, even when the line has zero length. */
@@ -79,8 +72,4 @@ function boxContains(shape: BoxShape, point: Point): boolean {
 /** Inside `box`, edges inclusive. */
 function inBox({ x, y, width, height }: Box, { x: px, y: py }: Point): boolean {
   return x <= px && px <= x + width && y <= py && py <= y + height
-}
-
-function clamp01(value: number): number {
-  return Math.min(Math.max(value, 0), 1)
 }

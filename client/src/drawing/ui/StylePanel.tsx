@@ -1,7 +1,10 @@
 import type { ReactNode } from 'react'
+import { Minus, MoveHorizontal, MoveRight, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { cssFontFamily } from '../canvas/fonts'
 import { MIXED, type ShownStyle } from '../model/restyle'
-import { STYLE_PALETTE, sameColour, type Style } from '../model/style'
+import { STYLE_PALETTE, sameColour, type Arrowheads, type Style } from '../model/style'
+import { FONTS, type Font } from '../model/text'
 
 export interface StylePanelProps {
   /**
@@ -16,17 +19,41 @@ export interface StylePanelProps {
    * lines, whose size is their Label's; "Text size" otherwise, the default.
    */
   sizeCaption?: 'Label size' | 'Text size'
+  /**
+   * The Arrowheads group's value (R92): a choice, or `MIXED` for none active. Absent hides the
+   * group, as when the Selection holds no line.
+   */
+  arrowheads?: Arrowheads | typeof MIXED
+  /** Reports the arrowheads a click picked. */
+  onPickArrowheads?: (arrowheads: Arrowheads) => void
 }
 
-interface Choice {
+interface Choice<P = Partial<Style>> {
   key: string
   label: string
   /** A tooltip, when the shown content is only an abbreviation or a colour. */
   title?: string
   active: boolean
-  pick: Partial<Style>
+  pick: P
   content: ReactNode
 }
+
+/** What each face is called on its button (FS-KP5R3 R103). */
+const FONT_NAMES: Readonly<Record<Font, string>> = { fireplace: 'Fireplace', plain: 'Plain', hand: 'Hand' }
+
+/** The Font group's choices: each face's name, set in that face, so the choice shows itself. */
+const fontChoices = (shown: ShownStyle['font']): Choice[] =>
+  FONTS.map((font) => ({
+    key: font,
+    label: `Font ${FONT_NAMES[font]}`,
+    active: shown === font,
+    pick: { font },
+    content: (
+      <span aria-hidden="true" style={{ fontFamily: cssFontFamily(font) }}>
+        {FONT_NAMES[font]}
+      </span>
+    ),
+  }))
 
 /** The words S, M and L stand for, as tooltips. */
 const SIZE_WORDS: Readonly<Record<string, string>> = { S: 'Small', M: 'Medium', L: 'Large' }
@@ -42,14 +69,14 @@ const COLOUR_NAMES: Readonly<Record<string, string>> = {
 
 const colourName = (colour: string | null) => (colour === null ? 'none' : (COLOUR_NAMES[colour.toLowerCase()] ?? colour))
 
-interface GroupProps {
+interface GroupProps<P = Partial<Style>> {
   label: string
   /** The short caption shown over the group; the group's accessible name stays `label`. */
   caption: string
   /** Colour swatches in a row of chips, or sizes as one segmented control. Looks only. */
   kind: 'swatches' | 'segmented'
-  choices: Choice[]
-  onPick: StylePanelProps['onPick']
+  choices: Choice<P>[]
+  onPick: (pick: P) => void
 }
 
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
@@ -67,7 +94,7 @@ const BUTTONS: Record<GroupProps['kind'], string> = {
   ),
 }
 
-function Group({ label, caption, kind, choices, onPick }: GroupProps) {
+function Group<P>({ label, caption, kind, choices, onPick }: GroupProps<P>) {
   return (
     <div className="flex flex-col gap-1">
       <span className="text-xs text-muted-foreground" aria-hidden="true">
@@ -106,13 +133,33 @@ const swatch = (colour: string | null) =>
     <span className="swatch h-5 w-5 rounded-full border border-foreground/15" aria-hidden="true" style={{ background: colour }} />
   )
 
+/** The Arrowheads choices in order (R91): the name each button ends with, its tooltip and icon. */
+const ARROWHEAD_CHOICES: readonly { value: Arrowheads; name: string; title: string; Icon: LucideIcon }[] = [
+  { value: 'none', name: 'none', title: 'None', Icon: Minus },
+  { value: 'one', name: 'one end', title: 'One end', Icon: MoveRight },
+  { value: 'both', name: 'both', title: 'Both', Icon: MoveHorizontal },
+]
+
+/** The Arrowheads group: shown only when it has a value, `MIXED` marking no choice. */
+function ArrowheadsGroup({ value, onPick }: { value: Arrowheads | typeof MIXED; onPick: (arrowheads: Arrowheads) => void }) {
+  const choices: Choice<Arrowheads>[] = ARROWHEAD_CHOICES.map(({ value: choice, name, title, Icon }) => ({
+    key: choice,
+    label: `Arrowheads ${name}`,
+    title,
+    active: value === choice,
+    pick: choice,
+    content: <Icon className="h-4 w-4" aria-hidden="true" />,
+  }))
+  return <Group label="Arrowheads" caption="Arrowheads" kind="segmented" choices={choices} onPick={onPick} />
+}
+
 /**
  * The style panel beside the toolbar: stroke, fill, stroke-width and font-size groups from
- * STYLE_PALETTE, each shown only when `style` has its property, each button named and marked with
+ * STYLE_PALETTE and the Font group from FONTS, each shown only when `style` has its property, each button named and marked with
  * `aria-pressed` like the toolbar. Click only. A value matching no choice leaves its group with none
- * active. No arrowhead toggles. One group per row, so it stays narrow on a 375px screen.
+ * active. The Arrowheads group, after Width, shows when `arrowheads` is given. One group per row, so it stays narrow on a 375px screen.
  */
-export function StylePanel({ style, onPick, sizeCaption = 'Text size' }: StylePanelProps) {
+export function StylePanel({ style, onPick, sizeCaption = 'Text size', arrowheads, onPickArrowheads }: StylePanelProps) {
   const { stroke, fill, strokeWidth, fontSize } = style
   const strokes: Choice[] = STYLE_PALETTE.strokes.map((colour) => ({
     key: colour,
@@ -157,9 +204,11 @@ export function StylePanel({ style, onPick, sizeCaption = 'Text size' }: StylePa
       {'strokeWidth' in style && (
         <Group label="Stroke width" caption="Width" kind="segmented" choices={widths} onPick={onPick} />
       )}
+      {arrowheads !== undefined && onPickArrowheads && <ArrowheadsGroup value={arrowheads} onPick={onPickArrowheads} />}
       {'fontSize' in style && (
         <Group label="Font size" caption={sizeCaption} kind="segmented" choices={fontSizes} onPick={onPick} />
       )}
+      {'font' in style && <Group label="Font" caption="Font" kind="segmented" choices={fontChoices(style.font)} onPick={onPick} />}
     </div>
   )
 }

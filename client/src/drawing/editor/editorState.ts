@@ -1,13 +1,11 @@
 import { deleteShapes } from '../model/deleteShape'
 import {
-  clampToCanvas,
   constrainedBox,
   meetsMinimum,
   meetsMinimumLength,
   normalizeBox,
   snapLineEnd,
   type Box,
-  type CanvasExtent,
   type Point,
 } from '../model/geometry'
 import { hitTest } from '../model/hitTest'
@@ -15,7 +13,7 @@ import { marqueeRect, passesMarqueeThreshold, shapesInMarquee } from '../model/m
 import { moveShapes } from '../model/move'
 import { copiedShapes, PASTE_STEP, placeCopies } from '../model/paste'
 import { handleAt, reshape, type Handle } from '../model/resize'
-import { restyle } from '../model/restyle'
+import { rearrow, restyle, withArrowheads } from '../model/restyle'
 import { toggleSelection } from '../model/selection'
 import {
   createLine,
@@ -28,9 +26,9 @@ import {
   type ShapePreview,
   type TextShape,
 } from '../model/shape'
-import { DEFAULT_CURRENT_STYLE, type Style } from '../model/style'
+import { DEFAULT_ARROWHEADS, DEFAULT_CURRENT_STYLE, type Arrowheads, type Style } from '../model/style'
 import { capLabel, finishedLabel, relabel } from '../model/label'
-import { buildText, isBlankText, measureTextBox, newTextStyle, type TextMeasurer } from '../model/text'
+import { buildText, fontOf, isBlankText, measureTextBox, newTextStyle, withFont, type Font, type TextMeasurer } from '../model/text'
 import {
   EMPTY_HISTORY,
   stepBack,
@@ -56,10 +54,10 @@ export type DrawTool = BoxType | LineTool
 export type Tool = 'select' | DrawTool | 'text'
 
 /**
- * An open text edit: text with its top-left at `at`, in its stroke and size, and
+ * An open text edit: text with its top-left at `at`, in its stroke, size and face, and
  * the overlay's string so far. Kept out of `shapes` until commit, so typing never saves.
  */
-export interface TextEdit extends Pick<TextShape, 'stroke' | 'fontSize'> {
+export interface TextEdit extends Pick<TextShape, 'stroke' | 'fontSize' | 'font'> {
   /** The existing text shape being edited, or null for new text. */
   id: string | null
   at: Point
@@ -83,6 +81,11 @@ export interface Draft {
   current: Point
   /** Whether Shift is held: constrains a box to a square, snaps a line to 45°. */
   shift: boolean
+  /**
+   * The arrowheads a line draws with, fixed at the press so a pick mid-draw changes only the
+   * Current arrowheads (R95): the Arrow tool's from them, NO_ARROWS for every other tool.
+   */
+  arrows: Readonly<ArrowFlags>
 }
 
 /**
@@ -104,7 +107,7 @@ export interface Move {
  */
 export interface MarqueeGesture {
   press: Point
-  /** The pointer so far, clamped to the canvas. */
+  /** The pointer so far, wherever it is (FS-KP5R3 R77). */
   current: Point
   /** Shift at the press: it decides a click; Shift at release decides a Marquee. */
   shift: boolean
@@ -113,8 +116,8 @@ export interface MarqueeGesture {
 }
 
 /**
- * An in-progress resize of the lone selected box, or drag of the lone selected line's end, by one
- * of its handles. Kept out of `shapes` until release, so it commits (and
+ * An in-progress resize of the lone selected box, or drag of the lone selected line's end or bend,
+ * by one of its handles. Kept out of `shapes` until release, so it commits (and
  * autosaves) once; a cancel shows `start` again.
  */
 export interface Resize {
@@ -150,10 +153,21 @@ export interface EditorState {
    */
   currentStyle: Readonly<Style>
   /**
+   * The arrowheads the Arrow tool draws with (R94). Like the Current style, editor state only:
+   * it starts at One end on every mount and only a pick changes it.
+   */
+  currentArrowheads: Arrowheads
+  /**
    * Undo steps: recorded by `editorReducer` whenever `shapes` changes identity.
    * In memory only; the loaded Drawing is its starting point.
    */
   history: History
+  /**
+   * A font re-measure's own change to `shapes` (FS-KP5R3 R109): from the shapes it found to the ones
+   * it left, until the next other change to them. Not a user change, so the host is not told of it
+   * when it started from shapes the host already has (`unreportedChange`). Absent otherwise.
+   */
+  remeasured?: { from: Drawing; to: Drawing }
 }
 
 /**
@@ -171,6 +185,15 @@ export interface TextCommit {
  */
 export interface LabelHit {
   measurer?: TextMeasurer
+}
+
+/**
+ * The view's zoom at a pointer action, so the tolerances that are screen sizes (a handle's grab, a
+ * line's hit, the Marquee threshold) keep their size on screen (FS-KP5R3 R85). Every point is in
+ * drawing space; absent means 100%.
+ */
+export interface ViewZoom {
+  zoom?: number
 }
 
 export type EditorAction =
@@ -192,17 +215,17 @@ export type EditorAction =
    *
    * The move actions below drive whichever Select gesture the press started: a move or a Marquee.
    */
-  | ({ type: 'pressAt'; point: Point; shift: boolean } & LabelHit)
+  | ({ type: 'pressAt'; point: Point; shift: boolean } & LabelHit & ViewZoom)
   /**
-   * `canvas` is the canvas's current CSS size; the pointer is clamped to it.
+   * The pointer, unclamped: the drawing has no edges (FS-KP5R3 R77).
    * `shift` is the event's `shiftKey`: it squares a resized corner or snaps a line end.
    */
-  | { type: 'moveUpdate'; point: Point; canvas: CanvasExtent; shift?: boolean }
+  | ({ type: 'moveUpdate'; point: Point; shift?: boolean } & ViewZoom)
   /**
    * Pointer-up: commits the move if it moved the shapes, or settles a click or Marquee. `shift` is
    * the release event's `shiftKey`: a Shift Marquee adds; a move ignores it.
    */
-  | { type: 'moveEnd'; point: Point; canvas: CanvasExtent; shift: boolean }
+  | ({ type: 'moveEnd'; point: Point; shift: boolean } & ViewZoom)
   /**
    * Pointer cancel: every moved shape returns to its start position, nothing is committed;
    * a Marquee is discarded, keeping the Selection.
@@ -224,13 +247,13 @@ export type EditorAction =
    * A press under Text: edits the text that is the topmost hit at `point`, else
    * opens an edit for new text there.
    */
-  | ({ type: 'textPress'; point: Point } & LabelHit)
+  | ({ type: 'textPress'; point: Point } & LabelHit & ViewZoom)
   /**
    * A double-click under Select: edits the text that is the topmost hit at `point`, or the
    * Label of a rectangle, ellipse or line that is, narrowing the Selection to it.
    * Without a measurer a line's label box is not hit, so the caller must pass one.
    */
-  | ({ type: 'doubleClickAt'; point: Point } & LabelHit)
+  | ({ type: 'doubleClickAt'; point: Point } & LabelHit & ViewZoom)
   /**
    * Enter on the page: with exactly one shape selected under Select, no
    * gesture and no edit, opens the editor on it as a double-click on it would.
@@ -252,6 +275,11 @@ export type EditorAction =
    */
   | ({ type: 'pickStyle'; style: Partial<Style> } & TextCommit)
   /**
+   * An Arrowheads pick (R93, R94): sets the heads of every selected line in one change and becomes
+   * the Current arrowheads. An open edit commits first, as for pickStyle.
+   */
+  | ({ type: 'pickArrowheads'; arrowheads: Arrowheads } & TextCommit)
+  /**
    * Restores the Drawing before the last step, selecting the shapes it touched.
    * Refused mid-gesture; nothing to undo changes nothing. `commit` comes only from the toolbar: an
    * open edit is committed first, in this one dispatch, as its own step. Without it (the keys,
@@ -265,21 +293,24 @@ export type EditorAction =
   | { type: 'redo'; commit?: TextCommit }
   /**
    * Ctrl/Cmd+V: adds copies of `shapes`, the `count`th paste since they were
-   * copied, offset `count` × PASTE_STEP right and down with the group's top-left clamped to
-   * `canvas` like a move, on top, selected, Tool Select. The caller supplies the shapes, the
-   * count, one new id per shape and the canvas's current CSS size, so the reducer stays pure.
-   * Refused mid-gesture and while a text edit is open.
+   * copied, offset `count` × PASTE_STEP right and down, unclamped, in view or not (R77), on top,
+   * selected, Tool Select. The caller supplies the shapes, the count and one new id per shape, so
+   * the reducer stays pure. Refused mid-gesture and while a text edit is open.
    */
-  | { type: 'paste'; shapes: readonly Shape[]; ids: readonly string[]; count: number; canvas: CanvasExtent }
+  | { type: 'paste'; shapes: readonly Shape[]; ids: readonly string[]; count: number }
   /**
    * Ctrl/Cmd+D: adds copies of the selected shapes that exist, in list order,
-   * one PASTE_STEP right and down from where they are now, clamped like a paste, on top,
-   * selected, Tool Select. `ids` holds one new id per such shape and `canvas` the canvas's current
-   * CSS size, both from the caller. The Clipboard is not involved. Nothing changes with
-   * no live shape selected, mid-gesture, with a text edit open, or when `ids` does
-   * not match the shapes to copy.
+   * one PASTE_STEP right and down from where they are now, unclamped like a paste, on top,
+   * selected, Tool Select. `ids` holds one new id per such shape, from the caller. The Clipboard is
+   * not involved. Nothing changes with no live shape selected, mid-gesture, with a text edit open,
+   * or when `ids` does not match the shapes to copy.
    */
-  | { type: 'duplicate'; ids: readonly string[]; canvas: CanvasExtent }
+  | { type: 'duplicate'; ids: readonly string[] }
+  /**
+   * A face has loaded (FS-KP5R3 R109): every text in `font` is measured again with `measurer`, which
+   * now measures in it. Not a user change: no undo step, and `remeasured` marks its change to the shapes.
+   */
+  | { type: 'remeasureFont'; font: Font; measurer: TextMeasurer }
 
 /** The empty Selection, shared so that emptying it again is no change. */
 const NO_SELECTION: ReadonlySet<string> = new Set()
@@ -297,6 +328,7 @@ export function initialEditorState(shapes: Drawing = []): EditorState {
     editing: null,
     labelEdit: null,
     currentStyle: DEFAULT_CURRENT_STYLE,
+    currentArrowheads: DEFAULT_ARROWHEADS,
     history: EMPTY_HISTORY,
   }
 }
@@ -342,15 +374,18 @@ export function editOpen({ editing, labelEdit }: Pick<EditorState, 'editing' | '
   return editing !== null || labelEdit !== null
 }
 
-/** The topmost shape at `point`, if any, a line's label box included given a measurer. */
-function topmostAt(shapes: Drawing, point: Point, measurer: TextMeasurer | undefined): Shape | undefined {
-  const hitId = hitTest(shapes, point, measurer)
+/**
+ * The topmost shape at `point`, if any, a line's label box included given a measurer, a line's
+ * stroke hit within its tolerance at `zoom`.
+ */
+function topmostAt(shapes: Drawing, point: Point, measurer: TextMeasurer | undefined, zoom?: number): Shape | undefined {
+  const hitId = hitTest(shapes, point, measurer, zoom)
   return hitId === null ? undefined : shapes.find((s) => s.id === hitId)
 }
 
 /** The text shape that is the topmost hit at `point`, if the topmost hit is a text. */
-function textHitAt(shapes: Drawing, point: Point, measurer: TextMeasurer | undefined): TextShape | null {
-  const shape = topmostAt(shapes, point, measurer)
+function textHitAt(shapes: Drawing, point: Point, measurer: TextMeasurer | undefined, zoom?: number): TextShape | null {
+  const shape = topmostAt(shapes, point, measurer, zoom)
   return shape?.type === 'text' ? shape : null
 }
 
@@ -378,9 +413,9 @@ function openEditorOn(state: EditorState, shape: Shape): EditorState {
   return { ...state, labelEdit: { id: shape.id, text: shape.label ?? '' }, selectedIds: NO_SELECTION }
 }
 
-/** An edit of existing text, pre-filled in that text's own size and colour. */
-function editOf({ id, x, y, text, fontSize, stroke }: TextShape): TextEdit {
-  return { id, at: { x, y }, text, fontSize, stroke }
+/** An edit of existing text, pre-filled in that text's own size, colour and face. */
+function editOf({ id, x, y, text, fontSize, stroke, font }: TextShape): TextEdit {
+  return withFont({ id, at: { x, y }, text, fontSize, stroke }, font)
 }
 
 /**
@@ -398,13 +433,13 @@ function commitEdit(
   if (id === null) {
     if (isBlankText(text)) return { shapes, selected: null }
     // Like a drawn shape: appended on top.
-    return { shapes: [...shapes, buildText(editing.at, text, editing.fontSize, editing.stroke, newId, measurer)], selected: newId }
+    return { shapes: [...shapes, buildText(editing.at, text, editing.fontSize, editing.stroke, newId, measurer, editing.font)], selected: newId }
   }
   if (isBlankText(text)) return { shapes: deleteShapes(shapes, new Set([id])), selected: null }
   const original = shapes.find((shape) => shape.id === id)
   if (original?.type !== 'text') return { shapes, selected: null }
   if (original.text === text) return { shapes, selected: id }
-  return { shapes: replaceShapes(shapes, [{ ...original, text, ...measureTextBox(text, original.fontSize, measurer) }]), selected: id }
+  return { shapes: replaceShapes(shapes, [{ ...original, text, ...measureTextBox(text, original.fontSize, measurer, original.font) }]), selected: id }
 }
 
 /**
@@ -451,12 +486,12 @@ function releasedSelection(
   marquee: MarqueeGesture,
   end: Point,
   shift: boolean,
-  canvas: CanvasExtent,
+  zoom: number | undefined,
 ): ReadonlySet<string> {
-  if (!marquee.dragged && !passesMarqueeThreshold(marquee.press, clampToCanvas(end, canvas))) {
+  if (!marquee.dragged && !passesMarqueeThreshold(marquee.press, end, zoom)) {
     return marquee.shift ? selectedIds : NO_SELECTION
   }
-  const inside = shapesInMarquee(shapes, marqueeRect(marquee.press, end, canvas))
+  const inside = shapesInMarquee(shapes, marqueeRect(marquee.press, end))
   if (!shift) return inside.length === 0 ? NO_SELECTION : new Set(inside)
   if (inside.every((id) => selectedIds.has(id))) return selectedIds
   return new Set([...selectedIds, ...inside])
@@ -472,10 +507,9 @@ function replaceShapes(shapes: Drawing, next: readonly Shape[]): Drawing {
   return shapes.map((shape) => byId.get(shape.id) ?? shape)
 }
 
-/** The arrowheads each line tool creates with. No other way sets them this round. */
-const LINE_TOOL_ARROWS: Readonly<Record<LineTool, Readonly<ArrowFlags>>> = {
-  line: NO_ARROWS,
-  arrow: { startArrow: false, endArrow: true },
+/** The heads a draw with `tool` makes: the Current arrowheads for Arrow, none for any other (R94). */
+function drawArrows(tool: DrawTool, arrowheads: Arrowheads): Readonly<ArrowFlags> {
+  return tool === 'arrow' ? withArrowheads(NO_ARROWS, arrowheads) : NO_ARROWS
 }
 
 function isLineTool(tool: DrawTool): tool is LineTool {
@@ -485,10 +519,10 @@ function isLineTool(tool: DrawTool): tool is LineTool {
 /** The shape the current draft would make, for painting the live preview. */
 export function draftPreview(draft: Draft | null): ShapePreview | null {
   if (!draft) return null
-  const { type, start, current } = draft
+  const { type, start, current, arrows } = draft
   if (isLineTool(type)) {
     const end = draftLineEnd(start, current, draft.shift)
-    return { type: 'line', x1: start.x, y1: start.y, x2: end.x, y2: end.y, ...LINE_TOOL_ARROWS[type] }
+    return { type: 'line', x1: start.x, y1: start.y, x2: end.x, y2: end.y, ...arrows }
   }
   return { type, box: draftBox(start, current, draft.shift) }
 }
@@ -498,11 +532,11 @@ export function draftPreview(draft: Draft | null): ShapePreview | null {
  * shape needs both sides, a line its length after any snap. Shift at release decides
  * a box and a line's snap.
  */
-function finishDraft({ type, start }: Draft, end: Point, shift: boolean, id: string, style: Readonly<Style>): Shape | null {
+function finishDraft({ type, start, arrows }: Draft, end: Point, shift: boolean, id: string, style: Readonly<Style>): Shape | null {
   const newId = () => id
   if (isLineTool(type)) {
     const lineEnd = draftLineEnd(start, end, shift)
-    return meetsMinimumLength(start, lineEnd) ? createLine(start, lineEnd, newId, style, LINE_TOOL_ARROWS[type]) : null
+    return meetsMinimumLength(start, lineEnd) ? createLine(start, lineEnd, newId, style, arrows) : null
   }
   const box = draftBox(start, end, shift)
   return meetsMinimum(box) ? createShape(type, box, newId, style) : null
@@ -547,6 +581,7 @@ function commitFirst(state: EditorState, action: EditorAction): EditorAction | n
   switch (action.type) {
     case 'chooseTool':
     case 'pickStyle':
+    case 'pickArrowheads':
       return commit(action)
     case 'undo':
     case 'redo':
@@ -567,9 +602,23 @@ const recordingReducer = withHistory(reduceEditor)
  * clicked button may never blur the overlay (Safari).
  */
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
+  // A re-measure is never recorded: it changes no shape the user made (R109).
+  if (action.type === 'remeasureFont') return reduceEditor(state, action)
   const commit = commitFirst(state, action)
   const from = commit ? recordingReducer(state, commit) : state
-  return recordingReducer(from, action)
+  const next = recordingReducer(from, action)
+  // Any other change to the shapes is the user's, an undo back to the re-measured ones included.
+  return next.remeasured && next.shapes !== state.shapes ? { ...next, remeasured: undefined } : next
+}
+
+/**
+ * Whether `state.shapes` is a change the host has not been told of, `reported` being the shapes it
+ * was last told of or opened on. A font re-measure's own change is not one (R109), but only when it
+ * started from `reported`: a user change reduced before it is still one, with the corrected boxes.
+ */
+export function unreportedChange(state: Pick<EditorState, 'shapes' | 'remeasured'>, reported: Drawing): boolean {
+  const { shapes, remeasured } = state
+  return shapes !== reported && !(remeasured?.to === shapes && remeasured.from === reported)
 }
 
 function reduceEditor(state: EditorState, action: EditorAction): EditorState {
@@ -602,7 +651,13 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       // Shift held before the press applies from the first preview frame.
       return {
         ...state,
-        draft: { type: state.tool, start: action.point, current: action.point, shift: action.shift },
+        draft: {
+          type: state.tool,
+          start: action.point,
+          current: action.point,
+          shift: action.shift,
+          arrows: drawArrows(state.tool, state.currentArrowheads),
+        },
       }
 
     case 'drawMove':
@@ -634,11 +689,11 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       // another shape still grabs; the grab neither moves nor reselects. Shift
       // is read during the drag, so a Shift-press grabs too.
       const owner = handleShape(state, state.shapes)
-      const handle = owner && handleAt(owner, action.point)
+      const handle = owner && handleAt(owner, action.point, action.zoom)
       if (owner && handle) {
         return { ...state, move: null, marquee: null, resize: { id: owner.id, handle, press: action.point, start: owner, current: owner } }
       }
-      const shape = topmostAt(state.shapes, action.point, action.measurer)
+      const shape = topmostAt(state.shapes, action.point, action.measurer, action.zoom)
       // A press is always a fresh gesture: any move whose release was lost is dropped, never
       // committed, which reverts it. Hit-testing reads the
       // committed `shapes`, so the stale move's painted position is not pressable.
@@ -667,23 +722,23 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       const { move, marquee, resize } = state
       if (resize) {
         // Shown live, never committed until release.
-        const current = reshape(resize.start, resize.handle, resize.press, action.point, action.canvas, action.shift ?? false)
+        const current = reshape(resize.start, resize.handle, resize.press, action.point, action.shift ?? false, action.zoom)
         return { ...state, resize: { ...resize, current } }
       }
       if (marquee) {
         // Only the rectangle follows the pointer; no live highlight.
-        const current = clampToCanvas(action.point, action.canvas)
-        const dragged = marquee.dragged || passesMarqueeThreshold(marquee.press, current)
+        const current = action.point
+        const dragged = marquee.dragged || passesMarqueeThreshold(marquee.press, current, action.zoom)
         return { ...state, marquee: { ...marquee, current, dragged } }
       }
       if (!move) return state
-      return { ...state, move: { ...move, current: moveShapes(move.start, move.press, action.point, action.canvas) } }
+      return { ...state, move: { ...move, current: moveShapes(move.start, move.press, action.point) } }
     }
 
     case 'moveEnd': {
       const { move, marquee, resize } = state
       if (resize) {
-        const done = reshape(resize.start, resize.handle, resize.press, action.point, action.canvas, action.shift)
+        const done = reshape(resize.start, resize.handle, resize.press, action.point, action.shift, action.zoom)
         // No change, or a line left too short to keep, saves nothing and is no step.
         const kept = done !== resize.start && (done.type !== 'line' || meetsMinimumLength({ x: done.x1, y: done.y1 }, { x: done.x2, y: done.y2 }))
         // The shape stays the Selection under Select.
@@ -691,11 +746,11 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       }
       if (marquee) {
         // `shapes` is never touched, so a Marquee never saves.
-        const selectedIds = releasedSelection(state, marquee, action.point, action.shift, action.canvas)
+        const selectedIds = releasedSelection(state, marquee, action.point, action.shift, action.zoom)
         return { ...state, selectedIds, marquee: null }
       }
       if (!move) return state
-      const moved = moveShapes(move.start, move.press, action.point, action.canvas)
+      const moved = moveShapes(move.start, move.press, action.point)
       // A move that ends where it started is no change: `shapes` keeps its identity, so no save.
       // moveShapes returns `start` itself then.
       if (moved === move.start) return { ...state, move: null }
@@ -728,7 +783,7 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
     case 'textPress': {
       // One edit at a time: a press while editing commits instead, never reaches here.
       if (state.tool !== 'text' || editOpen(state)) return state
-      const hit = textHitAt(state.shapes, action.point, action.measurer)
+      const hit = textHitAt(state.shapes, action.point, action.measurer, action.zoom)
       return { ...state, editing: hit ? editOf(hit) : { id: null, at: action.point, text: '', ...newTextStyle(state.currentStyle) } }
     }
 
@@ -738,7 +793,7 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       if (state.tool !== 'select' || editOpen(state) || gestureInProgress(state)) return state
       // A double-click on a handle is on its shape, whatever lies under it.
       const owner = handleShape(state, state.shapes)
-      const hit = owner && handleAt(owner, action.point) ? owner : topmostAt(state.shapes, action.point, action.measurer)
+      const hit = owner && handleAt(owner, action.point, action.zoom) ? owner : topmostAt(state.shapes, action.point, action.measurer, action.zoom)
       // A rectangle, ellipse or line, hit near its stroke or in its label box.
       return hit ? openEditorOn(state, hit) : state
     }
@@ -788,10 +843,17 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       return { ...state, shapes, currentStyle: { ...state.currentStyle, ...action.style } }
     }
 
+    case 'pickArrowheads': {
+      // As pickStyle: an open edit was committed first, and mid-gesture the pick only becomes
+      // the Current arrowheads; a draft keeps the heads it started with (R95).
+      const shapes = gestureInProgress(state) ? state.shapes : rearrow(state.shapes, state.selectedIds, action.arrowheads)
+      return { ...state, shapes, currentArrowheads: action.arrowheads }
+    }
+
     case 'paste': {
       if (gestureInProgress(state) || editOpen(state)) return state
       if (action.shapes.length === 0 || action.shapes.length !== action.ids.length) return state
-      const pasted = placeCopies(action.shapes, action.ids, action.count * PASTE_STEP, action.canvas)
+      const pasted = placeCopies(action.shapes, action.ids, action.count * PASTE_STEP)
       // One new list for the whole group: one save and one undo step.
       return { ...state, tool: 'select', shapes: [...state.shapes, ...pasted], selectedIds: new Set(action.ids) }
     }
@@ -800,9 +862,46 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       if (gestureInProgress(state) || editOpen(state)) return state
       const selected = copiedShapes(state.shapes, state.selectedIds)
       if (selected.length === 0 || selected.length !== action.ids.length) return state
-      const copies = placeCopies(selected, action.ids, PASTE_STEP, action.canvas)
+      const copies = placeCopies(selected, action.ids, PASTE_STEP)
       // One new list for the whole group: one save and one undo step.
       return { ...state, tool: 'select', shapes: [...state.shapes, ...copies], selectedIds: new Set(action.ids) }
     }
+
+    case 'remeasureFont':
+      return remeasureFont(state, action.font, action.measurer)
   }
+}
+
+/**
+ * `state` with every text in `font` measured again: in `shapes`, in the History and in a move under
+ * way, so no Drawing the editor shows, lands on or commits keeps a box measured in the fallback.
+ * A text that already measures right, or a face no text has, changes nothing.
+ */
+function remeasureFont(state: EditorState, font: Font, measurer: TextMeasurer): EditorState {
+  // One result per shape object, so a shape shared between Drawings stays shared, as `touchedIds` needs.
+  const done = new Map<Shape, Shape>()
+  const remeasure = (shape: Shape): Shape => {
+    if (shape.type !== 'text' || fontOf(shape) !== font) return shape
+    let next = done.get(shape)
+    if (!next) {
+      const box = measureTextBox(shape.text, shape.fontSize, measurer, font)
+      next = box.width === shape.width && box.height === shape.height ? shape : { ...shape, ...box }
+      done.set(shape, next)
+    }
+    return next
+  }
+  // The same list when nothing in it changed.
+  const all = <D extends readonly Shape[]>(drawing: D): D => {
+    const next = drawing.map(remeasure)
+    return next.some((shape, i) => shape !== drawing[i]) ? (next as readonly Shape[] as D) : drawing
+  }
+  const shapes = all(state.shapes)
+  const history = { past: state.history.past.map(all), future: state.history.future.map(all) }
+  const move = state.move && { ...state.move, start: all(state.move.start), current: all(state.move.current) }
+  if ([...done].every(([before, after]) => before === after)) return state
+  // Only the History or a move changed: the shapes, and whatever marks them, stay as they were.
+  if (shapes === state.shapes) return { ...state, history, move }
+  // Re-measures back to back are one change, from the shapes the first one found.
+  const from = state.remeasured?.to === state.shapes ? state.remeasured.from : state.shapes
+  return { ...state, shapes, history, move, remeasured: { from, to: shapes } }
 }

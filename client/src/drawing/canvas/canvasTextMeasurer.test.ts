@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { textFont } from '../model/text'
+import { PLAIN_FAMILIES, textFont } from '../model/text'
 import { canvasTextMeasurer, type MeasuringContext } from './canvasTextMeasurer'
 
 describe('canvasTextMeasurer', () => {
@@ -18,9 +18,24 @@ describe('canvasTextMeasurer', () => {
     const ctx = fakeContext()
     const measurer = canvasTextMeasurer(() => ctx)
 
-    expect(measurer.lineWidth('abc', 20)).toBe(60)
-    expect(ctx.font).toBe(textFont(20))
-    expect(measurer.lineWidth('abc', 36)).toBe(108)
+    expect(measurer.lineWidth('abc', 20, 'plain')).toBe(60)
+    expect(ctx.font).toBe(textFont(20, 'plain', PLAIN_FAMILIES))
+    expect(measurer.lineWidth('abc', 36, 'plain')).toBe(108)
+  })
+
+  it('should measure in the face\'s font string, with the families it reads once, on first use', () => {
+    const ctx = fakeContext()
+    const families = { ...PLAIN_FAMILIES, hand: "'Caveat', cursive" }
+    const read = vi.fn(() => families)
+    const measurer = canvasTextMeasurer(() => ctx, read)
+    expect(read).not.toHaveBeenCalled()
+
+    measurer.lineWidth('abc', 20, 'hand')
+    expect(ctx.font).toBe(textFont(20, 'hand', families))
+    measurer.lineWidth('abc', 20, 'plain')
+
+    expect(ctx.font).toBe(textFont(20, 'plain', families))
+    expect(read).toHaveBeenCalledTimes(1)
   })
 
   it('should create its context once, on first use', () => {
@@ -28,8 +43,8 @@ describe('canvasTextMeasurer', () => {
     const measurer = canvasTextMeasurer(create)
     expect(create).not.toHaveBeenCalled()
 
-    measurer.lineWidth('a', 16)
-    measurer.lineWidth('b', 16)
+    measurer.lineWidth('a', 16, 'plain')
+    measurer.lineWidth('b', 16, 'plain')
 
     expect(create).toHaveBeenCalledTimes(1)
   })
@@ -37,7 +52,7 @@ describe('canvasTextMeasurer', () => {
   it('should fall back to an estimate when no 2D context is available', () => {
     const measurer = canvasTextMeasurer(() => null)
 
-    expect(measurer.lineWidth('abcd', 20)).toBeGreaterThan(0)
-    expect(measurer.lineWidth('', 20)).toBe(0)
+    expect(measurer.lineWidth('abcd', 20, 'hand')).toBeGreaterThan(0)
+    expect(measurer.lineWidth('', 20, 'hand')).toBe(0)
   })
 })

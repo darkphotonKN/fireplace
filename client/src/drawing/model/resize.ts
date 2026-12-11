@@ -1,17 +1,19 @@
-import { clampToCanvas, MIN_SHAPE_SIZE, snapLineEnd, type CanvasExtent, type Point } from './geometry'
+import { isZeroLength } from './bounds'
+import { curveMiddle, lineNormal } from './curve'
+import { MIN_SHAPE_SIZE, snapLineEnd, type Point } from './geometry'
 import { selectionBox } from './selection'
 import type { BoxShape, LineShape, Shape } from './shape'
 
 /**
- * Resizing a box and dragging a line's ends by their handles. Pure: the editor holds
+ * Resizing a box, dragging a line's ends and bending a line by their handles. Pure: the editor holds
  * the gesture, the painter paints `shapeHandles`, and both read the same handle places.
  */
 
 /** A box's handles: its corners and side midpoints, by compass point. */
 export type BoxHandle = 'n' | 'e' | 's' | 'w' | 'nw' | 'ne' | 'se' | 'sw'
 
-/** A line's handles, one on each endpoint. */
-export type LineHandle = 'start' | 'end'
+/** A line's handles: one on each endpoint, and the bend handle at its curve's middle. */
+export type LineHandle = 'start' | 'end' | 'bend'
 
 export type Handle = BoxHandle | LineHandle
 
@@ -22,11 +24,17 @@ export interface HandlePoint {
   y: number
 }
 
-/** A handle's painted side, in CSS px. A tunable. */
+/** A handle's painted side, in screen px at every zoom (FS-KP5R3 R85). A tunable. */
 export const HANDLE_SIZE = 8
 
-/** How far from a handle's centre, on each axis, a press still grabs it, in CSS px. A tunable. */
+/** How far from a handle's centre, on each axis, a press still grabs it, in screen px. A tunable. */
 export const HANDLE_HIT = 6
+
+/**
+ * How near straight, in screen px, a bend drag snaps straight and drops the bend (FS-KP5R3 R100).
+ * A tunable.
+ */
+export const BEND_SNAP = 6
 
 /**
  * Where each box handle sits, as a fraction of the highlight box (0 = left/top, 1 = right/bottom),
@@ -45,27 +53,33 @@ const BOX_HANDLES: readonly { handle: BoxHandle; fx: number; fy: number }[] = [
 
 /**
  * The handles `shape` shows when it is the lone Selection: a box's eight on its selection
- * highlight box, a line's two on its endpoints (start, then end, so the end wins where they meet),
- * a text's none.
+ * highlight box; a line's bend handle on its curve's middle, unless it has zero length (R99), then
+ * one on each endpoint (bend, start, end, so an end wins where they overlap on a short line, and
+ * the end where both ends meet); a text's none.
  */
 export function shapeHandles(shape: Shape): HandlePoint[] {
   if (shape.type === 'text') return []
   if (shape.type === 'line') {
-    return [
+    const ends: HandlePoint[] = [
       { handle: 'start', x: shape.x1, y: shape.y1 },
       { handle: 'end', x: shape.x2, y: shape.y2 },
     ]
+    return isZeroLength(shape) ? ends : [{ handle: 'bend', ...curveMiddle(shape) }, ...ends]
   }
   const { x, y, width, height } = selectionBox(shape)
   return BOX_HANDLES.map(({ handle, fx, fy }) => ({ handle, x: x + fx * width, y: y + fy * height }))
 }
 
-/** The handle of `shape` a press at `point` grabs, the later-listed winning an overlap, or null. */
-export function handleAt(shape: Shape, point: Point): Handle | null {
+/**
+ * The handle of `shape` a press at `point` grabs, within HANDLE_HIT screen px at `zoom`, the
+ * later-listed winning an overlap, or null.
+ */
+export function handleAt(shape: Shape, point: Point, zoom = 1): Handle | null {
   const handles = shapeHandles(shape)
+  const reach = HANDLE_HIT / zoom
   for (let i = handles.length - 1; i >= 0; i--) {
     const { handle, x, y } = handles[i]
-    if (Math.abs(point.x - x) <= HANDLE_HIT && Math.abs(point.y - y) <= HANDLE_HIT) return handle
+    if (Math.abs(point.x - x) <= reach && Math.abs(point.y - y) <= reach) return handle
   }
   return null
 }
@@ -91,21 +105,39 @@ export function handleCursor(handle: Handle): string {
 }
 
 /**
- * `start` reshaped by dragging `handle`, grabbed at `press`, to `pointer` (clamped to `canvas`):
- * the part the handle controls moves by the pointer's displacement, so the grab never jumps,
- * and the rest stays. `shift` squares a box corner or snaps a line end to 45°.
- * Only geometry changes; with nothing changed the result is `start` itself.
+ * `start` reshaped by dragging `handle`, grabbed at `press`, to `pointer`, however far (FS-KP5R3
+ * R77): the part the handle controls moves by the pointer's displacement, so the grab never jumps,
+ * and the rest stays. `shift` squares a box corner or snaps a line end to 45°; a bend ignores it.
+ * `zoom` is the view's, for the bend's snap in screen px. Only geometry changes; with nothing
+ * changed the result is `start` itself.
  */
-export function reshape(start: Shape, handle: Handle, press: Point, pointer: Point, canvas: CanvasExtent, shift: boolean): Shape {
-  const to = clampToCanvas(pointer, canvas)
-  const dx = to.x - press.x
-  const dy = to.y - press.y
-  if (start.type === 'line') return dragEnd(start, handle as LineHandle, dx, dy, shift)
+export function reshape(start: Shape, handle: Handle, press: Point, pointer: Point, shift: boolean, zoom = 1): Shape {
+  const dx = pointer.x - press.x
+  const dy = pointer.y - press.y
+  if (start.type === 'line' && handle === 'bend') return bendBy(start, dx, dy, zoom)
+  if (start.type === 'line') return dragEnd(start, handle as 'start' | 'end', dx, dy, shift)
   if (start.type === 'text') return start
   return resizeBox(start, handle as BoxHandle, dx, dy, shift)
 }
 
-function dragEnd(line: LineShape, handle: LineHandle, dx: number, dy: number, shift: boolean): LineShape {
+/**
+ * The line bent by the pointer's displacement across it (R100): one number holds only the part
+ * along the normal, so movement along the line is ignored. Within BEND_SNAP screen px of straight
+ * it is straight and stores no bend. A zero-length line has no normal and stays as it is.
+ */
+function bendBy(line: LineShape, dx: number, dy: number, zoom: number): LineShape {
+  const n = lineNormal(line)
+  if (!n || (dx === 0 && dy === 0)) return line
+  const raw = (line.bend ?? 0) + dx * n.x + dy * n.y
+  const bend = Math.abs(raw) * zoom <= BEND_SNAP ? 0 : raw
+  if (bend === (line.bend ?? 0)) return line
+  if (bend !== 0) return { ...line, bend }
+  const straight = { ...line }
+  delete straight.bend
+  return straight
+}
+
+function dragEnd(line: LineShape, handle: 'start' | 'end', dx: number, dy: number, shift: boolean): LineShape {
   const fixed = handle === 'end' ? { x: line.x1, y: line.y1 } : { x: line.x2, y: line.y2 }
   const moved = handle === 'end' ? { x: line.x2 + dx, y: line.y2 + dy } : { x: line.x1 + dx, y: line.y1 + dy }
   const end = shift ? snapLineEnd(fixed, moved) : moved

@@ -4,7 +4,11 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Foc
 import { CanvasSurface, type CanvasAction } from './canvas/CanvasSurface'
 import { canvasTextMeasurer } from './canvas/canvasTextMeasurer'
 import { useFireLook } from './canvas/fireLook'
-import { paintPaper, paintScene } from './canvas/paint'
+import { useFontFamilies } from './canvas/fonts'
+import { applyView, paintGrid, paintGround, paintScene } from './canvas/paint'
+import type { Size } from './canvas/canvasSize'
+import { useFitView } from './canvas/useFitView'
+import { START_VIEW, visibleArea, type View } from './canvas/view'
 import { inMemoryClipboard } from './clipboard/inMemoryClipboard'
 import {
   draftPreview,
@@ -14,6 +18,7 @@ import {
   initialEditorState,
   marqueeBox,
   sceneShapes,
+  unreportedChange,
   type Tool,
 } from './editor/editorState'
 import { canRedo, canUndo } from './editor/history'
@@ -22,18 +27,22 @@ import { useDeleteKey } from './input/useDeleteKey'
 import { useEnterKey } from './input/useEnterKey'
 import { useEscapeKey } from './input/useEscapeKey'
 import { useSelectAllKey } from './input/useSelectAllKey'
+import { useSpaceKey } from './input/useSpaceKey'
+import { useToolKeys } from './input/useToolKeys'
 import { useUndoRedoKey } from './input/useUndoRedoKey'
-import type { CanvasExtent, Point } from './model/geometry'
+import type { Point } from './model/geometry'
 import { boxLabelEditorLayout, lineLabelEditorLayout } from './model/label'
 import { handleAt, handleCursor, shapeHandles } from './model/resize'
-import { selectionStyle, selectsOnlyLabelled } from './model/restyle'
+import { selectionArrowheads, selectionStyle, selectsOnlyLabelled } from './model/restyle'
 import { selectionBoxes } from './model/selection'
 import type { Drawing } from './model/shape'
-import type { Style } from './model/style'
+import type { Arrowheads, Style } from './model/style'
+import { fontOf, type Font } from './model/text'
 import { LabelEditor } from './ui/LabelEditor'
 import { StylePanel } from './ui/StylePanel'
 import { TextEditor } from './ui/TextEditor'
 import { Toolbar } from './ui/Toolbar'
+import { ZoomControl } from './ui/ZoomControl'
 
 export interface DrawingEditorProps {
   /** The shapes the editor opens on, with the Select tool and an empty History. Read once, at mount. */
@@ -62,19 +71,27 @@ export function DrawingEditor({ initial, onChange, readOnly = false }: DrawingEd
   return readOnly ? <DrawingViewer drawing={initial} /> : <Editor initial={initial} onChange={onChange} />
 }
 
-/** The drawing, to look at only: the canvas painted with the shapes and nothing else. */
+/**
+ * The drawing, to look at only: the canvas painted with the shapes and nothing else, fitted as the
+ * editor opens (R88). No view input, so a wheel over it scrolls the page.
+ */
 function DrawingViewer({ drawing }: { drawing: Drawing }) {
   const look = useFireLook()
+  const [view, setView] = useState<View>(START_VIEW)
+  const { onResize } = useFitView(drawing, measurer, setView)
+  const families = useFontFamilies()
   const paint = useCallback(
-    (ctx: CanvasRenderingContext2D, extent: CanvasExtent) => {
-      paintPaper(ctx, extent, look)
-      paintScene(ctx, { shapes: drawing, preview: null, selection: [], marquee: null, measurer, look })
+    (ctx: CanvasRenderingContext2D, extent: Size) => {
+      paintGround(ctx, extent, look)
+      applyView(ctx, view)
+      paintGrid(ctx, visibleArea(view, extent), view.zoom, look.grid)
+      paintScene(ctx, { shapes: drawing, preview: null, selection: [], marquee: null, measurer, families, look })
     },
-    [drawing, look],
+    [drawing, look, view, families],
   )
   return (
     <div className="relative h-full w-full overflow-hidden">
-      <CanvasSurface paint={paint} />
+      <CanvasSurface paint={paint} view={view} onResize={onResize} />
     </div>
   )
 }
@@ -82,18 +99,29 @@ function DrawingViewer({ drawing }: { drawing: Drawing }) {
 function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onChange'>) {
   // Tool and Selection always start fresh.
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditorState)
-  const { tool, shapes, draft, selectedIds, move, marquee, resize, editing, labelEdit, currentStyle } = state
+  const { tool, shapes, draft, selectedIds, move, marquee, resize, editing, labelEdit, currentStyle, currentArrowheads, remeasured } = state
   const look = useFireLook()
+  // Each face's family, as the measurer resolves it, so text paints in the face it was measured in.
+  // A face arriving repaints, and its texts are measured again in it (R109).
+  const remeasure = useCallback((font: Font) => dispatch({ type: 'remeasureFont', font, measurer }), [])
+  const families = useFontFamilies(remeasure)
   const rootRef = useRef<HTMLDivElement>(null)
+  // What the canvas shows (R78): editor state of its own, never the drawing's, so a pan or zoom is
+  // never a change, an undo step or a save (R90). Fitted to the shapes once the canvas has a size
+  // (R83); `fit` and `zoomTo` are the zoom control's (R82).
+  const [view, setView] = useState<View>(START_VIEW)
+  const { onResize, fit, zoomTo } = useFitView(shapes, measurer, setView)
 
   // Every committed change, compared by identity: the reducer keeps the same array until one is
-  // committed. The shapes it opened on are not a change.
+  // committed. The shapes it opened on are not a change, nor is a font re-measure of shapes already
+  // reported: its boxes go out with the next change (R109). `reported` moves only with a report, so
+  // a re-measure left unreported still starts from it, however many renders its faces arrive over.
   const reported = useRef(shapes)
   useEffect(() => {
-    if (shapes === reported.current) return
+    if (!unreportedChange({ shapes, remeasured }, reported.current)) return
     reported.current = shapes
     onChange(shapes)
-  }, [shapes, onChange])
+  }, [shapes, remeasured, onChange])
 
   // The keys are the editor's only while focus is inside it (R3): on the canvas, a toolbar or panel
   // button, or the text or Label editor (whose own keys the hooks leave alone). Focus on a page
@@ -104,20 +132,15 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
   }, [])
 
-  // The canvas's size now, which a paste or duplicate is kept inside.
-  const extent = useRef<CanvasExtent>({ width: 0, height: 0 })
-  const onResize = useCallback((next: CanvasExtent) => {
-    extent.current = next
-  }, [])
-  const canvasExtent = useCallback(() => extent.current, [])
-
   useDeleteKey(state, dispatch, focused)
   useEscapeKey(state, dispatch, focused)
   useSelectAllKey(state, dispatch, focused)
   // Enter edits the one selected shape, as a double-click on it would.
   useEnterKey(state, dispatch, focused)
   useUndoRedoKey(state, dispatch, focused)
-  useClipboardKeys(state, dispatch, clipboard, canvasExtent, focused)
+  useClipboardKeys(state, dispatch, clipboard, focused)
+  // Space held makes a primary drag on the canvas pan the view (R80, R81).
+  const panKeyHeld = useSpaceKey(state, focused)
 
   // A text or Label edit that closes with focus nowhere (its textarea gone, as at Enter or Escape)
   // hands focus back to the canvas, so the keys go on working. One closed by focus moving
@@ -134,13 +157,17 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
 
   // Stable while the scene is unchanged, so the canvas repaints only when it must.
   const paint = useCallback(
-    (ctx: CanvasRenderingContext2D, size: CanvasExtent) => {
+    (ctx: CanvasRenderingContext2D, size: Size) => {
       // An in-progress move is painted in place but not committed. A text under edit is left out;
       // a shape under a Label edit paints without its Label, which the Label editor shows.
       const visible = sceneShapes({ shapes, move, resize, editing, labelEdit })
       const shape = draftPreview(draft)
       const owner = handleShape({ tool, selectedIds, editing, labelEdit }, visible)
-      paintPaper(ctx, size, look)
+      // The paper and glow in screen space, fixed to the canvas; then, through the view, the grid
+      // and the scene in drawing space (R78, R87).
+      paintGround(ctx, size, look)
+      applyView(ctx, view)
+      paintGrid(ctx, visibleArea(view, size), view.zoom, look.grid)
       paintScene(ctx, {
         shapes: visible,
         // In the style the shape will be made with, so a pick mid-draw shows at once.
@@ -149,20 +176,22 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
         handles: owner ? shapeHandles(owner) : undefined,
         marquee: marqueeBox(marquee),
         measurer,
+        families,
         labelEdit,
         look,
+        zoom: view.zoom,
       })
     },
-    [tool, shapes, move, resize, editing, labelEdit, draft, selectedIds, marquee, currentStyle, look],
+    [tool, shapes, move, resize, editing, labelEdit, draft, selectedIds, marquee, currentStyle, look, view, families],
   )
   // Over a handle of the lone selected shape, the pointer shows that handle's resize cursor.
   const cursorAt = useCallback(
     (point: Point) => {
       const owner = handleShape({ tool, selectedIds, editing, labelEdit }, shapes)
-      const handle = owner && handleAt(owner, point)
+      const handle = owner && handleAt(owner, point, view.zoom)
       return handle ? handleCursor(handle) : null
     },
-    [tool, selectedIds, editing, labelEdit, shapes],
+    [tool, selectedIds, editing, labelEdit, shapes, view.zoom],
   )
   // A toolbar choice, a style pick, an undo or a redo commits any open edit first, for browsers
   // whose click never blurs the overlay. The id is minted only when an edit is open.
@@ -171,8 +200,14 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
     (next: Tool) => dispatch({ type: 'chooseTool', tool: next, id: commitId(), measurer }),
     [commitId],
   )
+  // Keys 1–6 choose a tool exactly as its toolbar button does (R117).
+  useToolKeys(state, chooseTool, focused)
   const pickStyle = useCallback(
     (style: Partial<Style>) => dispatch({ type: 'pickStyle', style, id: commitId(), measurer }),
+    [commitId],
+  )
+  const pickArrowheads = useCallback(
+    (arrowheads: Arrowheads) => dispatch({ type: 'pickArrowheads', arrowheads, id: commitId(), measurer }),
     [commitId],
   )
   const undo = useCallback(
@@ -185,17 +220,36 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
   )
   // The Selection's values, or the Current style with nothing selected.
   const panelStyle = useMemo(() => selectionStyle(shapes, selectedIds) ?? currentStyle, [shapes, selectedIds, currentStyle])
+  // The selected lines' heads, hidden for a Selection without a line, or the Current arrowheads (R92).
+  // Undefined (hidden) is not null, so no `??` here.
+  const panelArrowheads = useMemo(() => {
+    const shown = selectionArrowheads(shapes, selectedIds)
+    return shown === null ? currentArrowheads : shown
+  }, [shapes, selectedIds, currentArrowheads])
   // The drawing changes only at a commit, never while typing.
   const commitText = useCallback(() => dispatch({ type: 'commitText', id: crypto.randomUUID(), measurer }), [])
   const editText = useCallback((text: string) => dispatch({ type: 'editText', text }), [])
   const editLabel = useCallback((text: string) => dispatch({ type: 'editLabel', text }), [])
   const commitLabel = useCallback(() => dispatch({ type: 'commitLabel' }), [])
   const cancelLabel = useCallback(() => dispatch({ type: 'cancelLabel' }), [])
-  // A press hits a line's label box as laid out with the painter's measurer.
+  // A press hits a line's label box as laid out with the painter's measurer; a press, move or
+  // release reads its screen-size tolerances at the view's zoom (R85).
+  const { zoom } = view
   const canvasDispatch = useCallback(
-    (action: CanvasAction) =>
-      dispatch(action.type === 'pressAt' || action.type === 'textPress' || action.type === 'doubleClickAt' ? { ...action, measurer } : action),
-    [],
+    (action: CanvasAction) => {
+      switch (action.type) {
+        case 'pressAt':
+        case 'textPress':
+        case 'doubleClickAt':
+          return dispatch({ ...action, measurer, zoom })
+        case 'moveUpdate':
+        case 'moveEnd':
+          return dispatch({ ...action, zoom })
+        default:
+          return dispatch(action)
+      }
+    },
+    [zoom],
   )
   const labelled = labelEdit && shapes.find((shape) => shape.id === labelEdit.id)
   // Where the Label editor sits and how it wraps, as the finished Label will paint: fitted in a box,
@@ -208,6 +262,7 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
             labelled.type === 'line'
               ? lineLabelEditorLayout(labelEdit.text, labelled, measurer)
               : boxLabelEditorLayout(labelEdit.text, labelled, measurer),
+          font: fontOf(labelled),
           stroke: labelled.stroke,
           // A line has no fill: its Label reads against the paper.
           fill: labelled.type === 'line' ? null : labelled.fill,
@@ -217,7 +272,10 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
     <div ref={rootRef} className="relative h-full w-full overflow-hidden" onFocus={onFocus} onBlur={onBlur}>
       <CanvasSurface
         paint={paint}
+        view={view}
+        onViewChange={setView}
         onResize={onResize}
+        panKeyHeld={panKeyHeld}
         focusable
         tool={tool}
         dispatch={canvasDispatch}
@@ -234,12 +292,14 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
           backdrop={look}
           onChange={editText}
           onCommit={commitText}
+          view={view}
         />
       )}
       {labelEdit && labelLayout && (
         <LabelEditor
           key={labelEdit.id}
           layout={labelLayout.layout}
+          font={labelLayout.font}
           text={labelEdit.text}
           stroke={labelLayout.stroke}
           fill={labelLayout.fill}
@@ -247,6 +307,7 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
           onChange={editLabel}
           onCommit={commitLabel}
           onCancel={cancelLabel}
+          view={view}
         />
       )}
       {/* The toolbar centred along the top, the style panel down the left edge below it, as sketch
@@ -266,7 +327,13 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
           style={panelStyle}
           onPick={pickStyle}
           sizeCaption={selectsOnlyLabelled(shapes, selectedIds) ? 'Label size' : 'Text size'}
+          arrowheads={panelArrowheads}
+          onPickArrowheads={pickArrowheads}
         />
+      </div>
+      {/* The zoom control in the top-right corner, opposite the style panel (R82). */}
+      <div className="absolute right-2 top-16">
+        <ZoomControl zoom={view.zoom} onZoom={zoomTo} onFit={fit} />
       </div>
     </div>
   )

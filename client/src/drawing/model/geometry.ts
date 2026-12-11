@@ -1,4 +1,4 @@
-/** Pure geometry in CSS pixels relative to the canvas's top-left. */
+/** Pure geometry in drawing space: CSS px at 100%, any finite number, with no edges (FS-KP5R3 R77). */
 
 export interface Point {
   x: number
@@ -9,12 +9,6 @@ export interface Point {
 export interface Box {
   x: number
   y: number
-  width: number
-  height: number
-}
-
-/** The canvas extent, in CSS px, that a move or Marquee clamps the pointer to. */
-export interface CanvasExtent {
   width: number
   height: number
 }
@@ -91,11 +85,3 @@ export function meetsMinimum(box: Box): boolean {
   return box.width >= MIN_SHAPE_SIZE && box.height >= MIN_SHAPE_SIZE
 }
 
-/** `point` clamped to `[0, width] × [0, height]`, as a move or Marquee pointer is. */
-export function clampToCanvas(point: Point, canvas: CanvasExtent): Point {
-  return { x: clamp(point.x, 0, canvas.width), y: clamp(point.y, 0, canvas.height) }
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
-}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MIXED, restyle, selectionStyle, selectsOnlyLabelled } from './restyle'
+import { MIXED, rearrow, restyle, selectionArrowheads, selectionStyle, selectsOnlyLabelled } from './restyle'
 import type { BoxShape, Drawing, LineShape, TextShape } from './shape'
 import { DEFAULT_STYLE } from './style'
 import { buildText, TEXT_SIZES } from './text'
@@ -27,8 +27,8 @@ describe('restyle font size', () => {
     restyle([words], new Set(['w']), { fontSize: TEXT_SIZES.S }, spy)
 
     expect(spy.lineWidth.mock.calls).toEqual([
-      ['hi', 16],
-      ['abc', 16],
+      ['hi', 16, 'plain'],
+      ['abc', 16, 'plain'],
     ])
   })
 
@@ -131,7 +131,7 @@ describe('selectionStyle', () => {
   const styled: BoxShape = { ...rect, stroke: '#e03131', fill: '#2f9e44', strokeWidth: 4 }
 
   it("should show a lone selected rectangle's own values, its font size included", () => {
-    expect(selectionStyle([ellipse, styled], new Set(['r']))).toEqual({ stroke: '#e03131', fill: '#2f9e44', strokeWidth: 4, fontSize: 24 })
+    expect(selectionStyle([ellipse, styled], new Set(['r']))).toEqual({ stroke: '#e03131', fill: '#2f9e44', strokeWidth: 4, fontSize: 24, font: 'plain' })
   })
 
   it('should show an off-palette value as stored, so the panel finds no matching choice', () => {
@@ -140,6 +140,7 @@ describe('selectionStyle', () => {
       fill: null,
       strokeWidth: 3,
       fontSize: 20,
+      font: 'plain',
     })
   })
 
@@ -149,8 +150,8 @@ describe('selectionStyle', () => {
   })
 
   it('should leave out the properties no selected shape has', () => {
-    expect(selectionStyle([line], new Set(['l']))).toEqual({ stroke: '#1e1e1e', strokeWidth: 2, fontSize: 24 })
-    expect(selectionStyle([text], new Set(['t']))).toEqual({ stroke: '#e03131', fontSize: 24 })
+    expect(selectionStyle([line], new Set(['l']))).toEqual({ stroke: '#1e1e1e', strokeWidth: 2, fontSize: 24, font: 'plain' })
+    expect(selectionStyle([text], new Set(['t']))).toEqual({ stroke: '#e03131', fontSize: 24, font: 'plain' })
   })
 
   it('should show a text fontSize as stored and MIXED when selected texts differ', () => {
@@ -158,7 +159,7 @@ describe('selectionStyle', () => {
 
     expect(selectionStyle([{ ...text, fontSize: 20 }], new Set(['t']))?.fontSize).toBe(20)
     expect(selectionStyle([text, big], new Set(['t', 'b']))?.fontSize).toBe(MIXED)
-    expect(selectionStyle([rect, text], new Set(['r', 't']))).toEqual({ stroke: MIXED, fill: null, strokeWidth: 2, fontSize: 24 })
+    expect(selectionStyle([rect, text], new Set(['r', 't']))).toEqual({ stroke: MIXED, fill: null, strokeWidth: 2, fontSize: 24, font: 'plain' })
   })
 
   it('should mark the font size MIXED across a box, a line and a text with differing sizes', () => {
@@ -169,13 +170,52 @@ describe('selectionStyle', () => {
   })
 
   it('should mark a property MIXED when the selected shapes that have it differ', () => {
-    expect(selectionStyle([styled, line], new Set(['r', 'l']))).toEqual({ stroke: MIXED, fill: '#2f9e44', strokeWidth: MIXED, fontSize: 24 })
+    expect(selectionStyle([styled, line], new Set(['r', 'l']))).toEqual({ stroke: MIXED, fill: '#2f9e44', strokeWidth: MIXED, fontSize: 24, font: 'plain' })
   })
 
   it('should treat colours differing only in case as shared', () => {
     const upper: BoxShape = { ...styled, id: 'u', stroke: '#E03131' }
 
     expect(selectionStyle([styled, upper], new Set(['r', 'u']))?.stroke).toBe('#e03131')
+  })
+})
+
+describe('restyle font (FS-KP5R3 R104, R106, R108)', () => {
+  it('should set the face of a text, a box and a line, re-measuring only the text, in one list', () => {
+    const next = restyle([rect, line, words], new Set(['r', 'l', 'w']), { font: 'hand' }, measurer)
+
+    expect(next).toEqual([
+      { ...rect, font: 'hand' },
+      { ...line, font: 'hand' },
+      // 'abc' at 24 px in Hand with the fake measurer: 3 × 24 × 0.4.
+      { ...words, font: 'hand', width: 3 * 24 * 0.4 },
+    ])
+  })
+
+  it('should store Plain as no font key, re-measuring a text back in Plain', () => {
+    const hand = restyle([rect, words], new Set(['r', 'w']), { font: 'hand' }, measurer)
+
+    const next = restyle(hand, new Set(['r', 'w']), { font: 'plain' }, measurer)
+
+    expect(next).toEqual([rect, words])
+    expect(next[0]).not.toHaveProperty('font')
+  })
+
+  it('should return the same list when every selected shape already has the face, Plain included', () => {
+    const shapes = [rect, words]
+
+    expect(restyle(shapes, new Set(['r', 'w']), { font: 'plain' }, measurer)).toBe(shapes)
+  })
+})
+
+describe('selectionStyle font', () => {
+  it('should show each shape\'s face, Plain where it stores none, and MIXED when they differ', () => {
+    const hand: BoxShape = { ...rect, font: 'hand' }
+
+    expect(selectionStyle([hand], new Set(['r']))?.font).toBe('hand')
+    expect(selectionStyle([words], new Set(['w']))?.font).toBe('plain')
+    expect(selectionStyle([hand, words], new Set(['r', 'w']))?.font).toBe(MIXED)
+    expect(selectionStyle([{ ...line, font: 'hand' }, hand], new Set(['l', 'r']))?.font).toBe('hand')
   })
 })
 
@@ -191,5 +231,74 @@ describe('selectsOnlyLabelled', () => {
     ['a box and a stale id', ['r', 'gone'], true],
   ])('should read %s as %s', (_, ids, want) => {
     expect(selectsOnlyLabelled(shapes, new Set(ids))).toBe(want)
+  })
+})
+
+describe('rearrow', () => {
+  const headless = { ...line, id: 'n' }
+  const endOnly: LineShape = { ...line, id: 'e1', endArrow: true }
+  const startOnly: LineShape = { ...line, id: 's1', startArrow: true }
+  const both: LineShape = { ...line, id: 'b2', startArrow: true, endArrow: true }
+
+  it.each<[string, LineShape, Parameters<typeof rearrow>[2], Pick<LineShape, 'startArrow' | 'endArrow'>]>([
+    ['None clears both heads', both, 'none', { startArrow: false, endArrow: false }],
+    ['Both sets both heads', headless, 'both', { startArrow: true, endArrow: true }],
+    ['Both gives a start-only line its end head', startOnly, 'both', { startArrow: true, endArrow: true }],
+    ['One end gives a headless line an end head', headless, 'one', { startArrow: false, endArrow: true }],
+    ['One end takes the start head off a two-headed line', both, 'one', { startArrow: false, endArrow: true }],
+  ])('%s', (_, shape, choice, want) => {
+    expect(rearrow([shape], new Set([shape.id]), choice)).toEqual([{ ...shape, ...want }])
+  })
+
+  it.each<[string, Drawing, string[], Parameters<typeof rearrow>[2]]>([
+    ['One end on a start-only line (a pick never moves a head)', [startOnly], ['s1'], 'one'],
+    ['One end on an end-only line', [endOnly], ['e1'], 'one'],
+    ['None on a headless line', [headless], ['n'], 'none'],
+    ['a pick on a selection with no line', [rect, words], ['r', 'w'], 'both'],
+    ['a stale id', [headless], ['gone'], 'both'],
+  ])('should return the same list for %s (no step, no save)', (_, shapes, ids, choice) => {
+    expect(rearrow(shapes, new Set(ids), choice)).toBe(shapes)
+  })
+
+  it('should change every selected line in one list, leaving boxes and unselected lines as the same objects', () => {
+    const shapes: Drawing = [endOnly, rect, both, startOnly, headless]
+
+    const next = rearrow(shapes, new Set(['e1', 'r', 'b2', 's1']), 'none')
+
+    expect(next).toEqual([
+      { ...endOnly, endArrow: false },
+      rect,
+      { ...both, startArrow: false, endArrow: false },
+      { ...startOnly, startArrow: false },
+      headless,
+    ])
+    expect(next[1]).toBe(rect)
+    expect(next[4]).toBe(headless)
+  })
+})
+
+describe('selectionArrowheads', () => {
+  const shapes: Drawing = [
+    rect,
+    words,
+    { ...line, id: 'none' },
+    { ...line, id: 'end', endArrow: true },
+    { ...line, id: 'start', startArrow: true },
+    { ...line, id: 'both', startArrow: true, endArrow: true },
+  ]
+
+  it.each<[string, string[], ReturnType<typeof selectionArrowheads>]>([
+    ['a headless line as None', ['none'], 'none'],
+    ['an end-only line as One end', ['end'], 'one'],
+    ['a start-only line as One end', ['start'], 'one'],
+    ['an end-only and a start-only line together as One end', ['end', 'start'], 'one'],
+    ['a two-headed line as Both', ['both'], 'both'],
+    ['a headless and a two-headed line as MIXED', ['none', 'both'], MIXED],
+    ['only the lines, beside a box and a text', ['r', 'w', 'both'], 'both'],
+    ['boxes and text alone as hidden (undefined)', ['r', 'w'], undefined],
+    ['nothing selected as null (the Current arrowheads)', [], null],
+    ['only stale ids as null', ['gone'], null],
+  ])('should read %s', (_, ids, want) => {
+    expect(selectionArrowheads(shapes, new Set(ids))).toBe(want)
   })
 })

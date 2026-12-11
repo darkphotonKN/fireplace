@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { lineArrowheads } from './model/arrowhead'
 import { shapeBounds } from './model/bounds'
 import type { Box } from './model/geometry'
 import type { LineShape, Shape } from './model/shape'
@@ -87,7 +88,7 @@ function expectInFrame({ scale, x, y }: { scale: number; x: number; y: number },
 }
 
 describe('fitToFrame', () => {
-  it('should bring shapes anywhere on the canvas inside the frame, within the padding', () => {
+  it('should bring shapes anywhere in drawing space inside the frame, negative coordinates included, within the padding', () => {
     for (const shapes of [
       [rect(5000, 4000, 200, 100)],
       [rect(-3000, -800, 60, 60), rect(9000, 2500, 400, 300)],
@@ -120,6 +121,24 @@ describe('fitToFrame', () => {
     ],
   ])('should fit the painted ink inside the frame, not just the shapes: %s', (_, shapes, painted) => {
     expectInFrame(fitToFrame(shapes, fakeTextMeasurer()), painted)
+  })
+})
+
+describe('fitToFrame on a deep bent arrow', () => {
+  // (0, 0) → (100, 0) bent 400 down: control (50, 800), its bulge at y = 400. The end head points
+  // almost straight up along the curve, a corner reaching right of the line's end.
+  const arrow = line(0, 0, 100, 0, { bend: 400, strokeWidth: 8, endArrow: true })
+
+  it('should fit its bulge and its heads along the curve, not along the chord', () => {
+    const fit = fitToFrame([arrow], fakeTextMeasurer())
+    const corners = lineArrowheads(arrow)[0]
+    const right = Math.max(...corners.map(({ x }) => x))
+    expect(right).toBeGreaterThan(104)
+    // Tall: the stroked curve, y −4 to 404, spans the padded frame exactly, so no head's corner
+    // pokes above the line's ends; across, the frame centres on x −4 to the head's corner.
+    expect(-4 * fit.scale + fit.y).toBeCloseTo(THUMB_PADDING)
+    expect(404 * fit.scale + fit.y).toBeCloseTo(THUMB_HEIGHT - THUMB_PADDING)
+    expect((THUMB_WIDTH / 2 - fit.x) / fit.scale).toBeCloseTo((-4 + right) / 2)
   })
 })
 
@@ -221,7 +240,7 @@ describe('makeThumbnail', () => {
       document.documentElement.removeAttribute('style')
     })
 
-    it('should paint the light paper and the stored ink with no halo, even while the dark theme is shown', async () => {
+    it('should paint the light paper under the light glow and the stored ink with no halo, even while the dark theme is shown', async () => {
       document.documentElement.classList.add('dark')
       document.documentElement.style.setProperty('--drawing-paper', '#1A1411')
       document.documentElement.style.setProperty('--drawing-halo', '#F2E6DA')
@@ -231,9 +250,28 @@ describe('makeThumbnail', () => {
       await makeThumbnail([text], { createCanvas })
 
       const [{ context, paperFills }] = made
-      expect(paperFills[0]).toBe(FALLBACK_LOOK.paper)
+      const glow = context.createLinearGradient.mock.results[0].value
+      expect(paperFills.slice(0, 2)).toEqual(['#f5eee1', glow])
+      expect(glow.addColorStop.mock.calls[0]).toEqual([0, '#ec9b5f14'])
       // One fill of the stored ink and no halo pass under it: the dark theme would halo it.
       expect(context.fillText.mock.results.map((result) => result.value)).toEqual(['#2B211C'])
+    })
+
+    it('should paint the dot grid through its own fit, so a far-flung drawing gets spaced-out dots 1 frame px wide', async () => {
+      const shapes = [rect(-3000, -800, 60, 60), rect(9000, 2500, 400, 300)]
+      const { scale } = fitToFrame(shapes, fakeTextMeasurer())
+      const { createCanvas, made } = fakeCanvases(() => image('image/webp', 10_000))
+
+      await makeThumbnail(shapes, { createCanvas })
+
+      const [{ context }] = made
+      const [x0, y0, radius] = context.arc.mock.calls[0]
+      const [x1] = context.arc.mock.calls[1]
+      expect(radius).toBeCloseTo(1 / scale)
+      expect((x1 - x0) * scale).toBeGreaterThanOrEqual(12)
+      // Painted under the fit's transform, after the paper's.
+      expect(context.setTransform).toHaveBeenLastCalledWith(scale, 0, 0, scale, expect.any(Number), expect.any(Number))
+      expect(y0).toBeLessThan(-800)
     })
 
     it('should give an empty drawing the blank paper', async () => {

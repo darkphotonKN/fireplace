@@ -37,6 +37,8 @@ describe('lineBounds', () => {
     { name: 'horizontal (zero height)', line: line(10, 30, 70, 30), want: { x: 10, y: 30, width: 60, height: 0 } },
     { name: 'vertical (zero width)', line: line(40, 90, 40, 10), want: { x: 40, y: 10, width: 0, height: 80 } },
     { name: 'zero length', line: line(5, 5, 5, 5), want: { x: 5, y: 5, width: 0, height: 0 } },
+    { name: 'bent, wrapping its bulge', line: { ...line(0, 0, 100, 0), bend: 20 }, want: { x: 0, y: 0, width: 100, height: 20 } },
+    { name: 'zero length, its bend ignored', line: { ...line(5, 5, 5, 5), bend: 30 }, want: { x: 5, y: 5, width: 0, height: 0 } },
   ]
 
   for (const tc of cases) {

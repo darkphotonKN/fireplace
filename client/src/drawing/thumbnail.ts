@@ -1,11 +1,9 @@
 import { canvasTextMeasurer } from './canvas/canvasTextMeasurer'
+import { documentFontFamilies } from './canvas/fonts'
 import { FALLBACK_LOOK } from './canvas/fireLook'
-import { paintPaper, paintScene } from './canvas/paint'
-import { arrowheadPoints } from './model/arrowhead'
-import { shapeBounds } from './model/bounds'
-import type { Box } from './model/geometry'
-import { layoutLineLabel } from './model/label'
-import type { Drawing, Shape } from './model/shape'
+import { paintGrid, paintGround, paintScene } from './canvas/paint'
+import { paintedBounds } from './model/paintedBounds'
+import type { Drawing } from './model/shape'
 import type { TextMeasurer } from './model/text'
 
 /**
@@ -38,48 +36,9 @@ export interface Fit {
   y: number
 }
 
-/** `box` grown by `by` on every side. */
-const grow = ({ x, y, width, height }: Box, by: number): Box => ({ x: x - by, y: y - by, width: width + 2 * by, height: height + 2 * by })
-
-/** The smallest box around every box in `boxes`, or `null` for none. */
-function union(boxes: readonly Box[]): Box | null {
-  if (boxes.length === 0) return null
-  let left = Infinity
-  let top = Infinity
-  let right = -Infinity
-  let bottom = -Infinity
-  for (const box of boxes) {
-    left = Math.min(left, box.x)
-    top = Math.min(top, box.y)
-    right = Math.max(right, box.x + box.width)
-    bottom = Math.max(bottom, box.y + box.height)
-  }
-  return { x: left, y: top, width: right - left, height: bottom - top }
-}
-
-/**
- * The boxes `shape` paints in, laid out as `paint` lays it out: a box shape's stroke reaches half its
- * width outside the box (its Label is clipped inside); a text fills its measured box; a line paints
- * its stroke, its arrowheads' corners and its Label, which may run past the line's ends.
- */
-function paintedBoxes(shape: Shape, measurer: TextMeasurer): Box[] {
-  if (shape.type === 'text') return [shapeBounds(shape)]
-  const stroked = grow(shapeBounds(shape), shape.strokeWidth / 2)
-  if (shape.type !== 'line') return [stroked]
-  const start = { x: shape.x1, y: shape.y1 }
-  const end = { x: shape.x2, y: shape.y2 }
-  const heads = [
-    shape.startArrow ? arrowheadPoints(start, end, shape.strokeWidth) : null,
-    shape.endArrow ? arrowheadPoints(end, start, shape.strokeWidth) : null,
-  ]
-  const corners = heads.flatMap((head) => head ?? []).map(({ x, y }) => ({ x, y, width: 0, height: 0 }))
-  const label = shape.label === undefined ? [] : [layoutLineLabel(shape.label, shape, measurer).box]
-  return [stroked, ...corners, ...label]
-}
-
 /** Fits what `shapes` paint, their Labels measured by `measurer`, into the frame (see `Fit`). No shapes: the identity. */
 export function fitToFrame(shapes: Drawing, measurer: TextMeasurer): Fit {
-  const bounds = union(shapes.flatMap((shape) => paintedBoxes(shape, measurer)))
+  const bounds = paintedBounds(shapes, measurer)
   if (!bounds) return { scale: 1, x: 0, y: 0 }
   const room = (frame: number, extent: number) => (extent > 0 ? (frame - 2 * THUMB_PADDING) / extent : Infinity)
   const scale = Math.min(1, room(THUMB_WIDTH, bounds.width), room(THUMB_HEIGHT, bounds.height))
@@ -134,16 +93,24 @@ function domCanvas(width: number, height: number): ThumbnailCanvas {
   }
 }
 
-/** Paints the frame at `size` (1 = full) onto a fresh canvas: the light paper, then the fitted shapes. */
+/**
+ * Paints the frame at `size` (1 = full) onto a fresh canvas: the light paper and glow over the frame,
+ * then the dot grid and the shapes through the fit, the grid anchored to the drawing as the editor
+ * paints it through its view (FS-KP5R3 R87).
+ */
 function render(shapes: Drawing, size: number, createCanvas: NonNullable<ThumbnailOptions['createCanvas']>): ThumbnailCanvas {
   const canvas = createCanvas(Math.round(THUMB_WIDTH * size), Math.round(THUMB_HEIGHT * size))
   const ctx = canvas.context
   ctx.setTransform(size, 0, 0, size, 0, 0)
-  paintPaper(ctx, { width: THUMB_WIDTH, height: THUMB_HEIGHT }, FALLBACK_LOOK)
-  const measurer = canvasTextMeasurer(() => ctx)
+  paintGround(ctx, { width: THUMB_WIDTH, height: THUMB_HEIGHT }, FALLBACK_LOOK)
+  // The faces as they are now: one not loaded yet paints in its fallback until the next save (R110).
+  const families = documentFontFamilies()
+  const measurer = canvasTextMeasurer(() => ctx, () => families)
   const fit = fitToFrame(shapes, measurer)
   ctx.setTransform(size * fit.scale, 0, 0, size * fit.scale, size * fit.x, size * fit.y)
-  paintScene(ctx, { shapes, preview: null, selection: [], measurer, look: FALLBACK_LOOK })
+  const framed = { x: -fit.x / fit.scale, y: -fit.y / fit.scale, width: THUMB_WIDTH / fit.scale, height: THUMB_HEIGHT / fit.scale }
+  paintGrid(ctx, framed, fit.scale, FALLBACK_LOOK.grid)
+  paintScene(ctx, { shapes, preview: null, selection: [], measurer, families, look: FALLBACK_LOOK })
   return canvas
 }
 

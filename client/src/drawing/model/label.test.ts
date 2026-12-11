@@ -149,6 +149,30 @@ describe('layoutBoxLabel', () => {
   })
 })
 
+describe('a Label in its face (FS-KP5R3 R108)', () => {
+  it('should wrap and shrink a box Label measured in the box\'s face', () => {
+    // Area 102 × 42. 'hello world' on one line is 11 characters: in Plain (0.5 of the size each) it
+    // fits at 18px; in Hand (0.4) at 23px; in Fireplace (0.6) one line needs ≤ 15px, so it wraps to
+    // two at 16px instead.
+    const box = { ...rect(120, 60), label: 'hello world' }
+    const sizes = (font?: 'hand' | 'fireplace') => {
+      const layout = layoutBoxLabel(box.label, { ...box, font }, measurer)
+      return [layout.fontSize, layout.lines.length]
+    }
+
+    expect(sizes()).toEqual([18, 1])
+    expect(sizes('hand')).toEqual([23, 1])
+    expect(sizes('fireplace')).toEqual([16, 2])
+    expect(boxLabelEditorLayout(box.label, { ...box, font: 'hand' }, measurer).fontSize).toBe(23)
+  })
+
+  it('should measure a line Label in the line\'s face', () => {
+    const layout = layoutLineLabel('abcd', { x1: 0, y1: 0, x2: 100, y2: 0, fontSize: 20, font: 'hand' }, measurer)
+
+    expect(layout.lines[0].width).toBe(4 * 20 * 0.4)
+  })
+})
+
 describe('boxLabelEditorLayout', () => {
   it('should cover exactly the painted block: the area wide, the lines tall, at the fitted size', () => {
     // The same fit as the first layoutBoxLabel case: 16px, two 20px lines centred in 9..51.
@@ -222,6 +246,19 @@ describe('layoutLineLabel', () => {
     expect(layout.fontSize).toBe(24)
     expect(layout.lines).toEqual([{ text: name, x: -176, y: -5, width: 372 }])
     expect(layout.box).toEqual({ x: -180, y: -9, width: 380, height: 38 })
+  })
+})
+
+describe('a bent line’s Label', () => {
+  // Horizontal, bent 20 down: the curve's middle is (50, 20); the chord's midpoint (50, 0).
+  const bent = { x1: 0, y1: 0, x2: 100, y2: 0, bend: 20, fontSize: 16 }
+  const centre = ({ x, y, width, height }: Box) => [x + width / 2, y + height / 2]
+
+  it('should be centred on the curve’s middle, unrotated, and the Label editor should open there', () => {
+    const layout = layoutLineLabel('ab\nlonger', bent, measurer)
+    expect(centre(layout.box)).toEqual([50, 20])
+    expect(layout.lines.map(({ y }) => y)).toEqual([0, 20])
+    expect(centre(lineLabelEditorLayout('ab\nlonger', bent, measurer).box)).toEqual([50, 20])
   })
 })
 

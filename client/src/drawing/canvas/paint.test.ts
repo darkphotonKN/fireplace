@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { NO_ARROWS, type LineShape, type Shape, type TextShape } from '../model/shape'
-import { textFont } from '../model/text'
-import { paintPaper, paintScene } from './paint'
+import { PLAIN_FAMILIES, textFont as faceFont, type FontFamilies } from '../model/text'
+import { applyView, paintGrid, paintGround, paintScene as paintSceneIn, type Scene } from './paint'
+import { toScreen, type View } from './view'
 import { DEFAULT_STYLE } from '../model/style'
 import { arrowheadLength } from '../model/arrowhead'
 import { readFireLook, type FireLook } from './fireLook'
@@ -11,6 +12,13 @@ import { BROWSER_DARK_TOKENS, BROWSER_LIGHT_TOKENS, styleOf } from '../test/brow
 
 // Every character half the font size wide: the measurer the painter lays Labels out with.
 const measurer = fakeTextMeasurer()
+
+/** A scene for the tests that aren't about faces: every face in the Plain stack, unless one says. */
+const paintScene = (ctx: CanvasRenderingContext2D, scene: Omit<Scene, 'families'> & Partial<Pick<Scene, 'families'>>) =>
+  paintSceneIn(ctx, { families: PLAIN_FAMILIES, ...scene })
+
+/** The font string a Plain text or Label at `size` paints with where no family is resolved. */
+const textFont = (size: number) => faceFont(size, 'plain', PLAIN_FAMILIES)
 
 // A dark look whose paper halos too-dark ink. Arbitrary values: the tokens are fireLook.test.ts's.
 const look: FireLook = { paper: '#0b0d17', grid: '#e07a5f40', glow: '#ec9b5f33', accent: '#a78bfa', halo: '#cfd3e3' }
@@ -62,6 +70,9 @@ function recordingContext(fontBox?: { ascent: number; descent: number }, scale =
     },
     lineTo(x: number, y: number) {
       calls.push(['lineTo', x, y])
+    },
+    quadraticCurveTo(cx: number, cy: number, x: number, y: number) {
+      calls.push(['quadraticCurveTo', cx, cy, x, y])
     },
     closePath() {
       calls.push(['closePath'])
@@ -302,6 +313,30 @@ describe('paintScene', () => {
     ])
   })
 
+  it('should keep the highlight, the handles and the Marquee their screen size at the view zoom', () => {
+    const { ctx, calls } = recordingContext()
+
+    paintScene(ctx, { measurer, look, zoom: 4,
+      shapes: [],
+      preview: null,
+      selection: [{ x: 0, y: 0, width: 5, height: 5 }],
+      handles: [{ x: 10, y: 20 }],
+      marquee: { x: 10, y: 20, width: 30, height: 40 },
+    })
+
+    // 1 px, a 4-4 dash, an 8 px handle with a 1.5 px outline and a 1 px Marquee outline on screen,
+    // each divided by 4 in drawing px.
+    expect(calls).toEqual([
+      ['strokeRect', 0, 0, 5, 5, 0.25, ACCENT, [1, 1]],
+      ['beginPath'],
+      ['rect', 9, 19, 2, 2],
+      ['fill', look.paper],
+      ['stroke', 0.375, ACCENT],
+      ['fillRect', 10, 20, 30, 40, MARQUEE_FILL],
+      ['strokeRect', 10, 20, 30, 40, 0.25, ACCENT],
+    ])
+  })
+
   describe('the Marquee', () => {
     it('should paint it last, a translucent accent fill under a thin solid accent outline, distinct from the dashed highlight', () => {
       const { ctx, calls } = recordingContext()
@@ -401,6 +436,15 @@ describe('paintScene', () => {
       ])
     })
 
+    it('should stroke a bent line as its curve, through the control point twice the bend out', () => {
+      const { ctx, calls } = recordingContext()
+
+      // Left to right along y = 0: the normal points down, so the control point is at (50, 40).
+      paintScene(ctx, { measurer, look, shapes: [line(0, 0, 100, 0, { bend: 20, stroke: '#e03131' })], preview: null, selection: [] })
+
+      expect(calls).toEqual([['beginPath'], ['moveTo', 0, 0], ['quadraticCurveTo', 50, 40, 100, 0], ['stroke', 2, '#e03131']])
+    })
+
     it('should paint nothing for a zero-length line, without throwing', () => {
       const { ctx, calls } = recordingContext()
 
@@ -491,6 +535,27 @@ describe('paintScene', () => {
         ...head(0, -1, 4, '#1971c2'),
         ...head(100, 1, 4, '#1971c2'),
       ])
+    })
+
+    it('should stroke a bent arrow’s curve only between its heads, each head pointing along the curve at its end', () => {
+      const { ctx, calls } = recordingContext()
+
+      // Control point (50, 40): the end tangent runs from it to (100, 0), the start's from it to (0, 0).
+      paintScene(ctx, { measurer, look, shapes: [arrow({ startArrow: true, endArrow: true, bend: 20 })], preview: null, selection: [] })
+
+      const [, [, fromX, fromY], [, , , toX, toY]] = calls as number[][]
+      expect(calls.slice(0, 4).map(([name]) => name)).toEqual(['beginPath', 'moveTo', 'quadraticCurveTo', 'stroke'])
+      // Each end of the stroke sits a head's depth in from its tip, along the curve's tangent there.
+      expect(Math.hypot(fromX, fromY)).toBeCloseTo(base, 0)
+      expect(Math.hypot(100 - toX, toY)).toBeCloseTo(base, 0)
+      const tips = calls.filter(([name], i) => name === 'moveTo' && i > 1)
+      expect(tips).toEqual([['moveTo', 0, 0], ['moveTo', 100, 0]])
+      // The end head's corners straddle the line from the control point through its tip.
+      const end = calls.findLastIndex(([name]) => name === 'moveTo')
+      const [[, lx, ly], [, rx, ry]] = calls.slice(end + 1, end + 3) as number[][]
+      const across = (x: number, y: number) => (x - 100) * 40 - y * -50
+      expect(Math.sign(across(lx, ly))).toBe(-Math.sign(across(rx, ry)))
+      expect(Math.abs(across(lx, ly))).toBeCloseTo(Math.abs(across(rx, ry)))
     })
 
     it('should paint only the full-size head when the line is shorter than it', () => {
@@ -660,6 +725,14 @@ describe('paintScene', () => {
       expect(calls.slice(restore)).toEqual([['restore'], ...haloedThenCrisp(['fillText', 'hi', 42, 32, font, 'top', BLACK])])
     })
 
+    it('should clip a bent line’s Label gap at the curve’s middle and fill the Label there', () => {
+      // Bent 20 px down: the middle is (50, 60), so the label box is x 38..62, y 46..74.
+      const calls = paintedCalls({ ...arrow, bend: 20, label: 'hi' })
+
+      expect(calls[3]).toEqual(['rect', 38, 46, 24, 28])
+      expect(calls.filter(([name]) => name === 'fillText').at(-1)).toEqual(['fillText', 'hi', 42, 52, font, 'top', BLACK])
+    })
+
     it("should clip with an outer region that holds all of the line's ink", () => {
       const [, , [, x, y, width, height]] = paintedCalls({ ...arrow, strokeWidth: 20, label: 'hi' }) as number[][]
 
@@ -755,7 +828,7 @@ describe('paintScene', () => {
   })
 })
 
-describe('paintPaper', () => {
+describe('paintGround', () => {
   function paperContext() {
     const gradient = fakeGradient()
     const fills: string[] = []
@@ -764,6 +837,7 @@ describe('paintPaper', () => {
       fillRect: vi.fn(function (this: { fillStyle: unknown }) {
         fills.push(this.fillStyle === gradient ? 'glow' : String(this.fillStyle))
       }),
+      createLinearGradient: vi.fn(() => gradient),
       createRadialGradient: vi.fn(() => gradient),
       beginPath: vi.fn(),
       moveTo: vi.fn(),
@@ -775,28 +849,136 @@ describe('paintPaper', () => {
     return { ctx, gradient, fills }
   }
 
-  it('should cover the canvas in the paper, then the glow fading to nothing, then the grid as one fill', () => {
-    const { ctx, gradient, fills } = paperContext()
+  it('should cover the canvas in the paper, then the glow, and no grid: the grid follows the view', () => {
+    const { ctx, fills } = paperContext()
 
-    paintPaper(ctx as unknown as CanvasRenderingContext2D, { width: 96, height: 48 }, look)
+    paintGround(ctx as unknown as CanvasRenderingContext2D, { width: 96, height: 48 }, look)
 
-    expect(fills).toEqual([look.paper, 'glow', `dots ${look.grid}`])
-    expect(gradient.addColorStop.mock.calls).toEqual([[0, look.glow], [1, '#ec9b5f00']])
-    // A dot every 24px, from 12px in: 4 across, 2 down.
-    expect(ctx.arc).toHaveBeenCalledTimes(8)
-    expect(ctx.arc).toHaveBeenCalledWith(12, 12, 1, 0, 2 * Math.PI)
+    expect(fills).toEqual([look.paper, 'glow'])
+    expect(ctx.fillRect.mock.calls).toEqual([[0, 0, 96, 48], [0, 0, 96, 48]])
+    expect(ctx.arc).not.toHaveBeenCalled()
+  })
+
+  // R114: straight up the canvas (x fixed, so every column is the same), the token's alpha at the
+  // bottom edge and 70% of it at the top, in the glow's own colour; linear between, so mid-height
+  // lies between the two. No radial centre, so no hot spot, on any canvas shape.
+  it.each([
+    ['tall', 48, 400],
+    ['very wide', 2000, 40],
+  ])('should glow evenly up a %s canvas: one vertical linear gradient, bottom to top, and no radial one', (_, width, height) => {
+    const { ctx, gradient } = paperContext()
+
+    paintGround(ctx as unknown as CanvasRenderingContext2D, { width, height }, look)
+
+    expect(ctx.createLinearGradient.mock.calls).toEqual([[0, height, 0, 0]])
+    expect(ctx.createRadialGradient).not.toHaveBeenCalled()
+    // 0x33 = 51; 70% is 35.7, so 36 = 0x24.
+    expect(gradient.addColorStop.mock.calls).toEqual([[0, '#ec9b5f33'], [1, '#ec9b5f24']])
   })
 
   it.each([
-    ['light', BROWSER_LIGHT_TOKENS, '#ec9b5f00'],
-    ['dark', BROWSER_DARK_TOKENS, '#e07a5f00'],
-  ])('should paint the %s look the browser reports, fading the glow to its own colour at no alpha', (_, tokens, clear) => {
+    // 0x14 = 20 → 14 = 0x0e; 0x1a = 26 → 18.2, so 18 = 0x12.
+    ['light', BROWSER_LIGHT_TOKENS, '#ec9b5f14', '#ec9b5f0e'],
+    ['dark', BROWSER_DARK_TOKENS, '#e07a5f1a', '#e07a5f12'],
+  ])('should paint the %s look the browser reports, the glow at 70%% of its alpha at the top', (_, tokens, bottom, top) => {
     const reported = readFireLook(styleOf(tokens))
     const { ctx, gradient, fills } = paperContext()
 
-    paintPaper(ctx as unknown as CanvasRenderingContext2D, { width: 96, height: 48 }, reported)
+    paintGround(ctx as unknown as CanvasRenderingContext2D, { width: 96, height: 48 }, reported)
 
-    expect(fills).toEqual([reported.paper, 'glow', `dots ${reported.grid}`])
-    expect(gradient.addColorStop.mock.calls).toEqual([[0, reported.glow], [1, clear]])
+    expect(fills).toEqual([reported.paper, 'glow'])
+    expect(gradient.addColorStop.mock.calls).toEqual([[0, bottom], [1, top]])
+  })
+
+  it('should take an opaque glow as full alpha, fading to 70% of it at the top', () => {
+    const { ctx, gradient } = paperContext()
+
+    paintGround(ctx as unknown as CanvasRenderingContext2D, { width: 96, height: 48 }, { ...look, glow: '#ec9b5f' })
+
+    // 255 × 0.7 = 178.5, so 179 = 0xb3.
+    expect(gradient.addColorStop.mock.calls).toEqual([[0, '#ec9b5f'], [1, '#ec9b5fb3']])
+  })
+})
+
+describe('paintGrid', () => {
+  function gridContext() {
+    const dots: [number, number, number][] = []
+    const ctx = rejectingInvalidColours({
+      fillStyle: '' as unknown,
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      arc: vi.fn((x: number, y: number, r: number) => void dots.push([x, y, r])),
+      fill: vi.fn(),
+    })
+    return { ctx, dots }
+  }
+
+  it('should dot the area at 100% every 24 px from 12 px in, 1 px in radius, as one fill in the grid colour', () => {
+    const { ctx, dots } = gridContext()
+
+    paintGrid(ctx as unknown as CanvasRenderingContext2D, { x: 0, y: 0, width: 96, height: 48 }, 1, look.grid)
+
+    expect(dots).toHaveLength(8)
+    expect(dots[0]).toEqual([12, 12, 1])
+    expect(ctx.fill).toHaveBeenCalledTimes(1)
+    expect(ctx.fillStyle).toBe(look.grid)
+  })
+
+  it('should anchor the dots to drawing space, so a panned area shows the same dots where they were', () => {
+    const { ctx, dots } = gridContext()
+
+    paintGrid(ctx as unknown as CanvasRenderingContext2D, { x: -50, y: 30, width: 48, height: 24 }, 1, look.grid)
+
+    expect(dots.map(([x, y]) => [x, y])).toEqual([[-36, 36], [-12, 36]])
+  })
+
+  it('should keep dots 1 screen px and at least 12 screen px apart at 10%: 192 drawing px, radius 10', () => {
+    const { ctx, dots } = gridContext()
+
+    paintGrid(ctx as unknown as CanvasRenderingContext2D, { x: 0, y: 0, width: 8000, height: 6000 }, 0.1, look.grid)
+
+    const xs = [...new Set(dots.map(([x]) => x))]
+    expect(xs[1] - xs[0]).toBe(192)
+    expect(dots[0][2]).toBe(10)
+    // 8000 / 192 across by 6000 / 192 down: the paint stays bounded however far out the view is.
+    expect(dots.length).toBeLessThanOrEqual(42 * 32)
+  })
+})
+
+describe('applyView', () => {
+  it('should set the context so a drawing point paints where the view shows it on screen', () => {
+    const transform = vi.fn()
+    const view: View = { x: -100, y: 50, zoom: 2 }
+
+    applyView({ transform } as unknown as CanvasRenderingContext2D, view)
+
+    const [a, b, c, d, e, f] = transform.mock.calls[0]
+    const painted = (p: { x: number; y: number }) => ({ x: a * p.x + c * p.y + e, y: b * p.x + d * p.y + f })
+    for (const point of [{ x: 0, y: 0 }, { x: 50, y: 150 }, { x: -300, y: 7 }]) expect(painted(point)).toEqual(toScreen(view, point))
+  })
+})
+
+describe('paintScene faces (FS-KP5R3 R108)', () => {
+  const families: FontFamilies = { fireplace: "'Lora', serif", plain: PLAIN_FAMILIES.plain, hand: "'Caveat', cursive" }
+
+  it('should paint a text, a box Label and a line Label each in its own face from the families', () => {
+    const { ctx, calls } = recordingContext()
+    const text: TextShape = { id: 't', type: 'text', x: 0, y: 0, text: 'hi', fontSize: 20, width: 16, height: 25, stroke: '#e03131', font: 'hand' }
+    const box: Shape = { id: 'r', type: 'rectangle', x: 0, y: 100, width: 200, height: 60, ...DEFAULT_STYLE, label: 'box', font: 'fireplace' }
+    const line: LineShape = { id: 'l', type: 'line', x1: 0, y1: 300, x2: 200, y2: 300, ...NO_ARROWS, ...DEFAULT_STYLE, label: 'go' }
+
+    paintScene(ctx, { measurer, look, families, shapes: [text, box, line], preview: null, selection: [] })
+
+    const fonts = calls.filter(([name, , , , , , , halo]) => name === 'fillText' && halo === undefined).map(([, text, , , font]) => [text, font])
+    expect(fonts).toEqual([
+      ['hi', faceFont(20, 'hand', families)],
+      // The fake measurer's Fireplace is wider, so the Label fits at its own size, 24px.
+      ['box', faceFont(24, 'fireplace', families)],
+      ['go', faceFont(24, 'plain', families)],
+    ])
+  })
+
+  it('should require the families, so no caller paints in a default its measurer does not measure in', () => {
+    expectTypeOf<Scene['families']>().toEqualTypeOf<FontFamilies>()
   })
 })

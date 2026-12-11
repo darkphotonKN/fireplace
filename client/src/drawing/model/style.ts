@@ -1,21 +1,23 @@
-import { TEXT_SIZES } from './text'
+import { TEXT_SIZES, type Font } from './text'
 
 /**
- * Every Style property: stroke colour, fill, stroke width and font size. The
- * Current style holds all four; each shape type stores only its own subset, saved with it.
+ * Every Style property: stroke colour, fill, stroke width, font size and font. The
+ * Current style holds them all; each shape type stores only its own subset, saved with it.
  * Colours are `#rrggbb` in either case, kept as given; `fill: null` is no fill;
- * `strokeWidth` and `fontSize` are px, any finite number > 0.
+ * `strokeWidth` and `fontSize` are px, any finite number > 0. No `font` is Plain (R105): a shape
+ * in Plain holds no key, the Current style always holds one.
  */
 export interface Style {
   stroke: string
   fill: string | null
   strokeWidth: number
   fontSize: number
+  font?: Font
 }
 
 /**
- * The Style a rectangle or ellipse stores: all four properties, the font size
- * being its Label's size, held whether or not it has a Label.
+ * The Style a rectangle or ellipse stores: every property, the font size and font
+ * being its Label's, held whether or not it has a Label.
  */
 export type BoxStyle = Style
 
@@ -32,8 +34,8 @@ const PALETTE_COLOURS = ['#2B211C', '#E07A5F', '#F2A98A', '#B9583F', '#EC9B5F'] 
 /** The default style: the ink, 2px, no fill, font size M. */
 export const DEFAULT_STYLE: Readonly<Style> = Object.freeze({ stroke: PALETTE_COLOURS[0], fill: null, strokeWidth: 2, fontSize: TEXT_SIZES.M })
 
-/** The default style the Current style starts as: DEFAULT_STYLE, font size M. */
-export const DEFAULT_CURRENT_STYLE: Readonly<Style> = Object.freeze({ ...DEFAULT_STYLE })
+/** The default style the Current style starts as: DEFAULT_STYLE, font size M, in Plain (R106). */
+export const DEFAULT_CURRENT_STYLE: Readonly<Style> = Object.freeze({ ...DEFAULT_STYLE, font: 'plain' })
 
 /** Colours are kept as given in either case, so `#e07a5f` is the palette's `#E07A5F`. */
 export function sameColour(a: string | null, b: string | null): boolean {
@@ -66,3 +68,12 @@ export const STYLE_PALETTE: Readonly<{
   ],
   fontSizes: Object.entries(TEXT_SIZES).map(([name, value]) => ({ name, value })),
 })
+
+/**
+ * The Arrowheads choice (FS-KP5R3 R91): no head, one head, or a head at each end. Lines store
+ * the two flags, never this; a line with one head at either end reads as `'one'`.
+ */
+export type Arrowheads = 'none' | 'one' | 'both'
+
+/** The Current arrowheads every mount starts with: One end, the Arrow tool's head (R94). */
+export const DEFAULT_ARROWHEADS: Arrowheads = 'one'

@@ -1,13 +1,15 @@
-import { arrowheadPoints, lineShaft, type Arrowhead } from '../model/arrowhead'
+import { curveShaft, lineArrowheads, lineShaft, type Arrowhead } from '../model/arrowhead'
+import { isBent, type CurvePiece } from '../model/curve'
 import type { Box, Point } from '../model/geometry'
 import { HANDLE_SIZE } from '../model/resize'
 import { finishedLabel, layoutBoxLabel, layoutLineLabel, type BoxLabelLayout } from '../model/label'
 import type { BoxShape, BoxType, Drawing, LineShape, ShapePreview, TextShape } from '../model/shape'
 import type { Style } from '../model/style'
-import { textFont, textLineHeight, textLines, type TextMeasurer } from '../model/text'
-import type { CanvasExtent } from '../model/geometry'
+import { fontOf, textFont, textLineHeight, textLines, type Font, type FontFamilies, type TextMeasurer } from '../model/text'
+import type { Size } from './canvasSize'
 import type { FireLook } from './fireLook'
 import { HALO_BLUR, HALO_PASSES, inkHalo, labelInk, type Backdrop, type LabelInk } from './ink'
+import { GRID_SPACING, gridSpacing, type View } from './view'
 
 /**
  * The Style properties a box or line paints with. Its font size only sizes a Label, which a preview
@@ -34,15 +36,26 @@ export interface Scene {
   /** Lays out box Labels: the same measurer the Label editor fits them with. */
   measurer: TextMeasurer
   /**
+   * The family each face paints in, the measurer's own (FS-KP5R3 R108). Required: a default here
+   * would paint in faces the measurer doesn't measure in.
+   */
+  families: FontFamilies
+  /**
    * The open Label edit, if any: the edited shape is in `shapes` without its Label, which the editor
    * shows; a line's gap follows the editor's `text` instead. Absent means none.
    */
   labelEdit?: { id: string; text: string } | null
   /** The shown theme's fire look: the accent and the halo too-dark ink gets on its paper. */
   look: FireLook
+  /**
+   * The view's zoom the scene is painted at. The highlight, the handles and the Marquee keep their
+   * size on screen, so they are painted at their screen sizes divided by it (FS-KP5R3 R85); shapes
+   * scale. Absent means 100%.
+   */
+  zoom?: number
 }
 
-// Selection highlight: dashed, in the fire look's accent.
+// Selection highlight: dashed, in the fire look's accent. Screen px, as is the Marquee's outline.
 const SELECTION_WIDTH = 1
 const SELECTION_DASH = [4, 4]
 
@@ -57,35 +70,74 @@ const MARQUEE_FILL_ALPHA = '14'
  */
 const atAlpha = (lookColour: string, alpha: string): string => `${lookColour.slice(0, 7)}${alpha}`
 
-/** The ember dot grid's spacing and dot radius, in CSS px (tunables). */
-const GRID_SPACING = 24
+/** The ember dot grid's dot radius, in screen px at every zoom (a tunable). */
 const GRID_DOT_RADIUS = 1
 
 /**
- * The paper under the drawing (FS-KP5R3 R7), painted first over the whole canvas: the paper colour,
- * a soft ember glow rising from the bottom edge, and the ember dot grid. Every colour is the fire
- * look's, so a theme switch repaints it. The grid is one path, so it is one fill however many dots.
+ * The glow's alpha at the top edge, as a share of the token's alpha at the bottom edge (R114): a
+ * tunable reading of "only a little less warm" at the top.
  */
-export function paintPaper(ctx: CanvasRenderingContext2D, { width, height }: CanvasExtent, look: FireLook): void {
+const GLOW_TOP_SHARE = 0.7
+
+/**
+ * A fire look colour with its alpha scaled by `share`. An opaque `#rrggbb` counts as alpha `ff`;
+ * relies on FireLook's colour contract, as `atAlpha` does.
+ */
+function scaledAlpha(lookColour: string, share: number): string {
+  const alpha = lookColour.length === 9 ? parseInt(lookColour.slice(7), 16) : 255
+  return atAlpha(lookColour, Math.round(alpha * share).toString(16).padStart(2, '0'))
+}
+
+/**
+ * The paper under the drawing (FS-KP5R3 R7) is two paints: this one, first, in screen space, then
+ * `paintGrid` through the view. Every colour is the fire look's, so a theme switch repaints it.
+ *
+ * The paper colour and the ember glow over the whole canvas (R111, R113, R114). These stay fixed to
+ * the view (R87, R115): they paint in screen space and never move with a pan or zoom. The glow is one vertical linear gradient, the
+ * same in every column: the token's alpha at the bottom edge, `GLOW_TOP_SHARE` of it at the top, in
+ * the glow's own colour throughout, so it never passes through grey and has no hot spot.
+ */
+export function paintGround(ctx: CanvasRenderingContext2D, { width, height }: Size, look: FireLook): void {
   ctx.fillStyle = look.paper
   ctx.fillRect(0, 0, width, height)
 
-  const radius = Math.max(width, height) * 0.75
-  const glow = ctx.createRadialGradient(width / 2, height, 0, width / 2, height, radius)
+  const glow = ctx.createLinearGradient(0, height, 0, 0)
   glow.addColorStop(0, look.glow)
-  // The glow's own colour at no alpha, so the fade never passes through grey.
-  glow.addColorStop(1, atAlpha(look.glow, '00'))
+  glow.addColorStop(1, scaledAlpha(look.glow, GLOW_TOP_SHARE))
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, width, height)
+}
 
+/**
+ * Sets `ctx`, scaled to CSS px, to paint through `view` (R78): from here on it takes drawing
+ * coordinates and paints them where the view shows them. Multiplies the transform in force, so a
+ * context already through a view must be reset first; the canvas's next repaint resets it.
+ */
+export function applyView(ctx: CanvasRenderingContext2D, { x, y, zoom }: View): void {
+  ctx.transform(zoom, 0, 0, zoom, -x * zoom, -y * zoom)
+}
+
+/**
+ * The ember dot grid over `area`, in drawing space on a context already set to the view (R87): dots
+ * anchored to drawing space, from half a spacing in, so they move and scale with the shapes. At
+ * `zoom` each dot is `GRID_DOT_RADIUS` screen px and the spacing doubles until dots are far enough
+ * apart (`gridSpacing`), so the paint stays bounded however far out the view is. One path, one fill.
+ */
+export function paintGrid(ctx: CanvasRenderingContext2D, area: Box, zoom: number, colour: string): void {
+  const spacing = gridSpacing(zoom)
+  const radius = GRID_DOT_RADIUS / zoom
+  // The first dot at or past the area's edge, less a radius, so an edge dot still shows its part.
+  const first = (from: number) => GRID_SPACING / 2 + Math.ceil((from - radius - GRID_SPACING / 2) / spacing) * spacing
+  const right = area.x + area.width + radius
+  const bottom = area.y + area.height + radius
   ctx.beginPath()
-  for (let y = GRID_SPACING / 2; y < height; y += GRID_SPACING) {
-    for (let x = GRID_SPACING / 2; x < width; x += GRID_SPACING) {
-      ctx.moveTo(x + GRID_DOT_RADIUS, y)
-      ctx.arc(x, y, GRID_DOT_RADIUS, 0, 2 * Math.PI)
+  for (let y = first(area.y); y < bottom; y += spacing) {
+    for (let x = first(area.x); x < right; x += spacing) {
+      ctx.moveTo(x + radius, y)
+      ctx.arc(x, y, radius, 0, 2 * Math.PI)
     }
   }
-  ctx.fillStyle = look.grid
+  ctx.fillStyle = colour
   ctx.fill()
 }
 
@@ -97,40 +149,41 @@ export function paintPaper(ctx: CanvasRenderingContext2D, { width, height }: Can
  * ink too dark for the paper sits on the look's halo, where the paper has one.
  */
 export function paintScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
-  const { look } = scene
+  const { look, zoom = 1, families } = scene
   for (const shape of scene.shapes) {
     if (shape.type === 'line') {
       const typed = scene.labelEdit?.id === shape.id ? scene.labelEdit.text : undefined
-      paintLabelledLine(ctx, shape, scene.measurer, look, typed)
+      paintLabelledLine(ctx, shape, scene.measurer, families, look, typed)
     }
-    else if (shape.type === 'text') paintText(ctx, shape, look)
+    else if (shape.type === 'text') paintText(ctx, shape, families, look)
     else {
       paintShape(ctx, shape.type, shape, shape, look)
-      paintBoxLabel(ctx, shape, scene.measurer, look)
+      paintBoxLabel(ctx, shape, scene.measurer, families, look)
     }
   }
   if (scene.preview) paintPreview(ctx, scene.preview, look)
-  if (scene.selection.length > 0) strokeSelection(ctx, scene.selection, look.accent)
-  if (scene.handles && scene.handles.length > 0) paintHandles(ctx, scene.handles, look)
-  if (scene.marquee) paintMarquee(ctx, scene.marquee, look.accent)
+  if (scene.selection.length > 0) strokeSelection(ctx, scene.selection, look.accent, zoom)
+  if (scene.handles && scene.handles.length > 0) paintHandles(ctx, scene.handles, look, zoom)
+  if (scene.marquee) paintMarquee(ctx, scene.marquee, look.accent, zoom)
 }
 
 /**
- * Each handle an 8 px square centred on its point, filled with the paper and outlined in
+ * Each handle an 8 screen px square centred on its point, filled with the paper and outlined in
  * the accent, above every shape and the highlight: one path, one fill, one stroke.
  */
-function paintHandles(ctx: CanvasRenderingContext2D, handles: readonly Point[], look: FireLook): void {
-  const half = HANDLE_SIZE / 2
+function paintHandles(ctx: CanvasRenderingContext2D, handles: readonly Point[], look: FireLook, zoom: number): void {
+  const side = HANDLE_SIZE / zoom
+  const half = side / 2
   ctx.beginPath()
-  for (const { x, y } of handles) ctx.rect(x - half, y - half, HANDLE_SIZE, HANDLE_SIZE)
+  for (const { x, y } of handles) ctx.rect(x - half, y - half, side, side)
   ctx.fillStyle = look.paper
   ctx.fill()
-  ctx.lineWidth = HANDLE_LINE_WIDTH
+  ctx.lineWidth = HANDLE_LINE_WIDTH / zoom
   ctx.strokeStyle = look.accent
   ctx.stroke()
 }
 
-/** A handle's outline width, in CSS px. A tunable. */
+/** A handle's outline width, in screen px. A tunable. */
 const HANDLE_LINE_WIDTH = 1.5
 
 function paintPreview(ctx: CanvasRenderingContext2D, { shape, style }: StyledPreview, backdrop: Backdrop): void {
@@ -139,24 +192,24 @@ function paintPreview(ctx: CanvasRenderingContext2D, { shape, style }: StyledPre
 }
 
 /** Painted after the highlights, solid (the highlights leave the dash off), so the two never look alike. */
-function paintMarquee(ctx: CanvasRenderingContext2D, { x, y, width, height }: Box, colour: string): void {
+function paintMarquee(ctx: CanvasRenderingContext2D, { x, y, width, height }: Box, colour: string, zoom: number): void {
   ctx.fillStyle = atAlpha(colour, MARQUEE_FILL_ALPHA)
   ctx.fillRect(x, y, width, height)
-  ctx.lineWidth = MARQUEE_WIDTH
+  ctx.lineWidth = MARQUEE_WIDTH / zoom
   ctx.strokeStyle = colour
   ctx.strokeRect(x, y, width, height)
 }
 
-function strokeSelection(ctx: CanvasRenderingContext2D, boxes: readonly Box[], accent: string): void {
-  ctx.lineWidth = SELECTION_WIDTH
+function strokeSelection(ctx: CanvasRenderingContext2D, boxes: readonly Box[], accent: string, zoom: number): void {
+  ctx.lineWidth = SELECTION_WIDTH / zoom
   ctx.strokeStyle = accent
-  ctx.setLineDash(SELECTION_DASH)
+  ctx.setLineDash(SELECTION_DASH.map((length) => length / zoom))
   for (const box of boxes) ctx.strokeRect(box.x, box.y, box.width, box.height)
   // Leave the context solid so the next paint's shapes are not dashed.
   ctx.setLineDash([])
 }
 
-type LineGeometry = Pick<LineShape, 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow'>
+type LineGeometry = Pick<LineShape, 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow' | 'bend'>
 /**
  * Runs `paintInk` so that `ink`, when too dark for the canvas, stands out on a soft halo:
  * `HALO_PASSES` times with a zero-offset shadow in the halo colour, blurred `HALO_BLUR` CSS px
@@ -187,9 +240,9 @@ function strokeInk(ctx: CanvasRenderingContext2D, ink: string, width: number, ba
 }
 
 /**
- * A straight stroke from start to end, stopping at the base of each arrowhead,
- * then a filled triangle in the stroke colour at each flagged end. A zero-length line paints
- * nothing. A too-dark line paints every halo pass of shaft and heads before its crisp ink,
+ * A stroke from start to end, the curve when bent, stopping at the base of each arrowhead, then a
+ * filled triangle in the stroke colour at each flagged end, along the curve's tangent there when
+ * bent (FS-KP5R3 R102). A zero-length line paints nothing. A too-dark line paints every halo pass of shaft and heads before its crisp ink,
  * so no halo lightens the ink.
  */
 function paintLine(
@@ -198,19 +251,18 @@ function paintLine(
   { stroke, strokeWidth }: Readonly<Pick<LineShape, 'stroke' | 'strokeWidth'>>,
   backdrop: Backdrop,
 ): void {
-  const { x1, y1, x2, y2 } = line
-  const shaft = lineShaft({ ...line, strokeWidth })
-  const start = { x: x1, y: y1 }
-  const end = { x: x2, y: y2 }
-  const heads = [
-    line.startArrow ? arrowheadPoints(start, end, strokeWidth) : null,
-    line.endArrow ? arrowheadPoints(end, start, strokeWidth) : null,
-  ].filter((head): head is Arrowhead => head !== null)
+  const bent = isBent(line)
+  const curve = bent ? curveShaft({ ...line, strokeWidth }) : null
+  const shaft = bent ? null : lineShaft({ ...line, strokeWidth })
+  const heads = lineArrowheads({ ...line, strokeWidth })
   ctx.lineWidth = strokeWidth
   ctx.strokeStyle = stroke
   ctx.fillStyle = stroke
   withHalo(ctx, stroke, backdrop, () => {
-    if (shaft) {
+    if (curve) {
+      traceCurve(ctx, curve)
+      ctx.stroke()
+    } else if (shaft) {
       ctx.beginPath()
       ctx.moveTo(shaft.x1, shaft.y1)
       ctx.lineTo(shaft.x2, shaft.y2)
@@ -221,6 +273,13 @@ function paintLine(
       ctx.fill()
     }
   })
+}
+
+/** A piece of a bent line's curve: its shaft between the heads' bases (FS-KP5R3 R102). */
+function traceCurve(ctx: CanvasRenderingContext2D, { start, control, end }: CurvePiece): void {
+  ctx.beginPath()
+  ctx.moveTo(start.x, start.y)
+  ctx.quadraticCurveTo(control.x, control.y, end.x, end.y)
 }
 
 function traceArrowhead(ctx: CanvasRenderingContext2D, [tip, left, right]: Arrowhead): void {
@@ -241,21 +300,22 @@ function traceArrowhead(ctx: CanvasRenderingContext2D, [tip, left, right]: Arrow
  * `(lineHeight − fontSize) / 2`. The font box depends only on the font, so it is measured once per
  * shape on a fixed sample.
  */
-function paintText(ctx: CanvasRenderingContext2D, { x, y, text, fontSize, stroke }: TextShape, backdrop: Backdrop): void {
+function paintText(ctx: CanvasRenderingContext2D, shape: TextShape, families: FontFamilies, backdrop: Backdrop): void {
+  const { x, y, text, fontSize, stroke } = shape
   const lineHeight = textLineHeight(fontSize)
-  const baselineOffset = setTextFont(ctx, fontSize)
+  const baselineOffset = setTextFont(ctx, fontSize, fontOf(shape), families)
   const lines = textLines(text)
   ctx.fillStyle = stroke
   withHalo(ctx, stroke, backdrop, () => lines.forEach((line, i) => ctx.fillText(line, x, y + i * lineHeight + baselineOffset)))
 }
 
 /**
- * Sets the font and baseline for text at `fontSize` and returns where, below a line box's top, its
- * baseline sits (see `paintText`).
+ * Sets the font and baseline for text at `fontSize` in `font` and returns where, below a line box's
+ * top, its baseline sits (see `paintText`).
  */
-function setTextFont(ctx: CanvasRenderingContext2D, fontSize: number): number {
+function setTextFont(ctx: CanvasRenderingContext2D, fontSize: number, font: Font, families: FontFamilies): number {
   const lineHeight = textLineHeight(fontSize)
-  ctx.font = textFont(fontSize)
+  ctx.font = textFont(fontSize, font, families)
   const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('M')
   const hasFontBox = Boolean(ascent && descent)
   ctx.textBaseline = hasFontBox ? 'alphabetic' : 'top'
@@ -264,25 +324,44 @@ function setTextFont(ctx: CanvasRenderingContext2D, fontSize: number): number {
 
 /**
  * A box's Label, laid out afresh from its full text on every paint: each line filled at its
- * laid-out place, in the font of text, in the ink that reads on its backdrop: on a fill, the stroke
+ * laid-out place, in the shape's face, in the ink that reads on its backdrop: on a fill, the stroke
  * colour when it reads there, else black or white; unfilled, the stroke colour on the halo when too
  * dark. The layout already keeps every line inside the label area; the clip to the inside of the
  * stroke also holds glyphs that overhang their measured box, so nothing of a Label ever paints
  * outside its shape.
  */
-function paintBoxLabel(ctx: CanvasRenderingContext2D, shape: BoxShape, measurer: TextMeasurer, backdrop: Backdrop): void {
+function paintBoxLabel(
+  ctx: CanvasRenderingContext2D,
+  shape: BoxShape,
+  measurer: TextMeasurer,
+  families: FontFamilies,
+  backdrop: Backdrop,
+): void {
   if (shape.label === undefined) return
   const layout = layoutBoxLabel(shape.label, shape, measurer)
   if (layout.lines.length === 0) return
   ctx.save()
   clipInsideStroke(ctx, shape)
-  fillLabel(ctx, layout, labelInk(shape.stroke, shape.fill, backdrop))
+  fillLabel(ctx, layout, textFace(shape, families), labelInk(shape.stroke, shape.fill, backdrop))
   ctx.restore()
 }
 
-/** Fills each laid-out line of a Label in the font of text, in `ink` on its halo, if any. */
-function fillLabel(ctx: CanvasRenderingContext2D, { fontSize, lines }: Pick<BoxLabelLayout, 'fontSize' | 'lines'>, ink: LabelInk): void {
-  const baselineOffset = setTextFont(ctx, fontSize)
+/** A Label's face: its shape's font, and the families to resolve it with. */
+interface TextFace {
+  font: Font
+  families: FontFamilies
+}
+
+const textFace = (shape: { font?: Font }, families: FontFamilies): TextFace => ({ font: fontOf(shape), families })
+
+/** Fills each laid-out line of a Label in its face, in `ink` on its halo, if any. */
+function fillLabel(
+  ctx: CanvasRenderingContext2D,
+  { fontSize, lines }: Pick<BoxLabelLayout, 'fontSize' | 'lines'>,
+  { font, families }: TextFace,
+  ink: LabelInk,
+): void {
+  const baselineOffset = setTextFont(ctx, fontSize, font, families)
   ctx.fillStyle = ink.colour
   withHaloOf(ctx, ink.halo, () => lines.forEach((line) => ctx.fillText(line.text, line.x, line.y + baselineOffset)))
 }
@@ -307,6 +386,7 @@ function paintLabelledLine(
   ctx: CanvasRenderingContext2D,
   line: LineShape,
   measurer: TextMeasurer,
+  families: FontFamilies,
   backdrop: Backdrop,
   typed?: string,
 ): void {
@@ -325,7 +405,7 @@ function paintLabelledLine(
   paintLine(ctx, line, line, backdrop)
   ctx.restore()
   // A line has no fill: its Label's backdrop is the canvas.
-  if (typed === undefined) fillLabel(ctx, layout, labelInk(line.stroke, null, backdrop))
+  if (typed === undefined) fillLabel(ctx, layout, textFace(line, families), labelInk(line.stroke, null, backdrop))
 }
 
 function clipInsideStroke(ctx: CanvasRenderingContext2D, { type, x, y, width, height, strokeWidth }: BoxShape): void {

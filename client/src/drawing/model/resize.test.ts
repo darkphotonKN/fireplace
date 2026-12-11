@@ -8,7 +8,6 @@ const box: BoxShape = { id: 'b', type: 'rectangle', x: 100, y: 100, width: 100, 
 const oval: BoxShape = { ...box, id: 'o', type: 'ellipse' }
 const line: LineShape = { id: 'l', type: 'line', x1: 100, y1: 300, x2: 300, y2: 300, startArrow: false, endArrow: true, ...DEFAULT_STYLE, label: 'go' }
 const words: TextShape = { id: 't', type: 'text', x: 0, y: 0, text: 'hi', fontSize: 16, width: 16, height: 20, stroke: '#ffffff' }
-const canvas = { width: 1000, height: 800 }
 
 describe('shapeHandles', () => {
   it('should put eight handles on a box’s highlight box, 4 px out: sides, then corners', () => {
@@ -25,11 +24,18 @@ describe('shapeHandles', () => {
     expect(shapeHandles(oval)).toEqual(shapeHandles(box))
   })
 
-  it('should put a line’s two handles on its endpoints, start then end', () => {
+  it('should put a line’s three handles on its curve’s middle and its endpoints: bend, start, end', () => {
     expect(shapeHandles(line)).toEqual([
+      { handle: 'bend', x: 200, y: 300 },
       { handle: 'start', x: 100, y: 300 },
       { handle: 'end', x: 300, y: 300 },
     ])
+    // The normal of a line drawn left to right points down the canvas.
+    expect(shapeHandles({ ...line, bend: -30 })[0]).toEqual({ handle: 'bend', x: 200, y: 270 })
+  })
+
+  it('should give a zero-length line no bend handle, even with a bend kept', () => {
+    expect(shapeHandles({ ...line, x2: 100, bend: 30 }).map((h) => h.handle)).toEqual(['start', 'end'])
   })
 
   it('should give a text no handles', () => {
@@ -48,6 +54,14 @@ describe('handleAt', () => {
     expect(handleAt(box, point)).toBe(want)
   })
 
+  it('should keep the grab area 6 screen px at any zoom: 6 / zoom in drawing px', () => {
+    // 60 drawing px off the corner is 6 screen px at 10%; 1.5 is 6 at 400%.
+    expect(handleAt(box, { x: 264, y: 164 }, 0.1)).toBe('se')
+    expect(handleAt(box, { x: 265, y: 164 }, 0.1)).toBeNull()
+    expect(handleAt(box, { x: 205.5, y: 164 }, 4)).toBe('se')
+    expect(handleAt(box, { x: 206, y: 164 }, 4)).toBeNull()
+  })
+
   it('should let a corner win over an overlapping side on a tiny box', () => {
     const tiny: BoxShape = { ...box, width: 4, height: 4 }
     // n is at (102, 96), nw at (96, 96), ne at (108, 96): (100, 96) is within 6 of n and nw.
@@ -57,8 +71,15 @@ describe('handleAt', () => {
   it('should find a line’s ends, the end winning on a zero-length line', () => {
     expect(handleAt(line, { x: 103, y: 297 })).toBe('start')
     expect(handleAt(line, { x: 300, y: 305 })).toBe('end')
-    expect(handleAt(line, { x: 200, y: 300 })).toBeNull()
+    expect(handleAt(line, { x: 150, y: 300 })).toBeNull()
     expect(handleAt({ ...line, x2: 100 }, { x: 100, y: 300 })).toBe('end')
+  })
+
+  it('should find the bend handle at the curve’s middle, an end winning where they overlap', () => {
+    expect(handleAt(line, { x: 204, y: 296 })).toBe('bend')
+    expect(handleAt({ ...line, bend: 40 }, { x: 200, y: 340 })).toBe('bend')
+    // A 10 px line: its middle is 5 px from each end.
+    expect(handleAt({ ...line, x2: 110 }, { x: 105, y: 300 })).toBe('end')
   })
 
   it('should find none on a text', () => {
@@ -70,7 +91,7 @@ describe('reshape a box', () => {
   /** The box after grabbing `handle` at its own point and dragging it by (dx, dy). */
   function drag(handle: Handle, dx: number, dy: number, shift = false, shape: BoxShape = box) {
     const from = shapeHandles(shape).find((h) => h.handle === handle)!
-    const result = reshape(shape, handle, from, { x: from.x + dx, y: from.y + dy }, canvas, shift) as BoxShape
+    const result = reshape(shape, handle, from, { x: from.x + dx, y: from.y + dy }, shift) as BoxShape
     return { x: result.x, y: result.y, width: result.width, height: result.height }
   }
 
@@ -105,45 +126,82 @@ describe('reshape a box', () => {
     expect(drag('e', 20, 0, true)).toEqual({ x: 100, y: 100, width: 120, height: 60 })
   })
 
-  it('should clamp the pointer to the canvas, the corner keeping its offset from the grab', () => {
-    // Grabbed at the handle, 4 px outside the corner: the pointer stops at (1000, 800), the corner 4 px short.
-    expect(drag('se', 5000, 5000)).toEqual({ x: 100, y: 100, width: 896, height: 696 })
+  it('should follow the pointer as far as it goes, unclamped', () => {
+    expect(drag('se', 5000, 5000)).toEqual({ x: 100, y: 100, width: 5100, height: 5060 })
+    expect(drag('nw', -5000, -5000)).toEqual({ x: -4900, y: -4900, width: 5100, height: 5060 })
   })
 
   it('should keep id, style, Label and every other field', () => {
     const from = { x: 204, y: 164 }
-    expect(reshape(box, 'se', from, { x: 224, y: 174 }, canvas, false)).toEqual({ ...box, width: 120, height: 70 })
+    expect(reshape(box, 'se', from, { x: 224, y: 174 }, false)).toEqual({ ...box, width: 120, height: 70 })
   })
 
   it('should give back the shape itself when nothing changes', () => {
     const from = { x: 204, y: 164 }
-    expect(reshape(box, 'se', from, from, canvas, false)).toBe(box)
+    expect(reshape(box, 'se', from, from, false)).toBe(box)
   })
 })
 
 describe('reshape a line', () => {
   it('should move only the dragged end, the other fixed, arrowheads and Label kept', () => {
-    expect(reshape(line, 'end', { x: 300, y: 300 }, { x: 320, y: 250 }, canvas, false)).toEqual({ ...line, x2: 320, y2: 250 })
-    expect(reshape(line, 'start', { x: 100, y: 300 }, { x: 90, y: 310 }, canvas, false)).toEqual({ ...line, x1: 90, y1: 310 })
+    expect(reshape(line, 'end', { x: 300, y: 300 }, { x: 320, y: 250 }, false)).toEqual({ ...line, x2: 320, y2: 250 })
+    expect(reshape(line, 'start', { x: 100, y: 300 }, { x: 90, y: 310 }, false)).toEqual({ ...line, x1: 90, y1: 310 })
   })
 
   it('should keep the grab offset: a press 3 px off the end moves the end by the drag', () => {
-    expect(reshape(line, 'end', { x: 303, y: 300 }, { x: 313, y: 300 }, canvas, false)).toEqual({ ...line, x2: 310 })
+    expect(reshape(line, 'end', { x: 303, y: 300 }, { x: 313, y: 300 }, false)).toEqual({ ...line, x2: 310 })
   })
 
   it('should snap to 45° around the fixed end with Shift', () => {
-    const snapped = reshape(line, 'end', { x: 300, y: 300 }, { x: 300, y: 290 }, canvas, true) as LineShape
+    const snapped = reshape(line, 'end', { x: 300, y: 300 }, { x: 300, y: 290 }, true) as LineShape
     expect(snapped.x1).toBe(100)
     expect(snapped.y2).toBe(300)
     expect(snapped.x2).toBeCloseTo(100 + Math.hypot(200, 10))
   })
 
-  it('should clamp the pointer to the canvas', () => {
-    expect(reshape(line, 'end', { x: 300, y: 300 }, { x: -50, y: 900 }, canvas, false)).toEqual({ ...line, x2: 0, y2: 800 })
+  it('should follow the pointer into negative coordinates, unclamped', () => {
+    expect(reshape(line, 'end', { x: 300, y: 300 }, { x: -50, y: 900 }, false)).toEqual({ ...line, x2: -50, y2: 900 })
   })
 
   it('should follow the pointer however short while dragging', () => {
-    expect(reshape(line, 'end', { x: 300, y: 300 }, { x: 101, y: 300 }, canvas, false)).toEqual({ ...line, x2: 101 })
+    expect(reshape(line, 'end', { x: 300, y: 300 }, { x: 101, y: 300 }, false)).toEqual({ ...line, x2: 101 })
+  })
+
+  it('should keep the bend as either end moves, with or without Shift', () => {
+    const bent = { ...line, bend: 25 }
+    expect(reshape(bent, 'end', { x: 300, y: 300 }, { x: 320, y: 250 }, false)).toEqual({ ...bent, x2: 320, y2: 250 })
+    expect((reshape(bent, 'start', { x: 100, y: 300 }, { x: 100, y: 290 }, true) as LineShape).bend).toBe(25)
+  })
+})
+
+describe('reshape a line by its bend handle', () => {
+  // The line runs left to right along y = 300: its normal points down, +y.
+  it('should bend by the pointer’s movement across the line only, along it ignored, Shift ignored', () => {
+    expect(reshape(line, 'bend', { x: 200, y: 300 }, { x: 260, y: 340 }, false)).toEqual({ ...line, bend: 40 })
+    expect(reshape(line, 'bend', { x: 200, y: 300 }, { x: 140, y: 260 }, true)).toEqual({ ...line, bend: -40 })
+  })
+
+  it('should keep the grab offset and add to the bend it started with', () => {
+    const bent = { ...line, bend: 30 }
+    // Pressed 3 px below the handle at (200, 330), dragged 10 px further down.
+    expect(reshape(bent, 'bend', { x: 200, y: 333 }, { x: 200, y: 343 }, false)).toEqual({ ...line, bend: 40 })
+  })
+
+  it('should snap straight within 6 screen px of the straight midpoint, dropping the bend', () => {
+    const bent = { ...line, bend: 30 }
+    const straight = reshape(bent, 'bend', { x: 200, y: 330 }, { x: 200, y: 306 }, false)
+    expect(straight).toEqual(line)
+    expect('bend' in straight).toBe(false)
+    expect(reshape(bent, 'bend', { x: 200, y: 330 }, { x: 200, y: 307 }, false)).toEqual({ ...line, bend: 7 })
+    // At 400%, 6 screen px is 1.5 drawing px.
+    expect(reshape(bent, 'bend', { x: 200, y: 330 }, { x: 200, y: 302 }, false, 4)).toEqual({ ...line, bend: 2 })
+    expect(reshape(bent, 'bend', { x: 200, y: 330 }, { x: 200, y: 301.5 }, false, 4)).toEqual(line)
+  })
+
+  it('should give back the line itself for a press without movement, or a straight line left straight', () => {
+    const bent = { ...line, bend: 30 }
+    expect(reshape(bent, 'bend', { x: 200, y: 330 }, { x: 200, y: 330 }, false)).toBe(bent)
+    expect(reshape(line, 'bend', { x: 200, y: 300 }, { x: 230, y: 304 }, false)).toBe(line)
   })
 })
 
@@ -159,6 +217,7 @@ describe('handleCursor', () => {
     ['w', 'ew-resize'],
     ['start', 'move'],
     ['end', 'move'],
+    ['bend', 'move'],
   ])('should show %s as %s', (handle, want) => {
     expect(handleCursor(handle)).toBe(want)
   })
