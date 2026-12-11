@@ -2844,7 +2844,7 @@ refused (R179, charter default B5).
 - Re-aiming stored points on read, or any server-side reading of binds (ADR-0022).
 
 ## Change: Snap anywhere near the box
-Status: work-order
+Status: shipped
 Date: 2026-12-12
 
 Shipped, §Change: Arrows stick to boxes snaps a line end only when it comes within 24 screen px of
