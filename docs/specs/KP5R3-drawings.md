@@ -1698,3 +1698,340 @@ reason. Interaction: §Change: Room to breathe has no hand tool, so 1–6 stay s
 - Letter shortcuts (V, R, O and the like), rebinding keys, keys for style options or the zoom
   control. *(charter default C6)*
 - A shortcuts help sheet.
+
+## Change: Double-click to type
+Status: work-order
+Date: 2026-12-11
+
+Today a double-click under Select edits what it lands on and nothing else: the canvas sends
+`doubleClickAt` (`canvas/CanvasSurface.tsx onDoubleClick`, only under Select, not while an edit is
+open or Space pans), and the reducer opens the editor on the topmost hit or a lone selected
+shape's handle (`editor/editorState.ts`, `openEditorOn`), returning the state unchanged on empty
+space. New text is made only by the Text tool, whose press opens an edit at the press point in
+the Current style (`textPress`, `newTextStyle`). This change makes a double-click on empty space
+open new text there. Client only: `editor/editorState.ts`, `canvas/CanvasSurface.tsx` (its
+comment), `DrawingEditor.tsx` only if a test needs it. No document change. Decisions marked
+*charter default D1* are the board-polish charter's, approved by the owner. *Gap default* marks a
+detail picked here, with its reason. Interactions: the new text takes the Current font size,
+Medium (16px) on a fresh mount once §Change: Four text sizes lands (R124), and it is typed in the
+text editor whose keys §Change: Enter is a new line sets (R127–R130). Neither is needed for this
+section to ship.
+
+### Requirements
+
+- **R120.** **Double-click empty space to type.** Under Select, a double-click on empty space
+  opens an edit for new text at the double-click point, exactly as a Text-tool press there does:
+  its top-left is the point (in drawing space, through the view, R86), and it takes the Current
+  style's stroke, font size and font (`newTextStyle`). It opens even when something else is
+  selected: the Selection clears and the edit opens. *(charter default D1; the top-left at the
+  point is a gap default: the same place a Text-tool press puts it)*
+- **R121.** **What counts as empty.** Empty space is where today's double-click finds nothing to
+  edit: no lone selected shape's handle under the point and no topmost hit (a text, a box or line
+  near its stroke, or a label box). A double-click on a shape, a line's Label or a text still
+  edits it as today, and inside a box's label area still edits that box's Label. Only Select does
+  this; under Rectangle, Ellipse, Line, Arrow and Text a click keeps its behaviour and a
+  double-click opens nothing new. *(charter default D1)*
+- **R122.** **The edit is an ordinary new-text edit.** The tool stays Select throughout (the
+  toolbar shows Select pressed), and finishing it leaves Select with the new text selected, as a
+  finished Text-tool edit does (`commitText`). Finishing blank makes nothing: no step, no save. A
+  finished non-blank text is one undo step and one autosave, appended on top. A double-click
+  while an edit is open behaves as its presses do: the first press finishes the open edit (the
+  existing rule), and the double-click then opens new text at its point if that point is empty.
+  A double-click with Space held (a pan) or during a gesture opens nothing, as today. *(gap
+  default: reuse the Text tool's edit and today's press rules unchanged, so there is one way new
+  text is made)*
+
+### Acceptance Criteria
+
+- [ ] Under Select with nothing selected, a double-click on empty canvas opens the text editor
+      with its top-left at the double-click point, in the Current stroke, size and font.
+- [ ] With a rectangle selected, a double-click on empty canvas clears the Selection and opens the
+      text editor at the point.
+- [ ] Typing "hi" and clicking empty canvas adds one text at the point, selects it, leaves Select
+      as the tool, and adds one undo step; Undo removes it.
+- [ ] Double-clicking empty canvas and finishing without typing adds nothing: no undo step, no
+      save.
+- [ ] A double-click on a text edits that text; on a rectangle's stroke or inside its label area,
+      the rectangle's Label editor opens; on a line or its Label, the line's Label editor opens;
+      on a selected box's handle, that box's Label editor opens. None opens new text.
+- [ ] Under the Text, Rectangle, Ellipse, Line and Arrow tools, a double-click on empty canvas
+      opens no edit beyond what those tools' presses already do.
+- [ ] At 200% zoom after a pan, the new text's top-left is the drawing point under the
+      double-click, and the overlay sits there.
+- [ ] With Space held, a double-click pans and opens nothing.
+- [ ] Tests in `editor/editorState.test.ts` (and `DrawingEditor.test.tsx` for the overlay, using
+      the centred fixture coordinates the fitted open needs, R83) cover the above; `npm test`,
+      `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Something selected, double-click empty space | Selection clears, new text opens (R120). |
+| Double-click inside an unfilled box's label area | Edits that box's Label, as today (R121). |
+| Double-click on a shape under another tool | No change from today (R121). |
+| Edit open, double-click empty space elsewhere | The first press finishes it; the double-click opens new text there (R122). |
+| Finish blank | Nothing made, no step, no save (R122). |
+| Space held, or mid-gesture | Nothing opens (R122). |
+| Read-only viewer | No editor, no double-click (as today). |
+
+### Out of Scope
+
+- Double-click to type under any tool but Select. *(charter default D1)*
+- Double-click on empty space for anything else (zoom, a new box).
+- Centring the new text on the point, or any snapping.
+
+## Change: Four text sizes
+Status: work-order
+Date: 2026-12-11
+
+Text sizes today are three, `TEXT_SIZES = { S: 16, M: 24, L: 36 }` (`model/text.ts`), offered in
+the style panel as one segmented control (`model/style.ts STYLE_PALETTE.fontSizes`, built from
+`TEXT_SIZES`; `ui/StylePanel.tsx`, buttons "Font size S" with tooltips from `SIZE_WORDS`). The
+Current style starts at M (`DEFAULT_STYLE.fontSize: TEXT_SIZES.M`), so new text, box Labels and
+line Labels start at 24px. A shape stores its size as px (`fontSize`, any finite number > 0, R4),
+never the name, and a box Label shrinks to fit down to `MIN_LABEL_SIZE = 12` (`model/label.ts`).
+This change makes four sizes with a smaller default. Client only: `model/text.ts`,
+`ui/StylePanel.tsx`, comments in `model/style.ts`. No document change. Decisions marked *charter
+default D2* are the board-polish charter's, approved by the owner. *Gap default* marks a detail
+picked here, with its reason. Interaction: text opened by a double-click (§Change: Double-click
+to type, R120) takes the Current size, so it starts Medium too.
+
+### Requirements
+
+- **R123.** **Four sizes.** `TEXT_SIZES` becomes **Small 12 · Medium 16 · Large 24 · Extra large
+  36** px. The size group shows four buttons in that order, **S**, **M**, **L**, **XL**, named
+  "Font size S", "Font size M", "Font size L" and "Font size XL", with tooltips "Small",
+  "Medium", "Large" and "Extra large", marked with `aria-pressed` as today. The group's caption
+  stays "Text size" or "Label size" (as today), and the panel stays one group per row, fitting a
+  375 px screen. *(charter default D2; the names and tooltips follow the existing pattern, a gap
+  default)*
+- **R124.** **Medium is the default.** The Current style starts at Medium (16px) on every mount,
+  so new text, new box Labels and new line Labels are 16px until a size is picked
+  (`DEFAULT_STYLE.fontSize` stays `TEXT_SIZES.M`). *(charter default D2)*
+- **R125.** **Stored drawings keep their px.** No migration and no document change: a stored
+  `fontSize` is painted and measured as stored. The panel presses the size whose px equals the
+  shape's, so a stored 24px text now reads **L**, 16px reads M, 36px reads XL and 12px reads S; a
+  px that matches none presses none, as today. Picking a size re-measures a text (`resizeText`)
+  as today. *(charter default D2)*
+- **R126.** **The Label floor stays 12px.** A box Label shrinks to fit down to
+  `MIN_LABEL_SIZE = 12` as today. A Small Label is already at the floor, so it never shrinks: it
+  wraps, and a Label still too long is cut with the ellipsis at 12px, as a Label at the floor is
+  today. *(charter default D2; the Small-at-the-floor reading is what the existing
+  `Math.min(MIN_LABEL_SIZE, fontSize)` already does)*
+
+### Acceptance Criteria
+
+- [ ] `TEXT_SIZES` is `{ S: 12, M: 16, L: 24, XL: 36 }`; `STYLE_PALETTE.fontSizes` lists the four
+      in that order.
+- [ ] With nothing selected, the size group shows S, M, L and XL, named "Font size S" to "Font size
+      XL", with tooltips Small, Medium, Large and Extra large, and M pressed on a fresh mount.
+- [ ] A new text, a new rectangle's Label and a new line's Label are 16px on a fresh mount.
+- [ ] Picking XL on a selected text makes it 36px and re-measures its box in one undo step.
+- [ ] A stored drawing with a 24px text opens with the text painted at 24px and L pressed when it
+      is selected; a 16px text reads M; a 20px text presses none. Re-saving changes no
+      `fontSize`.
+- [ ] A Small (12px) Label too long for its box wraps at 12px and ends with the ellipsis; it never
+      paints below 12px.
+- [ ] The style panel with the size group fits a 375 px wide screen.
+- [ ] Tests in `model/text.test.ts`, `model/style.test.ts`, `model/label.test.ts` and
+      `ui/StylePanel.test.tsx` cover the above, and tests that assumed a 24px default are moved to
+      16px; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Old drawing with 16/24/36px shapes | Painted as stored; read as M / L / XL (R125). |
+| Shape with an off-palette px | Painted as stored; no size pressed (R125). |
+| Small Label too long for its box | Wraps and is cut with the ellipsis at 12px; no shrink below 12 (R126). |
+| Selection mixing 16px and 24px | No size pressed (`MIXED`), as today. |
+| Stale tab on the build before this change | Offers S/M/L at the old px; drawings stay readable both ways (px are stored). |
+
+### Out of Scope
+
+- Migrating stored sizes to keep their old name (a 24px text staying "M"). *(charter default D2)*
+- A custom size input, or sizes per face.
+- Changing the Label floor. *(charter default D2)*
+
+## Change: Enter is a new line
+Status: work-order
+Date: 2026-12-11
+
+The two editors key Enter differently today. The text editor (`ui/TextEditor.tsx`) leaves Enter
+to the textarea, so it types a new line, and finishes on Escape or when focus leaves. The Label
+editor (`ui/LabelEditor.tsx`) finishes on Enter, types a new line on Shift+Enter, cancels on
+Escape and finishes when focus leaves. Both leave keys that belong to an IME composition alone
+(`isComposing`, or Safari's `keyCode` 229). This change makes Enter a new line in both and gives
+both one finishing key. Client only: `ui/TextEditor.tsx`, `ui/LabelEditor.tsx`, one shared pure
+helper beside them. No document change. Decisions marked *charter default D3* are the
+board-polish charter's, approved by the owner. *Gap default* marks a detail picked here, with its
+reason. Interaction: the text a double-click opens (§Change: Double-click to type, R120) is typed
+in the same text editor, so these keys apply to it.
+
+### Requirements
+
+- **R127.** **Enter is a new line** in the text editor and in the Label editor, box and line
+  Labels alike. In a box Label it is a hard break inside the wrapped Label, and a line Label,
+  which never wraps, breaks only there. *(charter default D3)*
+- **R128.** **Modified Enter finishes.** Enter with **⌘, Ctrl, Alt or Shift** held finishes the
+  edit, keeping what was typed, in both editors and on every platform: no platform is sniffed
+  for the keys. The key is `preventDefault`ed and stopped, so no new line is typed and no page
+  key handler sees it. Finishing is the same finish a click outside gives: the text editor
+  commits (`commitText`), the Label editor commits (`commitLabel`). An Enter that belongs to an
+  IME composition stays the IME's, as today. *(charter default D3)*
+- **R129.** **Escape and clicking outside are unchanged.** Escape finishes a text and cancels a
+  Label; focus leaving for another element of the page finishes either; the window losing focus
+  doesn't. *(charter default D3)*
+- **R130.** **A finish hint.** While either editor is open, a small hint reads **"⌘↵ to finish"**
+  on a Mac and **"Alt↵ to finish"** elsewhere. It sits just below the editor's box, left-aligned
+  with a text and centred under a Label, at a fixed size (`text-xs`, not scaled by the zoom), in
+  the muted foreground, and takes no pointer events. Its text is the textarea's accessible
+  description (`aria-describedby`). A Mac is read from the browser's platform string (Mac, iPhone
+  or iPad), and only for the hint's words. *(charter default D3: the hint and its words; its
+  place, look, description and the platform test are gap defaults: the smallest hint that a
+  screen reader also gets, out of the way of the text)*
+
+### Acceptance Criteria
+
+- [ ] In the text editor, Enter types a new line and the edit stays open; ⌘+Enter, Ctrl+Enter,
+      Alt+Enter and Shift+Enter each finish it with the typed text kept and no extra new line.
+- [ ] In a box's Label editor, Enter types a new line and the edit stays open; ⌘, Ctrl, Alt and
+      Shift+Enter each finish it, keeping the Label as typed.
+- [ ] In a line's Label editor, Enter types a new line; the finished Label paints on two lines.
+- [ ] A finishing Enter is `preventDefault`ed and doesn't reach the page: the page's "Enter edits
+      the selected shape" doesn't reopen the editor after it.
+- [ ] Escape still finishes a text and cancels a Label; clicking outside still finishes either.
+- [ ] An Enter that belongs to an IME composition (`isComposing`, or `keyCode` 229) neither
+      finishes nor is prevented.
+- [ ] With a Mac platform string the hint reads "⌘↵ to finish", otherwise "Alt↵ to finish"; it
+      shows below the open editor, is the textarea's description, and is gone when the edit
+      finishes.
+- [ ] At 200% zoom the hint keeps its size and sits below the scaled editor.
+- [ ] Tests in `ui/TextEditor.test.tsx`, `ui/LabelEditor.test.tsx` and the new helper's test cover
+      the above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| IME composing, Enter pressed | The IME's; no finish, no prevent (R128). |
+| ⌘+Enter on Windows, Ctrl+Enter on a Mac | Finishes: any of the four modifiers works everywhere (R128). |
+| Label at the 200-character cap, Enter | No new line is added (the cap drops it, as any character); the edit stays open. |
+| Blank text finished with ⌘+Enter | Nothing made or the text removed, as any blank finish (existing rule). |
+| Editor near the canvas's bottom edge | The hint may be cut off by the canvas's edge; the keys still work (R130). |
+| Opened by the page's Enter on a selected shape | That Enter only opens it; the editor starts empty of new lines (as today). |
+
+### Out of Scope
+
+- Rebinding the finishing key, or per-platform finishing keys. *(charter default D3)*
+- Changing Escape's meaning in either editor. *(charter default D3)*
+- A shortcuts help sheet.
+
+## Change: Rounded boxes
+Status: work-order
+Date: 2026-12-11
+
+Rectangles have square corners today: `canvas/paint.ts paintShape` fills with `fillRect` and
+strokes with `strokeRect`, and a Label is clipped to the rectangle inside the stroke
+(`clipInsideStroke`). A rectangle stores its geometry and style (`model/shape.ts BoxShape`,
+`document/drawingDocument.ts boxFields`); optional fields have a precedent: a line's `bend` is
+written only when non-zero (R97), and any shape's `font` only when not Plain, a bad value making
+the document unreadable (R105). Arrowheads set the pattern for a style that only one type has: a
+panel group shown when the Selection holds that type, a Current value that starts each mount, and
+its own pick (`pickArrowheads`, `selectionArrowheads`, `rearrow`; R91–R95). This change adds a
+**Corners** group for rectangles, with rounded corners as the default. Client only:
+`model/shape.ts`, `model/style.ts`, `model/restyle.ts`, `editor/editorState.ts`,
+`canvas/paint.ts`, `document/drawingDocument.ts`, `ui/StylePanel.tsx`, `DrawingEditor.tsx`. The
+document stays version 3 with one optional field. Decisions marked *charter default D4* are the
+board-polish charter's, approved by the owner. *Gap default* marks a detail picked here, with its
+reason.
+
+### Requirements
+
+- **R131.** **The Corners group.** The style panel gains a **Corners** group, a segmented control,
+  after Arrowheads and before the size group: **Sharp**, **Round**, **Rounder**, named "Corners
+  sharp", "Corners round" and "Corners rounder", tooltips "Sharp", "Round" and "Rounder",
+  marked with `aria-pressed`. Each shows a small square outline with that corner, drawn in CSS
+  (radius 0, 3 and 6 px), hidden from assistive tech. *(charter default D4: the group and its
+  three choices; the place and the CSS marks are gap defaults: shape groups before text groups,
+  and no icon dependency)*
+- **R132.** **What it shows.** With a selection, the group shows when the Selection holds at least
+  one rectangle, and reads only the rectangles: one choice when they agree, none pressed when they
+  differ (`MIXED`). A Selection with no rectangle (only ellipses, lines and text) hides it. With
+  nothing selected it shows the Current corners. *(charter default D4: rectangles only; the
+  display rules are Arrowheads' (R92), a gap default)*
+- **R133.** **Picking, and the next rectangle.** A pick with a selection changes every selected
+  rectangle in one change: one undo step, one autosave. Other shapes are untouched, and a pick
+  that changes no rectangle is no change (no step, no save). Every pick also becomes the Current
+  corners, which start **Round** on every mount. The Rectangle tool draws with the Current
+  corners, fixed at the press as a draft's arrowheads are, and its preview shows them. A pick
+  mid-gesture changes only the Current corners. An open text or Label edit commits first, as for
+  every pick. *(charter default D4: applies to selected rectangles and the next one; the rest
+  follows Arrowheads, R93–R95, a gap default)*
+- **R134.** **Stored.** A rectangle may carry an optional **`corners`**: `"sharp"` or
+  `"rounder"`. Round is stored as no key, so every rectangle without the field, existing ones
+  included, reads Round, and a drawing with only Round rectangles serializes as before. On read,
+  a `corners` on a rectangle must be `"sharp"`, `"round"` or `"rounder"`, or the whole document is
+  unreadable (R4); `"round"` reads as Round and is written as absent. A `corners` on any other
+  type is ignored and not written, as a `bend` on a box is today. The field is written after
+  `fontSize`, before `label`. The version stays 3. *(charter default D4: absent = Round, only
+  Sharp and Rounder stored; the strict read, `"round"` accepted, other types ignored and the
+  field's place are gap defaults following `font` (R105) and `bend` (R97))*
+- **R135.** **Painted.** A rectangle's fill and stroke follow one rounded path on its box, the
+  stroke centred on the edge as today. The corner radius, in drawing px, is **Sharp 0, Round 8,
+  Rounder 20**, capped at half the box's shorter side; it scales with the zoom like the rest of
+  the drawing and doesn't change with the stroke width. Every place that paints a rectangle
+  shows it: the canvas, the draw preview, the halo pass under too-dark ink, and thumbnails
+  (R49). *(charter default D4: radii and the cap)*
+- **R136.** **Hit-testing, bounds and Labels stay rectangular.** A press in the cut-off corner of
+  a rounded rectangle still hits it; its bounds, selection outline, handles, Marquee test and
+  resize are the box's; its Label is laid out and clipped to the rectangle inside the stroke as
+  today. The Label's padding keeps it inside the curve at every radius (at Rounder the curve is
+  about 3 px in at the padding line). Ellipses, lines and text are unchanged. *(charter default
+  D4)*
+
+### Acceptance Criteria
+
+- [ ] With nothing selected, the style panel shows Corners with Sharp, Round and Rounder, named
+      and with tooltips, and Round pressed on a fresh mount.
+- [ ] Selecting a rectangle shows Corners with its value pressed; a Sharp and a Round rectangle
+      together press none; a selection of only ellipses, lines and text hides the group.
+- [ ] Picking Rounder on two selected rectangles and an ellipse rounds both rectangles, leaves the
+      ellipse, in one undo step and one save; Undo restores them.
+- [ ] Picking Round on a selection of Round rectangles changes nothing: no step, no save.
+- [ ] After picking Sharp with nothing selected, the Rectangle tool's preview and the drawn
+      rectangle are Sharp.
+- [ ] An existing drawing's rectangles (no `corners`) paint Round and re-save to the same string.
+- [ ] A Sharp rectangle stores `"corners": "sharp"`, a Rounder one `"rounder"`, a Round one no
+      key; each reads back the same.
+- [ ] A document with `"corners": "oval"` on a rectangle is unreadable (R4); `"corners": "round"`
+      reads Round and is written without the key; `"corners": "sharp"` on an ellipse is dropped.
+- [ ] The rounded path's radius is 8 (Round) and 20 (Rounder) on a large box, and half the shorter
+      side on a 24×100 box at Rounder; fill and stroke follow the same path.
+- [ ] A press in the cut-off corner of a Rounder rectangle selects it; its selection outline and
+      handles are the box's.
+- [ ] A new thumbnail paints rectangles with their corners.
+- [ ] Tests in `model/restyle.test.ts`, `editor/editorState.test.ts`, `canvas/paint.test.ts`,
+      `document/drawingDocument.test.ts`, `ui/StylePanel.test.tsx` and `thumbnail.test.ts` cover
+      the above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Old drawing, no `corners` anywhere | Rectangles paint Round; re-saves byte-identical (R134). |
+| Box smaller than twice the radius | Radius capped at half the shorter side (R135). |
+| Press in a rounded-off corner | Hits the rectangle (R136). |
+| Labelled Rounder rectangle | Label laid out and clipped as today; stays inside the curve (R136). |
+| Pick while a rectangle is being drawn | Only the Current corners change; the draft keeps its own (R133). |
+| Selection of only stale ids | The panel shows the Current style and corners, as today. |
+| Thumbnails stored before this change | Keep square corners until the drawing is next saved. |
+| Stale tab on the build before this change saves | Drops the `corners` keys it doesn't know; those rectangles read Round. Accepted: v3 stays (Bounds). |
+| Copy, paste, duplicate | The copy keeps its corners. |
+
+### Out of Scope
+
+- Corners on ellipses, lines or text, or a free radius input. *(charter default D4)*
+- Rounded hit-testing, bounds or Label clipping. *(charter default D4)*
+- Per-corner radii.

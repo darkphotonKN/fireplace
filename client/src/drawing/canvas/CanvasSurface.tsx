@@ -308,8 +308,8 @@ export function CanvasSurface({
   }
 
   // The double-click's presses have already selected (and maybe moved) under Select; the dblclick
-  // that follows opens the editor on a text or a box's Label. While
-  // editing, presses only finish it; with Space held, they panned.
+  // that follows opens the editor on what it hits (a text, or a box's or line's Label), or new
+  // text on empty space (R120). While editing, presses only finish it; with Space held, they panned.
   const onDoubleClick = (event: MouseEvent<HTMLCanvasElement>) => {
     if (event.button !== 0 || tool !== 'select' || onFinishEdit || pan.primaryPans) return
     dispatch({ type: 'doubleClickAt', point: pointOf(event) })

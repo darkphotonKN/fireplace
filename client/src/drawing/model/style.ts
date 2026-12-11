@@ -31,7 +31,7 @@ export type LineStyle = Omit<Style, 'fill'>
  */
 const PALETTE_COLOURS = ['#2B211C', '#E07A5F', '#F2A98A', '#B9583F', '#EC9B5F'] as const
 
-/** The default style: the ink, 2px, no fill, font size M. */
+/** The default style: the ink, 2px, no fill, font size M (Medium, 16px; FS-KP5R3 R124). */
 export const DEFAULT_STYLE: Readonly<Style> = Object.freeze({ stroke: PALETTE_COLOURS[0], fill: null, strokeWidth: 2, fontSize: TEXT_SIZES.M })
 
 /** The default style the Current style starts as: DEFAULT_STYLE, font size M, in Plain (R106). */

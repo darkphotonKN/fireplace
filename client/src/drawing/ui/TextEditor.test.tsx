@@ -180,10 +180,44 @@ describe('TextEditor', () => {
     })
   }
 
-  it('should not commit on Enter', () => {
+  it('should leave plain Enter to the textarea, as a new line, the edit staying open (FS-KP5R3 R127)', () => {
     const { textarea, onCommit } = renderEditor()
 
     expect(fireEvent.keyDown(textarea, { key: 'Enter' })).toBe(true)
     expect(onCommit).not.toHaveBeenCalled()
+  })
+
+  for (const modifier of ['metaKey', 'ctrlKey', 'altKey', 'shiftKey']) {
+    it(`should commit on Enter with ${modifier}, preventDefault it and keep it from the page (R128)`, () => {
+      const { textarea, onCommit } = renderEditor({ text: 'ab' })
+      const onDocument = vi.fn()
+      document.addEventListener('keydown', onDocument)
+
+      const notCancelled = fireEvent.keyDown(textarea, { key: 'Enter', [modifier]: true })
+
+      document.removeEventListener('keydown', onDocument)
+      expect(onCommit).toHaveBeenCalledTimes(1)
+      expect(notCancelled).toBe(false)
+      expect(onDocument).not.toHaveBeenCalled()
+    })
+  }
+
+  it('should leave a modified Enter to an IME composition: no commit, not prevented', () => {
+    const { textarea, onCommit } = renderEditor()
+
+    expect(fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true, isComposing: true })).toBe(true)
+    expect(onCommit).not.toHaveBeenCalled()
+  })
+
+  it('should show the finish hint below itself as its description, its size not scaled by the zoom (R130)', () => {
+    render(<TextEditor edit={{ ...edit, text: 'ab' }} measurer={fakeTextMeasurer()} backdrop={DARK} onChange={vi.fn()} onCommit={vi.fn()} view={{ x: 0, y: 0, zoom: 2 }} />)
+    const textarea = screen.getByRole('textbox', { name: 'Text' })
+    const hint = screen.getByText(/↵ to finish$/)
+
+    expect(textarea).toHaveAccessibleDescription(hint.textContent!)
+    // Left-aligned with the text at (80, 100) on screen, below its one 30px line at 2×.
+    expect(hint.style.left).toBe('80px')
+    expect(parseFloat(hint.style.top)).toBeGreaterThanOrEqual(100 + 30 * 2)
+    expect(hint.style.fontSize).toBe('')
   })
 })

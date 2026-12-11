@@ -26,18 +26,19 @@ describe('STYLE_PALETTE', () => {
     expect(STYLE_PALETTE.widths.find((w) => w.value === DEFAULT_STYLE.strokeWidth)?.name).toBe('medium')
   })
 
-  it('should offer font sizes S 16, M 24 and L 36 px, the text sizes', () => {
+  it('should offer font sizes S 12, M 16, L 24 and XL 36 px, the text sizes', () => {
     expect(STYLE_PALETTE.fontSizes).toEqual([
-      { name: 'S', value: 16 },
-      { name: 'M', value: 24 },
-      { name: 'L', value: 36 },
+      { name: 'S', value: 12 },
+      { name: 'M', value: 16 },
+      { name: 'L', value: 24 },
+      { name: 'XL', value: 36 },
     ])
   })
 })
 
 describe('DEFAULT_CURRENT_STYLE', () => {
   it('should be the default shape style at font size M, in Plain (FS-KP5R3 R106)', () => {
-    expect(DEFAULT_CURRENT_STYLE).toEqual({ ...DEFAULT_STYLE, fontSize: 24, font: 'plain' })
+    expect(DEFAULT_CURRENT_STYLE).toEqual({ ...DEFAULT_STYLE, fontSize: 16, font: 'plain' })
     expect(DEFAULT_STYLE).not.toHaveProperty('font')
     expect(STYLE_PALETTE.fontSizes.find((s) => s.value === DEFAULT_CURRENT_STYLE.fontSize)?.name).toBe('M')
   })

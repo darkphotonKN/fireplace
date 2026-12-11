@@ -1,3 +1,4 @@
+import { cornersOf, withCorners, type Corners } from './corners'
 import type { ArrowFlags, Drawing, Shape } from './shape'
 import { sameColour, type Arrowheads, type Style } from './style'
 import { fontOf, resizeText, withFont, type TextMeasurer } from './text'
@@ -135,9 +136,18 @@ export function withArrowheads(flags: Readonly<ArrowFlags>, choice: Arrowheads):
  * null when no selected shape exists, so the panel shows the Current arrowheads.
  */
 export function selectionArrowheads(shapes: Drawing, ids: ReadonlySet<string>): Arrowheads | typeof MIXED | undefined | null {
+  return shownBy(shapes, ids, (shape) => (shape.type === 'line' ? arrowheadsOf(shape) : undefined))
+}
+
+/**
+ * A one-type group's value for the Selection: what `read` gives the selected shapes of that type
+ * (undefined for any other), shared or `MIXED`; undefined when no selected shape has it, null when
+ * no selected shape exists.
+ */
+function shownBy<T>(shapes: Drawing, ids: ReadonlySet<string>, read: (shape: Shape) => T | undefined): T | typeof MIXED | undefined | null {
   const selected = shapes.filter((shape) => ids.has(shape.id))
   if (selected.length === 0) return null
-  const shown = new Set(selected.flatMap((shape) => (shape.type === 'line' ? [arrowheadsOf(shape)] : [])))
+  const shown = new Set(selected.flatMap((shape) => read(shape) ?? []))
   if (shown.size === 0) return undefined
   return shown.size === 1 ? [...shown][0] : MIXED
 }
@@ -155,6 +165,30 @@ export function rearrow(shapes: Drawing, ids: ReadonlySet<string>, choice: Arrow
     if (startArrow === shape.startArrow && endArrow === shape.endArrow) return shape
     changed = true
     return { ...shape, startArrow, endArrow }
+  })
+  return changed ? next : shapes
+}
+
+/**
+ * The Corners group's value for the Selection (R132), read from its rectangles only: their shared
+ * choice, or `MIXED`. Undefined when live shapes are selected but none is a rectangle (the group
+ * hides); null when no selected shape exists, so the panel shows the Current corners.
+ */
+export function selectionCorners(shapes: Drawing, ids: ReadonlySet<string>): Corners | typeof MIXED | undefined | null {
+  return shownBy(shapes, ids, (shape) => (shape.type === 'rectangle' ? cornersOf(shape) : undefined))
+}
+
+/**
+ * Sets `corners` on every rectangle in `ids` (R133), Round as no key; ellipses, lines and text are
+ * left alone. Returns `shapes` itself when no rectangle changed (no step, no save), and keeps every
+ * untouched shape as the same object.
+ */
+export function recorner(shapes: Drawing, ids: ReadonlySet<string>, corners: Corners): Drawing {
+  let changed = false
+  const next = shapes.map((shape) => {
+    if (shape.type !== 'rectangle' || !ids.has(shape.id) || cornersOf(shape) === corners) return shape
+    changed = true
+    return withCorners(shape, corners)
   })
   return changed ? next : shapes
 }

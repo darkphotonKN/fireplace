@@ -1,3 +1,4 @@
+import { withCorners, type Corners } from './corners'
 import type { Box, Point } from './geometry'
 import type { BoxStyle, LineStyle, Style } from './style'
 import { withFont } from './text'
@@ -17,6 +18,11 @@ export interface BoxShape extends BoxStyle {
   y: number
   width: number
   height: number
+  /**
+   * How round its corners are (FS-KP5R3 R134): meaningful only on a rectangle. Absent is Round, so
+   * every rectangle without it, existing ones included, paints Round; see `model/corners.ts`.
+   */
+  corners?: Corners
   label?: string
 }
 
@@ -64,11 +70,11 @@ export type Shape = BoxShape | LineShape | TextShape
 
 /**
  * The geometry of a shape still being drawn: no id and no style of its own (it paints in the style
- * the new shape will get). A box shape previews as its box, a line as its endpoints and arrowhead
- * flags.
+ * the new shape will get). A box shape previews as its box, a rectangle with its corners (R133), a
+ * line as its endpoints and arrowhead flags.
  */
 export type ShapePreview =
-  | { type: BoxType; box: Box }
+  | { type: BoxType; box: Box; corners?: Corners }
   | Pick<LineShape, 'type' | 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow'>
 
 /** Which ends of a line carry an arrowhead: set by the tool that draws it and by an Arrowheads pick. */
@@ -81,12 +87,14 @@ export const NO_ARROWS: Readonly<ArrowFlags> = Object.freeze({ startArrow: false
 export type Drawing = Shape[]
 
 /**
- * Makes an unlabelled shape filling `box` in `style` (the Current style);
- * production passes `crypto.randomUUID` as `newId`.
+ * Makes an unlabelled shape filling `box` in `style` (the Current style), a rectangle with
+ * `corners` (Round, stored as no key, by default; R133); an ellipse never carries them.
+ * Production passes `crypto.randomUUID` as `newId`.
  */
-export function createShape(type: BoxType, box: Box, newId: () => string, style: Readonly<BoxStyle>): BoxShape {
+export function createShape(type: BoxType, box: Box, newId: () => string, style: Readonly<BoxStyle>, corners?: Corners): BoxShape {
   const { stroke, fill, strokeWidth, fontSize, font } = style
-  return withFont({ id: newId(), type, x: box.x, y: box.y, width: box.width, height: box.height, stroke, fill, strokeWidth, fontSize }, font)
+  const shape = withFont({ id: newId(), type, x: box.x, y: box.y, width: box.width, height: box.height, stroke, fill, strokeWidth, fontSize }, font)
+  return type === 'rectangle' ? withCorners(shape, corners) : shape
 }
 
 /**

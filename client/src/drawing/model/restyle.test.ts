@@ -1,22 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { MIXED, rearrow, restyle, selectionArrowheads, selectionStyle, selectsOnlyLabelled } from './restyle'
+import { MIXED, rearrow, recorner, restyle, selectionArrowheads, selectionCorners, selectionStyle, selectsOnlyLabelled } from './restyle'
 import type { BoxShape, Drawing, LineShape, TextShape } from './shape'
 import { DEFAULT_STYLE } from './style'
 import { buildText, TEXT_SIZES } from './text'
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
 
 const measurer = fakeTextMeasurer()
-const rect: BoxShape = { id: 'r', type: 'rectangle', x: 10, y: 20, width: 30, height: 40, ...DEFAULT_STYLE }
-const ellipse: BoxShape = { id: 'e', type: 'ellipse', x: 50, y: 60, width: 30, height: 40, ...DEFAULT_STYLE }
+// Every fixture at 24px, so the boxes, the line and the text share one size.
+const rect: BoxShape = { id: 'r', type: 'rectangle', x: 10, y: 20, width: 30, height: 40, ...DEFAULT_STYLE, fontSize: 24 }
+const ellipse: BoxShape = { id: 'e', type: 'ellipse', x: 50, y: 60, width: 30, height: 40, ...DEFAULT_STYLE, fontSize: 24 }
 const line: LineShape = {
   id: 'l', type: 'line', x1: 0, y1: 0, x2: 50, y2: 0, startArrow: false, endArrow: false, stroke: '#1e1e1e', strokeWidth: 2, fontSize: 24,
 }
-/** 'hi\nabc' at size M with the fake measurer: 3 × 12 = 36 wide, 2 × 30 = 60 tall. */
-const words: TextShape = buildText({ x: 5, y: 6 }, 'hi\nabc', TEXT_SIZES.M, '#1e1e1e', 'w', fakeTextMeasurer())
+/** 'hi\nabc' at size L (24px) with the fake measurer: 3 × 12 = 36 wide, 2 × 30 = 60 tall. */
+const words: TextShape = buildText({ x: 5, y: 6 }, 'hi\nabc', TEXT_SIZES.L, '#1e1e1e', 'w', fakeTextMeasurer())
 
 describe('restyle font size', () => {
   it('should set a text fontSize to the px number and re-measure its width/height at it', () => {
-    const [next] = restyle([words], new Set(['w']), { fontSize: TEXT_SIZES.L }, measurer)
+    const [next] = restyle([words], new Set(['w']), { fontSize: TEXT_SIZES.XL }, measurer)
 
     expect(next).toEqual({ ...words, fontSize: 36, width: 3 * 18, height: 2 * 36 * 1.25 })
   })
@@ -24,7 +25,7 @@ describe('restyle font size', () => {
   it('should re-measure with the given measurer at the new size', () => {
     const spy = fakeTextMeasurer()
 
-    restyle([words], new Set(['w']), { fontSize: TEXT_SIZES.S }, spy)
+    restyle([words], new Set(['w']), { fontSize: TEXT_SIZES.M }, spy)
 
     expect(spy.lineWidth.mock.calls).toEqual([
       ['hi', 16, 'plain'],
@@ -33,7 +34,7 @@ describe('restyle font size', () => {
   })
 
   it('should set stroke and font size together on a text in one change', () => {
-    const [next] = restyle([words], new Set(['w']), { stroke: '#e03131', fontSize: TEXT_SIZES.L }, measurer)
+    const [next] = restyle([words], new Set(['w']), { stroke: '#e03131', fontSize: TEXT_SIZES.XL }, measurer)
 
     expect(next).toMatchObject({ stroke: '#e03131', fontSize: 36, width: 54, height: 90 })
   })
@@ -41,7 +42,7 @@ describe('restyle font size', () => {
   it('should set the font size of a box, an ellipse and a line, changing nothing else on them', () => {
     const shapes = [rect, ellipse, line, words]
 
-    const next = restyle(shapes, new Set(['r', 'e', 'l', 'w']), { fontSize: TEXT_SIZES.L }, measurer)
+    const next = restyle(shapes, new Set(['r', 'e', 'l', 'w']), { fontSize: TEXT_SIZES.XL }, measurer)
 
     expect(next).toEqual([
       { ...rect, fontSize: 36 },
@@ -55,20 +56,20 @@ describe('restyle font size', () => {
     const spy = fakeTextMeasurer()
     const shapes = [words]
 
-    expect(restyle(shapes, new Set(['w']), { fontSize: TEXT_SIZES.M }, spy)).toBe(shapes)
+    expect(restyle(shapes, new Set(['w']), { fontSize: TEXT_SIZES.L }, spy)).toBe(shapes)
     expect(spy.lineWidth).not.toHaveBeenCalled()
   })
 
   it('should return the same list when the selected boxes and lines already have the size', () => {
     const shapes = [rect, line, words]
 
-    expect(restyle(shapes, new Set(['r', 'l']), { fontSize: TEXT_SIZES.M }, measurer)).toBe(shapes)
+    expect(restyle(shapes, new Set(['r', 'l']), { fontSize: TEXT_SIZES.L }, measurer)).toBe(shapes)
   })
 
   it('should resize an off-choice loaded size to the pick', () => {
     const loaded: TextShape = { ...words, fontSize: 20 }
 
-    expect(restyle([loaded], new Set(['w']), { fontSize: TEXT_SIZES.M }, measurer)).toEqual([words])
+    expect(restyle([loaded], new Set(['w']), { fontSize: TEXT_SIZES.L }, measurer)).toEqual([words])
   })
 })
 
@@ -300,5 +301,63 @@ describe('selectionArrowheads', () => {
     ['only stale ids as null', ['gone'], null],
   ])('should read %s', (_, ids, want) => {
     expect(selectionArrowheads(shapes, new Set(ids))).toBe(want)
+  })
+})
+
+describe('recorner (FS-KP5R3 R133)', () => {
+  const sharp: BoxShape = { ...rect, id: 's', corners: 'sharp' }
+  const round: BoxShape = { ...rect, id: 'o' }
+  const rounder: BoxShape = { ...rect, id: 'u', corners: 'rounder' }
+
+  it.each<[string, BoxShape, Parameters<typeof recorner>[2], BoxShape]>([
+    ['Rounder rounds a Sharp rectangle', sharp, 'rounder', { ...sharp, corners: 'rounder' }],
+    ['Sharp sets a Round rectangle Sharp', round, 'sharp', { ...round, corners: 'sharp' }],
+    ['Round on a Rounder rectangle stores no key', rounder, 'round', { ...rect, id: 'u' }],
+  ])('%s', (_, shape, choice, want) => {
+    // toStrictEqual, so a `corners: undefined` left behind fails.
+    expect(recorner([shape], new Set([shape.id]), choice)).toStrictEqual([want])
+  })
+
+  it('should change every selected rectangle in one list, leaving the ellipse, a line, a text and unselected rectangles as the same objects', () => {
+    const shapes: Drawing = [sharp, ellipse, round, line, words, rounder]
+
+    const next = recorner(shapes, new Set(['s', 'e', 'o', 'l', 'w']), 'rounder')
+
+    expect(next).toEqual([{ ...sharp, corners: 'rounder' }, ellipse, { ...round, corners: 'rounder' }, line, words, rounder])
+    for (const i of [1, 3, 4, 5]) expect(next[i]).toBe(shapes[i])
+  })
+
+  it.each<[string, Drawing, string[], Parameters<typeof recorner>[2]]>([
+    ['Round on Round rectangles', [round, { ...round, id: 'o2' }], ['o', 'o2'], 'round'],
+    ['Sharp on a Sharp rectangle', [sharp], ['s'], 'sharp'],
+    ['a pick on a selection with no rectangle', [ellipse, line, words], ['e', 'l', 'w'], 'sharp'],
+    ['a stale id', [round], ['gone'], 'sharp'],
+  ])('should return the same list for %s (no step, no save)', (_, shapes, ids, choice) => {
+    expect(recorner(shapes, new Set(ids), choice)).toBe(shapes)
+  })
+})
+
+describe('selectionCorners (FS-KP5R3 R132)', () => {
+  const shapes: Drawing = [
+    { ...rect, id: 'round' },
+    { ...rect, id: 'round2' },
+    { ...rect, id: 'sharp', corners: 'sharp' },
+    { ...rect, id: 'rounder', corners: 'rounder' },
+    ellipse,
+    line,
+    words,
+  ]
+
+  it.each<[string, string[], ReturnType<typeof selectionCorners>]>([
+    ['a rectangle with no corners as Round', ['round'], 'round'],
+    ['a Sharp rectangle as Sharp', ['sharp'], 'sharp'],
+    ['two Round rectangles as Round', ['round', 'round2'], 'round'],
+    ['a Sharp and a Round rectangle as MIXED', ['sharp', 'round'], MIXED],
+    ['only the rectangles, beside an ellipse, a line and a text', ['rounder', 'e', 'l', 'w'], 'rounder'],
+    ['ellipses, lines and text alone as hidden (undefined)', ['e', 'l', 'w'], undefined],
+    ['nothing selected as null (the Current corners)', [], null],
+    ['only stale ids as null', ['gone'], null],
+  ])('should read %s', (_, ids, want) => {
+    expect(selectionCorners(shapes, new Set(ids))).toBe(want)
   })
 })

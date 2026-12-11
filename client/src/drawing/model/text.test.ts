@@ -25,14 +25,14 @@ function fakeMeasurer() {
 }
 
 describe('text tunables', () => {
-  it('should name S/M/L as 16/24/36 px, a 1.25 line height and one sans-serif stack', () => {
-    expect(TEXT_SIZES).toEqual({ S: 16, M: 24, L: 36 })
+  it('should name S/M/L/XL as 12/16/24/36 px, a 1.25 line height and one sans-serif stack', () => {
+    expect(TEXT_SIZES).toEqual({ S: 12, M: 16, L: 24, XL: 36 })
     expect(TEXT_LINE_HEIGHT).toBe(1.25)
     expect(TEXT_FONT_FAMILY).toMatch(/sans-serif$/)
   })
 
   it('should give new text the default stroke and size M from the default style, in Plain (no font key)', () => {
-    expect(newTextStyle(DEFAULT_CURRENT_STYLE)).toEqual({ stroke: DEFAULT_STYLE.stroke, fontSize: 24 })
+    expect(newTextStyle(DEFAULT_CURRENT_STYLE)).toEqual({ stroke: DEFAULT_STYLE.stroke, fontSize: 16 })
   })
 
   it('should build the canvas font string from the px size and the face\'s family', () => {
@@ -140,7 +140,7 @@ describe('buildText', () => {
 
 describe('newTextStyle', () => {
   it('should take the Current stroke as the text colour, the Current font size and the Current font', () => {
-    const current: Style = { stroke: '#e03131', fill: '#ffffff', strokeWidth: 4, fontSize: TEXT_SIZES.L, font: 'hand' }
+    const current: Style = { stroke: '#e03131', fill: '#ffffff', strokeWidth: 4, fontSize: TEXT_SIZES.XL, font: 'hand' }
     expect(newTextStyle(current)).toEqual({
       stroke: '#e03131',
       fontSize: 36,
@@ -153,8 +153,8 @@ describe('resizeText', () => {
   const shape = buildText({ x: 10, y: 20 }, 'ab\ncde', 24, '#e03131', 't1', fakeMeasurer())
 
   const cases: { name: string; fontSize: number; want: { width: number; height: number } }[] = [
-    { name: 'L', fontSize: 36, want: { width: 3 * 3.6, height: 2 * 36 * 1.25 } },
-    { name: 'S', fontSize: 16, want: { width: 3 * 1.6, height: 2 * 16 * 1.25 } },
+    { name: 'XL', fontSize: 36, want: { width: 3 * 3.6, height: 2 * 36 * 1.25 } },
+    { name: 'M', fontSize: 16, want: { width: 3 * 1.6, height: 2 * 16 * 1.25 } },
     { name: 'an off-choice size', fontSize: 20, want: { width: 6, height: 2 * 20 * 1.25 } },
   ]
   for (const tc of cases) {

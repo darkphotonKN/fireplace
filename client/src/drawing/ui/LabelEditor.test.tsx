@@ -74,7 +74,7 @@ describe('LabelEditor', () => {
     expect(textarea.style.overflowX).toBe('hidden')
   })
 
-  it('should never wrap when the layout says so, as on a line, where only Shift+Enter breaks', () => {
+  it('should never wrap when the layout says so, as on a line, where only Enter breaks', () => {
     const { textarea } = renderEditor({ at: { ...layout, wrap: false } })
 
     expect(textarea.style).toMatchObject({ whiteSpace: 'pre', overflowX: 'hidden', overflowY: 'hidden' })
@@ -110,20 +110,23 @@ describe('LabelEditor', () => {
     expect(onChange).toHaveBeenCalledWith('a\nb')
   })
 
-  it('should finish on Enter, preventDefault it and keep it from the page', () => {
+  it('should leave plain Enter to the textarea, as a new line, the edit staying open (FS-KP5R3 R127)', () => {
     const { textarea, onCommit, onCancel } = renderEditor()
 
-    expect(press(textarea, { key: 'Enter' })).toEqual({ notCancelled: false, reachedPage: false })
-    expect(onCommit).toHaveBeenCalledTimes(1)
+    expect(press(textarea, { key: 'Enter' }).notCancelled).toBe(true)
+    expect(onCommit).not.toHaveBeenCalled()
     expect(onCancel).not.toHaveBeenCalled()
   })
 
-  it('should leave Shift+Enter to the textarea, as a new line', () => {
-    const { textarea, onCommit } = renderEditor()
+  for (const modifier of ['metaKey', 'ctrlKey', 'altKey', 'shiftKey']) {
+    it(`should finish on Enter with ${modifier}, preventDefault it and keep it from the page (R128)`, () => {
+      const { textarea, onCommit, onCancel } = renderEditor()
 
-    expect(press(textarea, { key: 'Enter', shiftKey: true }).notCancelled).toBe(true)
-    expect(onCommit).not.toHaveBeenCalled()
-  })
+      expect(press(textarea, { key: 'Enter', [modifier]: true })).toEqual({ notCancelled: false, reachedPage: false })
+      expect(onCommit).toHaveBeenCalledTimes(1)
+      expect(onCancel).not.toHaveBeenCalled()
+    })
+  }
 
   it('should cancel on Escape, preventDefault it and keep it from the page', () => {
     const { textarea, onCommit, onCancel } = renderEditor()
@@ -142,7 +145,8 @@ describe('LabelEditor', () => {
       it(`should leave ${key} to an IME composition flagged by ${name}`, () => {
         const { textarea, onCommit, onCancel } = renderEditor()
 
-        expect(press(textarea, { key, ...init }).notCancelled).toBe(true)
+        // Held ⌘ too: a composing Enter is the IME's even in its finishing form.
+        expect(press(textarea, { key, metaKey: true, ...init }).notCancelled).toBe(true)
         expect(onCommit).not.toHaveBeenCalled()
         expect(onCancel).not.toHaveBeenCalled()
       })
@@ -169,5 +173,18 @@ describe('LabelEditor', () => {
     other.focus()
     other.remove()
     expect(onCommit).toHaveBeenCalledTimes(1)
+  })
+
+  it('should show the finish hint centred below its box as its description, its size not scaled by the zoom (R130)', () => {
+    render(<LabelEditor layout={layout} text="hi" stroke="#1e1e1e" fill={null} backdrop={DARK} onChange={vi.fn()} onCommit={vi.fn()} onCancel={vi.fn()} view={{ x: 0, y: 0, zoom: 2 }} />)
+    const textarea = screen.getByRole('textbox', { name: 'Label' })
+    const hint = screen.getByText(/↵ to finish$/)
+
+    expect(textarea).toHaveAccessibleDescription(hint.textContent!)
+    // The box (9, 10, 82 × 40) is (18, 20, 164 × 80) on screen at 2×: centred on x 100, below y 100.
+    expect(hint.style.left).toBe('100px')
+    expect(hint.style.transform).toBe('translateX(-50%)')
+    expect(hint.style.top).toBe('100px')
+    expect(hint.style.fontSize).toBe('')
   })
 })

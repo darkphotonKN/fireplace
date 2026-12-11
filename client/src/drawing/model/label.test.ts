@@ -82,6 +82,13 @@ describe('layoutBoxLabel', () => {
       expect(texts('one two three four five six seven eight', rect(100, 50))).toEqual(['one two three', 'four five si…'])
     })
 
+    it('should wrap a Small (12px) Label at 12px and cut it with "…", never shrinking below the floor (FS-KP5R3 R126)', () => {
+      const layout = layoutBoxLabel('one two three four five six seven eight', rect(100, 50, 2, 12), measurer)
+
+      expect(layout.fontSize).toBe(12)
+      expect(layout.lines.map((line) => line.text)).toEqual(['one two three', 'four five si…'])
+    })
+
     it('should paint nothing when not even one line fits the height', () => {
       expect(texts('a', rect(100, 30))).toEqual([])
     })

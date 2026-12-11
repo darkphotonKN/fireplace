@@ -33,7 +33,8 @@ import { useUndoRedoKey } from './input/useUndoRedoKey'
 import type { Point } from './model/geometry'
 import { boxLabelEditorLayout, lineLabelEditorLayout } from './model/label'
 import { handleAt, handleCursor, shapeHandles } from './model/resize'
-import { selectionArrowheads, selectionStyle, selectsOnlyLabelled } from './model/restyle'
+import type { Corners } from './model/corners'
+import { selectionArrowheads, selectionCorners, selectionStyle, selectsOnlyLabelled } from './model/restyle'
 import { selectionBoxes } from './model/selection'
 import type { Drawing } from './model/shape'
 import type { Arrowheads, Style } from './model/style'
@@ -99,7 +100,7 @@ function DrawingViewer({ drawing }: { drawing: Drawing }) {
 function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onChange'>) {
   // Tool and Selection always start fresh.
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditorState)
-  const { tool, shapes, draft, selectedIds, move, marquee, resize, editing, labelEdit, currentStyle, currentArrowheads, remeasured } = state
+  const { tool, shapes, draft, selectedIds, move, marquee, resize, editing, labelEdit, currentStyle, currentArrowheads, currentCorners, remeasured } = state
   const look = useFireLook()
   // Each face's family, as the measurer resolves it, so text paints in the face it was measured in.
   // A face arriving repaints, and its texts are measured again in it (R109).
@@ -210,6 +211,10 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
     (arrowheads: Arrowheads) => dispatch({ type: 'pickArrowheads', arrowheads, id: commitId(), measurer }),
     [commitId],
   )
+  const pickCorners = useCallback(
+    (corners: Corners) => dispatch({ type: 'pickCorners', corners, id: commitId(), measurer }),
+    [commitId],
+  )
   const undo = useCallback(
     () => dispatch({ type: 'undo', commit: editIsOpen ? { id: crypto.randomUUID(), measurer } : undefined }),
     [editIsOpen],
@@ -226,6 +231,11 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
     const shown = selectionArrowheads(shapes, selectedIds)
     return shown === null ? currentArrowheads : shown
   }, [shapes, selectedIds, currentArrowheads])
+  // The selected rectangles' corners, hidden for a Selection without a rectangle, or the Current corners (R132).
+  const panelCorners = useMemo(() => {
+    const shown = selectionCorners(shapes, selectedIds)
+    return shown === null ? currentCorners : shown
+  }, [shapes, selectedIds, currentCorners])
   // The drawing changes only at a commit, never while typing.
   const commitText = useCallback(() => dispatch({ type: 'commitText', id: crypto.randomUUID(), measurer }), [])
   const editText = useCallback((text: string) => dispatch({ type: 'editText', text }), [])
@@ -329,6 +339,8 @@ function Editor({ initial, onChange }: Pick<DrawingEditorProps, 'initial' | 'onC
           sizeCaption={selectsOnlyLabelled(shapes, selectedIds) ? 'Label size' : 'Text size'}
           arrowheads={panelArrowheads}
           onPickArrowheads={pickArrowheads}
+          corners={panelCorners}
+          onPickCorners={pickCorners}
         />
       </div>
       {/* The zoom control in the top-right corner, opposite the style panel (R82). */}

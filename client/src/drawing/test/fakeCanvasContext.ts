@@ -89,6 +89,7 @@ export function fakeCanvasContext() {
     save: vi.fn(),
     restore: vi.fn(),
     rect: vi.fn(),
+    roundRect: vi.fn<(x: number, y: number, width: number, height: number, radius: number) => void>(),
     clip: vi.fn(),
     fillText: vi.fn<(text: string, x: number, y: number) => string>(fillNow),
     // No font box, as jsdom has none: the painter falls back to its em-based placement.

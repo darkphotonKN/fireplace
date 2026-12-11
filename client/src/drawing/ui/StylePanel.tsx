@@ -2,9 +2,10 @@ import type { ReactNode } from 'react'
 import { Minus, MoveHorizontal, MoveRight, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { cssFontFamily } from '../canvas/fonts'
+import type { Corners } from '../model/corners'
 import { MIXED, type ShownStyle } from '../model/restyle'
 import { STYLE_PALETTE, sameColour, type Arrowheads, type Style } from '../model/style'
-import { FONTS, type Font } from '../model/text'
+import { FONTS, TEXT_SIZES, type Font } from '../model/text'
 
 export interface StylePanelProps {
   /**
@@ -26,6 +27,13 @@ export interface StylePanelProps {
   arrowheads?: Arrowheads | typeof MIXED
   /** Reports the arrowheads a click picked. */
   onPickArrowheads?: (arrowheads: Arrowheads) => void
+  /**
+   * The Corners group's value (R132): a choice, or `MIXED` for none active. Absent hides the
+   * group, as when the Selection holds no rectangle.
+   */
+  corners?: Corners | typeof MIXED
+  /** Reports the corners a click picked. */
+  onPickCorners?: (corners: Corners) => void
 }
 
 interface Choice<P = Partial<Style>> {
@@ -55,8 +63,8 @@ const fontChoices = (shown: ShownStyle['font']): Choice[] =>
     ),
   }))
 
-/** The words S, M and L stand for, as tooltips. */
-const SIZE_WORDS: Readonly<Record<string, string>> = { S: 'Small', M: 'Medium', L: 'Large' }
+/** The words S, M, L and XL stand for, as tooltips; a size with no word is a compile error. */
+const SIZE_WORDS: Readonly<Record<keyof typeof TEXT_SIZES, string>> = { S: 'Small', M: 'Medium', L: 'Large', XL: 'Extra large' }
 
 /** What each palette colour is called, so a swatch is named by a word rather than its hex. */
 const COLOUR_NAMES: Readonly<Record<string, string>> = {
@@ -153,13 +161,34 @@ function ArrowheadsGroup({ value, onPick }: { value: Arrowheads | typeof MIXED; 
   return <Group label="Arrowheads" caption="Arrowheads" kind="segmented" choices={choices} onPick={onPick} />
 }
 
+/** The Corners choices in order (R131): the name each button ends with, its tooltip and its mark's corner radius in px. */
+const CORNER_CHOICES: readonly { value: Corners; name: string; title: string; radius: number }[] = [
+  { value: 'sharp', name: 'sharp', title: 'Sharp', radius: 0 },
+  { value: 'round', name: 'round', title: 'Round', radius: 3 },
+  { value: 'rounder', name: 'rounder', title: 'Rounder', radius: 6 },
+]
+
+/** The Corners group: shown only when it has a value, `MIXED` marking no choice. Each mark is a small CSS square outline. */
+function CornersGroup({ value, onPick }: { value: Corners | typeof MIXED; onPick: (corners: Corners) => void }) {
+  const choices: Choice<Corners>[] = CORNER_CHOICES.map(({ value: choice, name, title, radius }) => ({
+    key: choice,
+    label: `Corners ${name}`,
+    title,
+    active: value === choice,
+    pick: choice,
+    content: <span className="h-3.5 w-3.5 border-[1.5px] border-current" aria-hidden="true" style={{ borderRadius: radius }} />,
+  }))
+  return <Group label="Corners" caption="Corners" kind="segmented" choices={choices} onPick={onPick} />
+}
+
 /**
  * The style panel beside the toolbar: stroke, fill, stroke-width and font-size groups from
  * STYLE_PALETTE and the Font group from FONTS, each shown only when `style` has its property, each button named and marked with
  * `aria-pressed` like the toolbar. Click only. A value matching no choice leaves its group with none
- * active. The Arrowheads group, after Width, shows when `arrowheads` is given. One group per row, so it stays narrow on a 375px screen.
+ * active. The Arrowheads group, after Width, shows when `arrowheads` is given, and the Corners group, after it, when
+ * `corners` is. One group per row, so it stays narrow on a 375px screen.
  */
-export function StylePanel({ style, onPick, sizeCaption = 'Text size', arrowheads, onPickArrowheads }: StylePanelProps) {
+export function StylePanel({ style, onPick, sizeCaption = 'Text size', arrowheads, onPickArrowheads, corners, onPickCorners }: StylePanelProps) {
   const { stroke, fill, strokeWidth, fontSize } = style
   const strokes: Choice[] = STYLE_PALETTE.strokes.map((colour) => ({
     key: colour,
@@ -188,7 +217,8 @@ export function StylePanel({ style, onPick, sizeCaption = 'Text size', arrowhead
   const fontSizes: Choice[] = STYLE_PALETTE.fontSizes.map(({ name, value }) => ({
     key: name,
     label: `Font size ${name}`,
-    title: SIZE_WORDS[name],
+    // The palette's size names are TEXT_SIZES' keys (Object.entries types them as string).
+    title: SIZE_WORDS[name as keyof typeof TEXT_SIZES],
     active: fontSize === value,
     pick: { fontSize: value },
     content: <span aria-hidden="true">{name}</span>,
@@ -205,6 +235,7 @@ export function StylePanel({ style, onPick, sizeCaption = 'Text size', arrowhead
         <Group label="Stroke width" caption="Width" kind="segmented" choices={widths} onPick={onPick} />
       )}
       {arrowheads !== undefined && onPickArrowheads && <ArrowheadsGroup value={arrowheads} onPick={onPickArrowheads} />}
+      {corners !== undefined && onPickCorners && <CornersGroup value={corners} onPick={onPickCorners} />}
       {'fontSize' in style && (
         <Group label="Font size" caption={sizeCaption} kind="segmented" choices={fontSizes} onPick={onPick} />
       )}

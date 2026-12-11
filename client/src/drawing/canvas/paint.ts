@@ -1,4 +1,5 @@
 import { curveShaft, lineArrowheads, lineShaft, type Arrowhead } from '../model/arrowhead'
+import { cornerRadius, type Corners } from '../model/corners'
 import { isBent, type CurvePiece } from '../model/curve'
 import type { Box, Point } from '../model/geometry'
 import { HANDLE_SIZE } from '../model/resize'
@@ -188,7 +189,8 @@ const HANDLE_LINE_WIDTH = 1.5
 
 function paintPreview(ctx: CanvasRenderingContext2D, { shape, style }: StyledPreview, backdrop: Backdrop): void {
   if (shape.type === 'line') paintLine(ctx, shape, style, backdrop)
-  else paintShape(ctx, shape.type, shape.box, style, backdrop)
+  // A rectangle's draft paints with the corners it will be drawn with (FS-KP5R3 R133).
+  else paintShape(ctx, shape.type, { ...shape.box, corners: shape.corners }, style, backdrop)
 }
 
 /** Painted after the highlights, solid (the highlights leave the dash off), so the two never look alike. */
@@ -418,13 +420,25 @@ function clipInsideStroke(ctx: CanvasRenderingContext2D, { type, x, y, width, he
   ctx.clip()
 }
 
-/** The fill (if any, as stored) goes under the stroke, so a wide stroke is never half-covered by it. */
-function paintShape(ctx: CanvasRenderingContext2D, type: BoxType, box: Box, style: Readonly<PaintedStyle>, backdrop: Backdrop): void {
+/**
+ * A box and, for a rectangle, its corners: none is Round, as for a preview, which carries none yet.
+ * Only the painted outline is rounded; hit-testing, bounds and the Label clip stay the box (R136).
+ */
+type PaintedBox = Box & { corners?: Corners }
+
+/**
+ * The fill (if any, as stored) goes under the stroke, so a wide stroke is never half-covered by it.
+ * A rectangle's fill and stroke follow one path, its box with rounded corners, the stroke centred on
+ * the edge (FS-KP5R3 R135).
+ */
+function paintShape(ctx: CanvasRenderingContext2D, type: BoxType, box: PaintedBox, style: Readonly<PaintedStyle>, backdrop: Backdrop): void {
   if (style.fill !== null) ctx.fillStyle = style.fill
   switch (type) {
     case 'rectangle':
-      if (style.fill !== null) ctx.fillRect(box.x, box.y, box.width, box.height)
-      strokeInk(ctx, style.stroke, style.strokeWidth, backdrop, () => ctx.strokeRect(box.x, box.y, box.width, box.height))
+      ctx.beginPath()
+      ctx.roundRect(box.x, box.y, box.width, box.height, cornerRadius(box))
+      if (style.fill !== null) ctx.fill()
+      strokeInk(ctx, style.stroke, style.strokeWidth, backdrop, () => ctx.stroke())
       return
     case 'ellipse': {
       // Inscribed in the bounding box.

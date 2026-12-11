@@ -13,7 +13,7 @@ import { marqueeRect, passesMarqueeThreshold, shapesInMarquee } from '../model/m
 import { moveShapes } from '../model/move'
 import { copiedShapes, PASTE_STEP, placeCopies } from '../model/paste'
 import { handleAt, reshape, type Handle } from '../model/resize'
-import { rearrow, restyle, withArrowheads } from '../model/restyle'
+import { rearrow, recorner, restyle, withArrowheads } from '../model/restyle'
 import { toggleSelection } from '../model/selection'
 import {
   createLine,
@@ -26,6 +26,7 @@ import {
   type ShapePreview,
   type TextShape,
 } from '../model/shape'
+import { DEFAULT_CORNERS, withCorners, type Corners } from '../model/corners'
 import { DEFAULT_ARROWHEADS, DEFAULT_CURRENT_STYLE, type Arrowheads, type Style } from '../model/style'
 import { capLabel, finishedLabel, relabel } from '../model/label'
 import { buildText, fontOf, isBlankText, measureTextBox, newTextStyle, withFont, type Font, type TextMeasurer } from '../model/text'
@@ -86,6 +87,11 @@ export interface Draft {
    * Current arrowheads (R95): the Arrow tool's from them, NO_ARROWS for every other tool.
    */
   arrows: Readonly<ArrowFlags>
+  /**
+   * The corners a rectangle draws with, fixed at the press as `arrows` are, so a pick mid-draw
+   * changes only the Current corners (R133). Absent for every other tool.
+   */
+  corners?: Corners
 }
 
 /**
@@ -157,6 +163,11 @@ export interface EditorState {
    * it starts at One end on every mount and only a pick changes it.
    */
   currentArrowheads: Arrowheads
+  /**
+   * The corners the Rectangle tool draws with (R133). Like the Current arrowheads, editor state
+   * only: it starts at Round on every mount and only a pick changes it.
+   */
+  currentCorners: Corners
   /**
    * Undo steps: recorded by `editorReducer` whenever `shapes` changes identity.
    * In memory only; the loaded Drawing is its starting point.
@@ -280,6 +291,11 @@ export type EditorAction =
    */
   | ({ type: 'pickArrowheads'; arrowheads: Arrowheads } & TextCommit)
   /**
+   * A Corners pick (R133): sets the corners of every selected rectangle in one change and becomes
+   * the Current corners. An open edit commits first, as for pickStyle.
+   */
+  | ({ type: 'pickCorners'; corners: Corners } & TextCommit)
+  /**
    * Restores the Drawing before the last step, selecting the shapes it touched.
    * Refused mid-gesture; nothing to undo changes nothing. `commit` comes only from the toolbar: an
    * open edit is committed first, in this one dispatch, as its own step. Without it (the keys,
@@ -329,6 +345,7 @@ export function initialEditorState(shapes: Drawing = []): EditorState {
     labelEdit: null,
     currentStyle: DEFAULT_CURRENT_STYLE,
     currentArrowheads: DEFAULT_ARROWHEADS,
+    currentCorners: DEFAULT_CORNERS,
     history: EMPTY_HISTORY,
   }
 }
@@ -411,6 +428,11 @@ function commitLabelEdit(shapes: Drawing, { id, text }: LabelEdit): Drawing {
 function openEditorOn(state: EditorState, shape: Shape): EditorState {
   if (shape.type === 'text') return { ...state, editing: editOf(shape), selectedIds: NO_SELECTION }
   return { ...state, labelEdit: { id: shape.id, text: shape.label ?? '' }, selectedIds: NO_SELECTION }
+}
+
+/** An edit for new text, empty, its top-left at `at`, in the Current style. */
+function newTextAt(state: EditorState, at: Point): TextEdit {
+  return { id: null, at, text: '', ...newTextStyle(state.currentStyle) }
 }
 
 /** An edit of existing text, pre-filled in that text's own size, colour and face. */
@@ -519,12 +541,12 @@ function isLineTool(tool: DrawTool): tool is LineTool {
 /** The shape the current draft would make, for painting the live preview. */
 export function draftPreview(draft: Draft | null): ShapePreview | null {
   if (!draft) return null
-  const { type, start, current, arrows } = draft
+  const { type, start, current, arrows, corners } = draft
   if (isLineTool(type)) {
     const end = draftLineEnd(start, current, draft.shift)
     return { type: 'line', x1: start.x, y1: start.y, x2: end.x, y2: end.y, ...arrows }
   }
-  return { type, box: draftBox(start, current, draft.shift) }
+  return withCorners({ type, box: draftBox(start, current, draft.shift) }, corners)
 }
 
 /**
@@ -532,14 +554,14 @@ export function draftPreview(draft: Draft | null): ShapePreview | null {
  * shape needs both sides, a line its length after any snap. Shift at release decides
  * a box and a line's snap.
  */
-function finishDraft({ type, start, arrows }: Draft, end: Point, shift: boolean, id: string, style: Readonly<Style>): Shape | null {
+function finishDraft({ type, start, arrows, corners }: Draft, end: Point, shift: boolean, id: string, style: Readonly<Style>): Shape | null {
   const newId = () => id
   if (isLineTool(type)) {
     const lineEnd = draftLineEnd(start, end, shift)
     return meetsMinimumLength(start, lineEnd) ? createLine(start, lineEnd, newId, style, arrows) : null
   }
   const box = draftBox(start, end, shift)
-  return meetsMinimum(box) ? createShape(type, box, newId, style) : null
+  return meetsMinimum(box) ? createShape(type, box, newId, style, corners) : null
 }
 
 /** Shift snaps a line's end to the nearest 45° step. */
@@ -582,6 +604,7 @@ function commitFirst(state: EditorState, action: EditorAction): EditorAction | n
     case 'chooseTool':
     case 'pickStyle':
     case 'pickArrowheads':
+    case 'pickCorners':
       return commit(action)
     case 'undo':
     case 'redo':
@@ -657,6 +680,7 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
           current: action.point,
           shift: action.shift,
           arrows: drawArrows(state.tool, state.currentArrowheads),
+          corners: state.tool === 'rectangle' ? state.currentCorners : undefined,
         },
       }
 
@@ -784,7 +808,7 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       // One edit at a time: a press while editing commits instead, never reaches here.
       if (state.tool !== 'text' || editOpen(state)) return state
       const hit = textHitAt(state.shapes, action.point, action.measurer, action.zoom)
-      return { ...state, editing: hit ? editOf(hit) : { id: null, at: action.point, text: '', ...newTextStyle(state.currentStyle) } }
+      return { ...state, editing: hit ? editOf(hit) : newTextAt(state, action.point) }
     }
 
     case 'doubleClickAt': {
@@ -795,7 +819,9 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       const owner = handleShape(state, state.shapes)
       const hit = owner && handleAt(owner, action.point, action.zoom) ? owner : topmostAt(state.shapes, action.point, action.measurer, action.zoom)
       // A rectangle, ellipse or line, hit near its stroke or in its label box.
-      return hit ? openEditorOn(state, hit) : state
+      if (hit) return openEditorOn(state, hit)
+      // Empty space: new text there, as a Text-tool press makes, with the tool still Select.
+      return { ...state, editing: newTextAt(state, action.point), selectedIds: NO_SELECTION }
     }
 
     case 'editSelected': {
@@ -848,6 +874,13 @@ function reduceEditor(state: EditorState, action: EditorAction): EditorState {
       // the Current arrowheads; a draft keeps the heads it started with (R95).
       const shapes = gestureInProgress(state) ? state.shapes : rearrow(state.shapes, state.selectedIds, action.arrowheads)
       return { ...state, shapes, currentArrowheads: action.arrowheads }
+    }
+
+    case 'pickCorners': {
+      // As pickArrowheads: an open edit was committed first, and mid-gesture the pick only becomes
+      // the Current corners; a draft keeps the corners it started with.
+      const shapes = gestureInProgress(state) ? state.shapes : recorner(state.shapes, state.selectedIds, action.corners)
+      return { ...state, shapes, currentCorners: action.corners }
     }
 
     case 'paste': {

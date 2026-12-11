@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent } from 'react'
+import { useId, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent } from 'react'
 import { cssFontFamily } from '../canvas/fonts'
 import { haloTextShadow, inkHalo, type Backdrop } from '../canvas/ink'
 import { START_VIEW, toScreen, type View } from '../canvas/view'
 import type { TextEdit } from '../editor/editorState'
 import { fontOf, measureTextBox, textLineHeight, type TextMeasurer } from '../model/text'
+import { FinishHint } from './FinishHint'
+import { isComposing, isFinishKey } from './finishKey'
 
 export interface TextEditorProps {
   edit: TextEdit
@@ -23,10 +25,12 @@ export interface TextEditorProps {
  * the editor, whose top-left is the canvas's), in the text's face at its size times the zoom and
  * its colour, sized to its content so it never scrolls. A pan or zoom only moves it: it stays
  * open and focused (FS-KP5R3 R86). The caret, selection, IME and paste
- * are the browser's.
+ * are the browser's. Enter is a new line; Enter with ⌘, Ctrl, Alt or Shift finishes, as Escape does
+ * (R127–R129), and a hint below the text says so (R130).
  */
 export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, view = START_VIEW }: TextEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
+  const hintId = useId()
 
   // Focused on open, caret at the end.
   useLayoutEffect(() => {
@@ -43,14 +47,13 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, view 
       event.stopPropagation()
       return
     }
-    // Escape finishes the edit, unless it belongs to an IME composition. Safari ends a
-    // composition with isComposing already false, flagging that keydown only by keyCode 229.
-    const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
-    if (event.key === 'Escape' && !composing) {
-      event.preventDefault()
-      event.stopPropagation()
-      onCommit()
-    }
+    // Keys that belong to an IME composition are the IME's; plain Enter is the textarea's new line.
+    if (isComposing(event.nativeEvent)) return
+    // A modified Enter and Escape both finish the edit.
+    if (!isFinishKey(event.nativeEvent) && event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    onCommit()
   }
 
   // Focus leaving for another element of the page finishes the edit, whatever that element is
@@ -67,39 +70,44 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, view 
   const screen = toScreen(view, at)
 
   return (
-    <textarea
-      ref={ref}
-      aria-label="Text"
-      value={text}
-      wrap="off"
-      spellCheck={false}
-      onChange={(event) => onChange(event.target.value)}
-      onKeyDown={onKeyDown}
-      onBlur={onBlur}
-      style={{
-        position: 'absolute',
-        left: screen.x,
-        top: screen.y,
-        // Room for the caret past the widest line, so the textarea never scrolls sideways.
-        width: (Math.ceil(width) + fontSize) * zoom,
-        height: height * zoom,
-        margin: 0,
-        padding: 0,
-        borderWidth: 0,
-        borderStyle: 'none',
-        outline: 'none',
-        background: 'transparent',
-        resize: 'none',
-        overflow: 'hidden',
-        whiteSpace: 'pre',
-        // The same face and px size the canvas font string uses (textFont), from the same variable.
-        fontFamily: cssFontFamily(fontOf(edit)),
-        fontSize: fontSize * zoom,
-        lineHeight: `${textLineHeight(fontSize) * zoom}px`,
-        // The text's own ink and, when too dark, its halo, as the canvas paints it after the edit.
-        color: stroke,
-        textShadow: haloTextShadow(inkHalo(stroke, backdrop), zoom),
-      }}
-    />
+    <>
+      <textarea
+        ref={ref}
+        aria-label="Text"
+        aria-describedby={hintId}
+        value={text}
+        wrap="off"
+        spellCheck={false}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={onBlur}
+        style={{
+          position: 'absolute',
+          left: screen.x,
+          top: screen.y,
+          // Room for the caret past the widest line, so the textarea never scrolls sideways.
+          width: (Math.ceil(width) + fontSize) * zoom,
+          height: height * zoom,
+          margin: 0,
+          padding: 0,
+          borderWidth: 0,
+          borderStyle: 'none',
+          outline: 'none',
+          background: 'transparent',
+          resize: 'none',
+          overflow: 'hidden',
+          whiteSpace: 'pre',
+          // The same face and px size the canvas font string uses (textFont), from the same variable.
+          fontFamily: cssFontFamily(fontOf(edit)),
+          fontSize: fontSize * zoom,
+          lineHeight: `${textLineHeight(fontSize) * zoom}px`,
+          // The text's own ink and, when too dark, its halo, as the canvas paints it after the edit.
+          color: stroke,
+          textShadow: haloTextShadow(inkHalo(stroke, backdrop), zoom),
+        }}
+      />
+      {/* Left-aligned with the text, just below its last line. */}
+      <FinishHint id={hintId} left={screen.x} top={screen.y + height * zoom} />
+    </>
   )
 }
