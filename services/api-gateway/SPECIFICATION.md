@@ -19,7 +19,7 @@ The api-gateway is the **only HTTP surface** in the Fireplace platform — the e
 - [ ] `user.updated` event → FS-none
 - [ ] Password change / reset flow → FS-none
 - [ ] Refresh-token revocation → FS-none
-- [ ] Guest accounts, and claiming one as a member → FS-Y3QMN
+- [x] Guest accounts, and claiming one as a member → FS-Y3QMN
 
 ## Calendar
 
@@ -37,7 +37,7 @@ The api-gateway is the **only HTTP surface** in the Fireplace platform — the e
 - [x] Bearer accepts access tokens only → FS-ZESEF
 - [ ] Per-user authorization on plan-scoped resources → FS-0005
 - [x] Plan access for owners and members → FS-12ZMF
-- [ ] Features and limits per role → FS-Y3QMN
+- [x] Features and limits per role → FS-Y3QMN
 
 ## Insights
 
@@ -161,15 +161,9 @@ a revert. The FK constraints 000020 dropped are **not** restored — plans live 
 plan-service's database, so `user_id` columns stay plain UUIDs with integrity enforced at
 the application/event layer.
 
-| Column | Type | Constraints |
-|---|---|---|
-| `id` | UUID | PK, default `uuid_generate_v4()` |
-| `name` | TEXT | NOT NULL |
-| `email` | TEXT | UNIQUE, NOT NULL |
-| `password` | TEXT | NOT NULL (bcrypt hash; Go field `HashedPassword`) |
-| `display_name` | TEXT | nullable |
-| `bio` | TEXT | nullable |
-| `created_at` / `updated_at` | TIMESTAMP | default `CURRENT_TIMESTAMP` |
+The columns are no longer listed here: migration 000027 added `role` (guest or member) and made
+`email` and `password` nullable for guests (FS-Y3QMN). The authority is
+`migrations/` (000023, then 000027).
 
 No `refresh_tokens` table — refresh tokens are stateless JWTs.
 
