@@ -25,6 +25,8 @@ interface PlanSettingsMenuProps {
   /** Why it can't, when there's something to say (a failed layout read, R17). */
   customizeHint?: string;
   onCustomize: () => void;
+  /** Where the cog sits. By default pinned to the title card's top right. */
+  className?: string;
 }
 
 export default function PlanSettingsMenu({
@@ -33,6 +35,7 @@ export default function PlanSettingsMenu({
   canCustomize,
   customizeHint,
   onCustomize,
+  className = 'absolute right-4 top-4 z-20',
 }: PlanSettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -65,7 +68,7 @@ export default function PlanSettingsMenu({
   }, [open]);
 
   return (
-    <div ref={rootRef} className="absolute right-4 top-4 z-20">
+    <div ref={rootRef} className={className}>
       <button
         ref={cogRef}
         type="button"

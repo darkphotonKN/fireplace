@@ -403,6 +403,46 @@ describe('PlanLayout', () => {
   });
 });
 
+/**
+ * The title card (FS-QMRB1 §Change: Plan settings cog, as amended): the
+ * plan's name beside its focus, no description, and an "i" that says what
+ * FireIntelligence reads from the plan.
+ */
+describe('PlanLayout title card', () => {
+  it('should show the focus beside the name, and not the description', async () => {
+    render(<PlanLayout><div /></PlanLayout>);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ship the thing' })).toBeInTheDocument();
+    expect(screen.getByText('Focus')).toBeInTheDocument();
+    expect(screen.getByText('momentum')).toBeInTheDocument();
+    expect(screen.queryByText('get it out')).toBeNull();
+  });
+
+  it('should show no focus block for a plan without one', async () => {
+    getPlan.mockResolvedValue({ id: 'plan-1', name: 'Ship the thing', description: 'get it out', focus: '' });
+    render(<PlanLayout><div /></PlanLayout>);
+
+    await screen.findByRole('heading', { level: 1, name: 'Ship the thing' });
+    expect(screen.queryByText('Focus')).toBeNull();
+  });
+
+  it('should open what FireIntelligence looks at from the "i", and close it on Escape', async () => {
+    const user = userEvent.setup();
+    render(<PlanLayout><div /></PlanLayout>);
+    await screen.findByRole('heading', { level: 1, name: 'Ship the thing' });
+
+    const info = screen.getByRole('button', { name: 'What FireIntelligence looks at' });
+    await user.click(info);
+    const panel = screen.getByRole('dialog', { name: /What FireIntelligence/ });
+    expect(panel).toHaveTextContent('Your focus');
+    expect(panel).toHaveTextContent("name, description, drawings and other plans stay out of it");
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: /What FireIntelligence/ })).toBeNull();
+    expect(info).toHaveFocus();
+  });
+});
+
 describe('PlanLayout — a plan drawing, full screen (FS-KP5R3 R51)', () => {
   const drawingPath = '/plan/plan-1/d/item-1';
 

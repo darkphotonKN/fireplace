@@ -38,6 +38,18 @@ describe('My Plans', () => {
     expect(within(cardOf(/my garden/i)).queryByText('shared')).toBeNull();
   });
 
+  it("should link an owned plan's card to its details page, and offer a member none", async () => {
+    render(<MyPlans />);
+    await screen.findByRole('link', { name: /their kitchen/i });
+
+    expect(
+      within(cardOf(/my garden/i)).getByRole('link', { name: 'Edit plan details' }),
+    ).toHaveAttribute('href', '/myplans/mine');
+    expect(
+      within(cardOf(/their kitchen/i)).queryByRole('link', { name: 'Edit plan details' }),
+    ).toBeNull();
+  });
+
   it('should offer delete on an owned plan only (R27)', async () => {
     render(<MyPlans />);
     await screen.findByRole('link', { name: /their kitchen/i });
