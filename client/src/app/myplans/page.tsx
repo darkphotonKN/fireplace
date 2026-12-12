@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { Pencil } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { listPlans, searchPlans, deletePlan as apiDeletePlan } from "@/api/plans";
 import { useTheme } from "@/context/ThemeContext";
@@ -289,6 +290,19 @@ export default function MyPlans() {
                       </div>
                     </Card>
                   </Link>
+                  {/* The plan's details: focus and description, editable by
+                      the owner only, as the gateway refuses a member's PATCH.
+                      A member gets no control, as for delete below. */}
+                  {plan.relation !== "member" && (
+                    <Link
+                      href={`/myplans/${plan.id}`}
+                      aria-label="Edit plan details"
+                      title="Edit plan details"
+                      className="absolute top-2 right-10 p-1.5 rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                    >
+                      <Pencil className="w-4 h-4" strokeWidth={1.75} />
+                    </Link>
+                  )}
                   {/* Deleting is the owner's alone (FS-12ZMF R27): a member
                       gets no control rather than one that answers 403. */}
                   {plan.relation !== "member" && (
@@ -298,8 +312,9 @@ export default function MyPlans() {
                         e.stopPropagation();
                         setPlanToDelete(plan.id);
                       }}
-                      className="absolute top-2 right-2 p-1.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-gray-100 dark:hover:bg-gray-800"
+                      className="absolute top-2 right-2 p-1.5 rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity hover:bg-gray-100 dark:hover:bg-gray-800"
                       title="Delete plan"
+                      aria-label="Delete plan"
                     >
                       <svg
                         xmlns="http://www.w3.org/2000/svg"

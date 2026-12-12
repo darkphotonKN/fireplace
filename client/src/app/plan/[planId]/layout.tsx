@@ -15,6 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { getPlan, type Plan } from "@/api/plans";
 import PlanSettingsMenu from "@/components/PlanSettingsMenu";
+import FireIntelligenceInfo from "@/components/FireIntelligenceInfo";
 import { ApiError } from "@/api/client";
 import { recordLastOpenedPlan } from "@/lib/lastOpenedPlan";
 import Link from "next/link";
@@ -189,64 +190,49 @@ function PlanBlocks({ children }: { children: ReactNode }) {
   return (
     <main className="min-h-screen md:p-8">
       <div className="relative max-w-7xl mx-auto space-y-8">
-        {/* Title Section. `relative z-10` lifts this card's stacking context
-            (backdrop-blur creates one) above the later-in-DOM Day plan card,
-            which is its own stacking context too; without it the focus tooltip
-            that opens downward is painted under the Day plan whatever its own
-            z-index. Keep it above the Day plan card's z-[5]. */}
-        <div className="group/title relative z-10 backdrop-blur-sm rounded-2xl p-8 bg-card shadow-tile dark:shadow-lg dark:bg-gray-900/10">
-          <h1 className="text-4xl font-bold mb-2 break-words pr-10">
-            {isLoading ? "Loading..." : plan?.name || "Plan Details"}
-          </h1>
-          <p className="text-base opacity-80">
-            {isLoading
-              ? "..."
-              : plan?.description || "Let's continue your development journey."}
-          </p>
+        {/* Title card: the plan's name beside its focus, then the "i" and the
+            settings cog. The description lives on the plans list and the
+            plan's details page, not here. `relative z-10` lifts this card's
+            stacking context (backdrop-blur creates one) above the later-in-DOM
+            Day plan card, which is its own stacking context too; without it
+            the panels that open downward from the "i" and the cog are painted
+            under the Day plan whatever their own z-index. Keep it above the
+            Day plan card's z-[5]. */}
+        <div className="group/title relative z-10 flex items-start gap-4 rounded-2xl bg-card p-5 shadow-tile backdrop-blur-sm dark:bg-gray-900/10 dark:shadow-lg md:px-7 md:py-6">
+          {/* Title and focus share a wrapping row: the focus sits beside the
+              title while it has room for a readable line, and drops below it
+              otherwise. It wraps on the card's own width, not the viewport's,
+              so the plans panel being open or shut doesn't squeeze it. */}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3">
+            <h1 className="min-w-0 max-w-full text-3xl font-bold break-words">
+              {isLoading ? "Loading..." : plan?.name || "Plan Details"}
+            </h1>
 
-          {/* The plan's settings (FS-QMRB1 §Change: Plan settings cog): a cog
-              in the top right, shown on hover, holding Customize layout
-              (R23) and Sharing (FS-12ZMF R28). Customize layout waits for the
-              layout to read and is off for good after a failed read (R17);
-              in edit mode the edit bar below has the controls. */}
-          <PlanSettingsMenu
-            planId={planId}
-            relation={plan?.relation ?? null}
-            canCustomize={layoutStatus === "ready" && !editing}
-            customizeHint={layoutStatus === "failed" ? "Your layout couldn't load." : undefined}
-            onCustomize={() => setEditing(true)}
-          />
-
-          <div className="absolute bottom-[20px] right-[20px] z-10">
-            <div className="relative group">
-              <button
-                className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
-                aria-label="Information about plan focus"
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  className="w-4 h-4"
-                >
-                  <path
-                    fillRule="evenodd"
-                    d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a.75.75 0 000 1.5h.253a.25.25 0 01.244.304l-.459 2.066A1.75 1.75 0 0010.747 15H11a.75.75 0 000-1.5h-.253a.25.25 0 01-.244-.304l.459-2.066A1.75 1.75 0 009.253 9H9z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-              </button>
-              <div className="absolute right-0 top-full mt-2 w-64 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-[9999]">
-                <div className="bg-gray-900 border border-gray-700 rounded-lg p-3 shadow-xl">
-                  <p className="text-xs text-white mb-1">{plan?.focus}</p>
-                  <p className="text-xs text-gray-400">
-                    Your focus is one of the primary components that drive the
-                    insights and suggestions provided for your plan.
-                  </p>
-                </div>
-                <div className="absolute right-1 -top-1 w-2 h-2 bg-gray-900 border-l border-t border-gray-700 transform -rotate-45"></div>
+            {plan?.focus && (
+              <div className="min-w-[14rem] flex-1 border-l border-border pl-3 md:pl-6">
+                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                  Focus
+                </p>
+                <p className="text-sm break-words">{plan.focus}</p>
               </div>
-            </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <FireIntelligenceInfo />
+            {/* The plan's settings (FS-QMRB1 §Change: Plan settings cog), shown
+                on hover, holding Customize layout (R23) and Sharing (FS-12ZMF
+                R28). Customize layout waits for the layout to read and is off
+                for good after a failed read (R17); in edit mode the edit bar
+                below has the controls. */}
+            <PlanSettingsMenu
+              className="relative z-20"
+              planId={planId}
+              relation={plan?.relation ?? null}
+              canCustomize={layoutStatus === "ready" && !editing}
+              customizeHint={layoutStatus === "failed" ? "Your layout couldn't load." : undefined}
+              onCustomize={() => setEditing(true)}
+            />
           </div>
         </div>
 
