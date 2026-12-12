@@ -728,3 +728,12 @@ Date: 2026-12-10
 Order my day rewrites a custom plan's positions into FireIntelligence's order and fills its unused
 `reason` with a one-line why, so My day's order is no longer always the order the items were added.
 Carried by FS-BQ6GA (§Amendments to FS-QVWTD there).
+
+## Change: No ™ on FireIntelligence
+Status: shipped
+Date: 2026-12-13
+
+The owner dropped the ™ mark: the UI shows the AI's name as plain **FireIntelligence**, still one
+word and still rendered by the one shared component. **What this supersedes.** The ™ clauses of
+D1, A5, R23, R26, R27 and the matching acceptance line; FS-BQ6GA's and FS-XCTMG's quoted copy
+("Ordered by FireIntelligence™", the MY DAY mock's raised ™) reads without the mark too.

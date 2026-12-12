@@ -29,8 +29,8 @@ describe('MyDayTileMock', () => {
     const ai = container.querySelector('[data-my-day-ai]')!;
     const entries = DAY_PLAN.flatMap((g) => g.entries);
 
-    expect(ai.querySelector('sup')).toHaveTextContent('™');
-    const text = [AI_NAME, '™', ...DAY_PLAN.flatMap((g) => [g.label, ...steps(g.entries)])].join(' ');
+    expect(ai.querySelector('sup')).toBeNull();
+    const text = [AI_NAME, ...DAY_PLAN.flatMap((g) => [g.label, ...steps(g.entries)])].join(' ');
     expect(shown(ai, 'start')).toBe(text);
     expect(shown(ai, 'end')).toBe(text);
     expect(Array.from(ai.querySelectorAll('[data-entry]'), (row) => row.querySelector('[data-tick]') !== null)).toEqual(

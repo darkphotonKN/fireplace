@@ -194,7 +194,7 @@ plan**, whatever its `source` (`ai`, or `rules` when the model was not reached).
 name only: no server type, proto message, path, ledger kind or error code says "fire" or
 "intelligence". Not a model, a generator config or a new generator: every model call is still one
 of the generators above, metered and budgeted as before. The client shows it as
-*FireIntelligence™*; the ™ is UI-only. Avoid "Fire Intelligence" (two words).
+*FireIntelligence*, with no ™. Avoid "Fire Intelligence" (two words).
 
 **Generated Day Plan** / **Custom Day Plan** — the two kinds of day plan a key can hold since
 FS-QVWTD, at most one of each per (plan, user, plan date), side by side and independent. The

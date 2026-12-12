@@ -452,7 +452,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
 }
 
 /**
- * The plan switch (FS-QVWTD R26): FireIntelligence™ | My day, in the card's
+ * The plan switch (FS-QVWTD R26): FireIntelligence | My day, in the card's
  * header, so which plan is on screen is visible at a glance.
  */
 const PLAN_OPTIONS = [

@@ -85,14 +85,9 @@ export default function MyDayTileMock() {
   );
 }
 
-/** The name with its small raised ™, as the FireIntelligence component draws it. */
+/** The name, as the FireIntelligence component draws it. */
 function AiName() {
-  return (
-    <span className="whitespace-nowrap">
-      {AI_NAME}
-      <sup className="ml-px align-super text-[0.6em] leading-none">™</sup>
-    </span>
-  );
+  return <span className="whitespace-nowrap">{AI_NAME}</span>;
 }
 
 /** A My day row, as EntryRow draws one: milestone over the step, no reason or minutes. */

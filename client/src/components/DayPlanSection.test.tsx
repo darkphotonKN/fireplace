@@ -737,9 +737,9 @@ describe('DayPlanSection', () => {
       await act(async () => call.resolve({ outcome: 'ordered', plan: ORDERED }));
 
       // Said politely once it lands.
-      expect(screen.getByRole('status')).toHaveTextContent(/^Ordered by FireIntelligence™\.$/);
+      expect(screen.getByRole('status')).toHaveTextContent(/^Ordered by FireIntelligence\.$/);
       expect(within(screen.getByRole('list', { name: 'My day' })).getAllByRole('listitem')[0]).toHaveTextContent('Ship the beta');
-      expect(screen.getByText(/^Ordered by/, VISIBLE)).toHaveTextContent('Ordered by FireIntelligence™');
+      expect(screen.getByText(/^Ordered by/, VISIBLE)).toHaveTextContent('Ordered by FireIntelligence');
       // The pressed button is gone: the focus comes back to order again.
       expect(screen.getByRole('button', { name: 'order again' })).toHaveFocus();
     });
@@ -753,7 +753,7 @@ describe('DayPlanSection', () => {
 
       await userEvent.click(orderButton()!);
 
-      const KEPT = "FireIntelligence™ couldn't order your day, so it kept your order.";
+      const KEPT = "FireIntelligence couldn't order your day, so it kept your order.";
       expect(screen.getByRole('status')).toHaveTextContent(KEPT);
       expect(within(current()).getByText('Write the release notes')).toBeTruthy();
 
@@ -839,7 +839,7 @@ describe('DayPlanSection', () => {
         within(screen.getByRole('group', { name: 'Plan' })).getByRole('button', { name: 'My day' })
       );
 
-      expect(screen.getByText(/^Ordered by/, VISIBLE)).toHaveTextContent('Ordered by FireIntelligence™');
+      expect(screen.getByText(/^Ordered by/, VISIBLE)).toHaveTextContent('Ordered by FireIntelligence');
       expect(screen.getByText('No more orders today', VISIBLE)).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'order again' })).toBeNull();
     });
@@ -1102,7 +1102,7 @@ describe('DayPlanSection', () => {
       expect(within(plans).getByRole('button', { name: 'My day' })).toHaveAttribute('aria-pressed', 'true');
       // The AI's name with its mark, read without it (D1, R23).
       const fire = within(plans).getByRole('button', { name: 'FireIntelligence' });
-      expect(fire).toHaveTextContent('FireIntelligence™');
+      expect(fire).toHaveTextContent('FireIntelligence');
       expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
       expect(planMyDay).not.toHaveBeenCalled();
     });

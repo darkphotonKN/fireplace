@@ -169,7 +169,7 @@ export function focusOf(plan: readonly MockDayGroup[]): { start: MockFocusState;
 export const FOCUS = focusOf(DAY_PLAN);
 
 /**
- * The AI's name, drawn once by the MY DAY mock, which adds the raised ™ itself
+ * The AI's name, drawn once by the MY DAY mock
  * (FS-XCTMG R34, Known tensions 6): mocks can't import the product's
  * FireIntelligence component, so the spelling lives here instead.
  */
