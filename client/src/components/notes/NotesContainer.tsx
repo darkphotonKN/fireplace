@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/use-toast';
 import { cn } from '@/lib/utils';
+import MembersOnly from '@/components/MembersOnly';
 import {
   Sparkles,
   Plus,
@@ -268,19 +269,25 @@ export function NotesContainer({
               <Plus className="h-4 w-4 mr-1" />
               New Note
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleGenerateAINotes}
-              disabled={state.isGeneratingNote}
-            >
-              {state.isGeneratingNote ? (
-                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4 mr-1" />
+            {/* A role without ai_notes sees it disabled, with the
+                members-only line beside it (FS-Y3QMN R33). */}
+            <MembersOnly feature="ai_notes" className="self-center">
+              {(allowed) => (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={allowed ? handleGenerateAINotes : undefined}
+                  disabled={!allowed || state.isGeneratingNote}
+                >
+                  {state.isGeneratingNote ? (
+                    <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4 mr-1" />
+                  )}
+                  AI Insights
+                </Button>
               )}
-              AI Insights
-            </Button>
+            </MembersOnly>
           </div>
         </div>
 

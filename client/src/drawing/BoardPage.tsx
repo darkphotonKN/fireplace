@@ -9,11 +9,14 @@ import { listChecklists, type ChecklistItem } from '@/api/checklists'
 import { listPlans, type Plan } from '@/api/plans'
 import { onPlansChanged } from '@/lib/plansChanged'
 import { useAuth } from '@/context/AuthContext'
+import { useEntitlements } from '@/context/EntitlementsContext'
 import { useLeaveGuard } from '@/lib/useLeaveGuard'
 import { FOCUS_RING } from '@/lib/chrome'
 import { cn } from '@/lib/utils'
 import { ClipNote, clipNoteView } from './ClipNote'
 import { DrawingEditor } from './DrawingEditor'
+import { GuestSaveDialog } from './GuestSaveDialog'
+import { clearGuestBoard, loadGuestBoard, saveGuestBoard, uploadClaimedGuestBoard } from './guestBoard'
 import { SaveToPlanDialog, type BoardToast } from './SaveToPlanDialog'
 import type { SaveToPlanHost } from './saveToPlan'
 import { parseDrawing } from './document/drawingDocument'
@@ -25,18 +28,65 @@ import {
   type StoredDrawing,
 } from './useDrawingAutosave'
 
-/** The board as read: its shapes and version, or null when the document can't be opened (R4). */
+/** The board as read: its shapes, or null when the document can't be opened (R4), at its version. */
 interface ReadBoard {
   opened: StoredDrawing | null
   link: DrawingBoardLink | null
+  version: number
 }
 
 /** Reads a board answer into shapes: none stored is the empty board (G9). */
 function readBoard(board: DrawingBoard): ReadBoard {
   const parsed = board.document === null ? null : parseDrawing(JSON.stringify(board.document))
-  if (parsed?.kind === 'unreadable') return { opened: null, link: board.link }
+  if (parsed?.kind === 'unreadable') return { opened: null, link: board.link, version: board.version }
   const shapes = parsed?.kind === 'ok' ? parsed.shapes : []
-  return { opened: { shapes, version: board.version }, link: board.link }
+  return { opened: { shapes, version: board.version }, link: board.link, version: board.version }
+}
+
+/**
+ * Where the board is kept: the account (FS-KP5R3 R19–R24), or, for a role without
+ * `drawing_board_sync`, this browser (FS-Y3QMN R36), which has no link and never conflicts.
+ */
+interface BoardStore {
+  home: 'account' | 'browser'
+  read: () => Promise<ReadBoard>
+  /** Stores `document` from `version`; resolves to the new version and the board's link. */
+  save: (document: DrawingDocument, version: number) => Promise<{ version: number; link: DrawingBoardLink | null }>
+  remove: () => Promise<void>
+}
+
+const ACCOUNT: BoardStore = {
+  home: 'account',
+  read: async () => readBoard(await getBoard()),
+  save: async (document, version) => {
+    const board = await saveBoard({ document, version })
+    return { version: board.version, link: board.link }
+  },
+  remove: () => deleteBoard(),
+}
+
+const BROWSER: BoardStore = {
+  home: 'browser',
+  read: async () => ({ opened: { shapes: loadGuestBoard(), version: 0 }, link: null, version: 0 }),
+  save: async (document, version) => {
+    saveGuestBoard(document.shapes)
+    return { version: version + 1, link: null }
+  },
+  remove: async () => clearGuestBoard(),
+}
+
+/**
+ * The board's store and whether Save to plan is the member's, from the caller's role (FS-Y3QMN
+ * R36, R37). Null while the entitlements read is pending, so a guest's board never starts a server
+ * read: until then the entitlements answer as a member. A failed read leaves the member's board
+ * (R42), and the server refuses what the role lacks.
+ */
+function useBoardStore(): { store: BoardStore; saveToPlan: boolean } | null {
+  const { status, can } = useEntitlements()
+  if (status === 'pending') return null
+  const store = can('drawing_board_sync') ? ACCOUNT : BROWSER
+  // Save to plan copies the stored board, so a board kept in this browser can't take it either.
+  return { store, saveToPlan: store === ACCOUNT && can('drawing_save_to_plan') }
 }
 
 /**
@@ -74,26 +124,35 @@ const primaryButton = cn(
 
 /**
  * The Drawing board at `/board` (FS-KP5R3 R19–R24): the account's one drawing, loaded on mount,
- * autosaved, with New board. It fills the area the layout gives it. Client only: the route loads
- * it with `next/dynamic` and `ssr: false`.
+ * autosaved, with New board. A guest's is the same editor kept in this browser (FS-Y3QMN R36). It
+ * fills the area the layout gives it. Client only: the route loads it with `next/dynamic` and
+ * `ssr: false`.
  */
 export function BoardPage() {
+  const chosen = useBoardStore()
+  return <Board key={chosen?.store.home ?? 'unknown'} store={chosen?.store ?? null} saveToPlan={chosen?.saveToPlan ?? false} />
+}
+
+/** The board from `store`, or the loading line while the store isn't known yet. */
+function Board({ store, saveToPlan }: { store: BoardStore | null; saveToPlan: boolean }) {
   // The read-only paper under the line paints the account's chosen paper (FS-KP5R3 R163).
   const userId = useAuth().user?.id
   const [load, setLoad] = useState<Load>({ phase: 'loading' })
   const sessions = useRef(0)
 
   const open = useCallback(async () => {
+    if (!store) return
     setLoad({ phase: 'loading' })
+    // A board a claim couldn't upload goes up first, so the read below opens it (FS-Y3QMN R39).
+    if (store.home === 'account' && userId) await uploadClaimedGuestBoard(userId)
     try {
-      const board = await getBoard()
-      const { opened, link } = readBoard(board)
-      if (opened === null) setLoad({ phase: 'unreadable', link, version: board.version })
+      const { opened, link, version } = await store.read()
+      if (opened === null) setLoad({ phase: 'unreadable', link, version })
       else setLoad({ phase: 'ready', opened, link, session: ++sessions.current })
     } catch {
       setLoad({ phase: 'failed' })
     }
-  }, [])
+  }, [store, userId])
 
   useEffect(() => {
     void open()
@@ -104,15 +163,24 @@ export function BoardPage() {
   }, [])
 
   // An unreadable board is never autosaved over (R4), but New board may replace it (R23).
-  const newBoard = useNewBoard(startOver)
+  const newBoard = useNewBoard(startOver, store)
   const onNewBoard = () => {
     if (load.phase !== 'unreadable') return
     // A stored document the editor can't read still holds a drawing: count it as having shapes.
     newBoard.request(newBoardAsks({ shapes: 1, link: load.link, version: load.version, unsaved: false }))
   }
 
-  if (load.phase === 'ready') {
-    return <BoardSession key={load.session} opened={load.opened} link={load.link} onStartOver={startOver} />
+  if (load.phase === 'ready' && store) {
+    return (
+      <BoardSession
+        key={load.session}
+        store={store}
+        saveToPlan={saveToPlan}
+        opened={load.opened}
+        link={load.link}
+        onStartOver={startOver}
+      />
+    )
   }
 
   return (
@@ -157,7 +225,11 @@ export function BoardPage() {
  * from version 0. `saves`, when the board is open, stops autosave for the delete and resumes it
  * if the delete fails, so the drawing stays and goes on saving.
  */
-function useNewBoard(onStartOver: () => void, saves?: { stop: () => Promise<void>; resume: () => void }) {
+function useNewBoard(
+  onStartOver: () => void,
+  store: BoardStore | null,
+  saves?: { stop: () => Promise<void>; resume: () => void },
+) {
   const [asking, setAsking] = useState(false)
   const [starting, setStarting] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -168,7 +240,7 @@ function useNewBoard(onStartOver: () => void, saves?: { stop: () => Promise<void
     setFailed(false)
     try {
       await saves?.stop()
-      await deleteBoard()
+      await store?.remove()
       onStartOver()
     } catch {
       saves?.resume()
@@ -195,12 +267,20 @@ const STATUS: Record<AutosaveStatus, string | null> = {
   too_large: 'Too large to save',
 }
 
-/** One opened board: the editor and its autosave. New board remounts it from version 0. */
+/**
+ * One opened board: the editor and its autosave. New board remounts it from version 0. A board
+ * kept in this browser has no link, so no clip note and no plans read (FS-Y3QMN R36); without
+ * `saveToPlan`, Save to plan says why instead (R37).
+ */
 function BoardSession({
+  store,
+  saveToPlan,
   opened,
   link: openedLink,
   onStartOver,
 }: {
+  store: BoardStore
+  saveToPlan: boolean
   opened: StoredDrawing
   link: DrawingBoardLink | null
   onStartOver: () => void
@@ -215,29 +295,33 @@ function BoardSession({
   /** The conflict's last read found a stored board the editor can't open (R4). */
   const [theirsUnreadable, setTheirsUnreadable] = useState(false)
 
-  const save = useCallback(async (document: DrawingDocument, version: number) => {
-    const board = await saveBoard({ document, version })
-    setLink(board.link)
-    return board.version
-  }, [])
+  const save = useCallback(
+    async (document: DrawingDocument, version: number) => {
+      const saved = await store.save(document, version)
+      setLink(saved.link)
+      return saved.version
+    },
+    [store],
+  )
 
   // The board as stored now, for Load theirs and Keep mine. An unreadable one can't be adopted.
   const read = useCallback(async (): Promise<StoredDrawing> => {
     setTheirsUnreadable(false)
-    const board = readBoard(await getBoard())
+    const board = await store.read()
     if (board.opened === null) {
       setTheirsUnreadable(true)
       throw new Error('The stored board can’t be opened')
     }
     setLink(board.link)
     return board.opened
-  }, [])
+  }, [store])
 
   const autosave = useDrawingAutosave({ opened, save, read })
   const latest = useRef(autosave)
   latest.current = autosave
 
-  const [plans, reloadPlans] = usePlansList()
+  const synced = store.home === 'account'
+  const [plans, reloadPlans] = usePlansList(synced)
   const linkedItems = useLinkedItems(link)
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<BoardToast | null>(null)
@@ -248,7 +332,7 @@ function BoardSession({
     shapes: () => latest.current.drawing,
     reload: () => latest.current.loadTheirs(),
   }
-  const clip = clipNoteView({ link, boardVersion: autosave.version, plans, items: linkedItems.items })
+  const clip = synced ? clipNoteView({ link, boardVersion: autosave.version, plans, items: linkedItems.items }) : null
   const copyTitle =
     (link && Array.isArray(linkedItems.items) && linkedItems.items.find((i) => i.id === link.itemId)?.description) || ''
 
@@ -259,7 +343,7 @@ function BoardSession({
     return false
   })
 
-  const newBoard = useNewBoard(onStartOver, autosave)
+  const newBoard = useNewBoard(onStartOver, store, autosave)
   const onNewBoard = () =>
     newBoard.request(
       newBoardAsks({ shapes: autosave.drawing.length, link, version: autosave.version, unsaved: autosave.unsaved }),
@@ -322,7 +406,7 @@ function BoardSession({
             onClick={() => {
               setToast(null)
               setSaving(true)
-              reloadPlans()
+              if (saveToPlan) reloadPlans()
             }}
             disabled={autosave.drawing.length === 0}
             className={cn(primaryButton, 'disabled:cursor-not-allowed disabled:opacity-50')}
@@ -376,7 +460,9 @@ function BoardSession({
         </div>
       )}
 
-      {saving && (
+      {saving && !saveToPlan && <GuestSaveDialog onCancel={() => setSaving(false)} />}
+
+      {saving && saveToPlan && (
         <SaveToPlanDialog
           link={link}
           plans={plans}
@@ -401,18 +487,19 @@ function BoardSession({
 type Read<T> = T | 'pending' | 'failed'
 
 /**
- * The plans list (owned ∪ shared), read on mount and again whenever plans change in this tab.
- * `reload` reads it again; a list already read stays shown meanwhile.
+ * The plans list (owned ∪ shared), read on mount and again whenever plans change in this tab, when
+ * `enabled`. `reload` reads it again; a list already read stays shown meanwhile.
  */
-function usePlansList(): [Read<Plan[]>, () => void] {
+function usePlansList(enabled: boolean): [Read<Plan[]>, () => void] {
   const [plans, setPlans] = useState<Read<Plan[]>>('pending')
   const reload = useCallback(() => {
     listPlans().then(setPlans, () => setPlans((was) => (Array.isArray(was) ? was : 'failed')))
   }, [])
   useEffect(() => {
+    if (!enabled) return
     reload()
     return onPlansChanged(reload)
-  }, [reload])
+  }, [enabled, reload])
   return [plans, reload]
 }
 

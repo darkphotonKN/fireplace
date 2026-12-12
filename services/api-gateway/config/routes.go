@@ -11,6 +11,7 @@ import (
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/ai"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/auth"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/drawingboard"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/entitlements"
 	authgw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/auth"
 	calendargw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/calendar"
 	insightsgw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/insights"
@@ -32,7 +33,9 @@ import (
 //
 // After Phase 4c, no plan/checklist data lives in this DB — plan-service owns
 // it, reached via the planGw client + adapter.
-func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commonbroker.Publisher) *gin.Engine {
+//
+// policy is the role policy, loaded at boot (FS-Y3QMN R6).
+func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commonbroker.Publisher, policy entitlements.Policy) *gin.Engine {
 	router := gin.Default()
 
 	router.Use(func(c *gin.Context) {
@@ -114,6 +117,21 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 	drawingBoardService := drawingboard.NewService(drawingBoardRepo)
 	boardCopier := drawingboard.NewCopier(drawingBoardRepo, planGwClient, planAccess)
 
+	// The role policy's feature check (FS-Y3QMN R12, ADR-0024): on a gated
+	// operation the caller's role is read from users, every request, no cache.
+	roleRepo := entitlements.NewRoleRepository(db)
+	featureCheck := entitlements.NewCheck(policy, roleRepo)
+	// One allowance ledger (R2): what the caller's role may do today reads its
+	// count (R27), and planMyDay and orderCustomDayPlan reserve from it before
+	// calling insights (R17, R18).
+	allowanceStore := entitlements.NewAllowanceStore(db, nil)
+	myEntitlements := entitlements.NewLookup(policy, roleRepo, allowanceStore, nil)
+	allowances := entitlements.NewRoleAllowances(policy, roleRepo, allowanceStore)
+
+	// Guests (FS-Y3QMN R20–R26): made with their one plan through plan-service,
+	// bounded per IP in this process and per UTC day from users.
+	guests := authgw.NewGuests(authService, guestPlans{plans: planGwClient}, policy, authgw.NewGuestLimiter(nil), nil)
+
 	// --- PROTECTED ROUTES (auth middleware) ---
 
 	protected := api.Group("")
@@ -154,6 +172,11 @@ func SetupRouter(db *sqlx.DB, registry commondiscovery.Registry, publisher commo
 		Scratchpad:       scratchpadService,
 		DrawingBoard:     drawingBoardService,
 		BoardCopies:      boardCopier,
+
+		Entitlements:   featureCheck,
+		MyEntitlements: myEntitlements,
+		Allowances:     allowances,
+		Guests:         guests,
 	})
 
 	// Plan routes are SERIALIZED (FS-0004, I-0016) and registered above via

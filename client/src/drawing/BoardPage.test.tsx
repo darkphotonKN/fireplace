@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { DrawingBoard, DrawingBoardLink } from '@/api/board'
 import { ApiError, type Problem } from '@/api/client'
+import type { EntitlementsValue } from '@/context/EntitlementsContext'
 import { DEFAULT_STYLE } from './model/style'
 import type { BoxShape, Drawing } from './model/shape'
 
@@ -22,6 +23,9 @@ vi.mock('@/api/checklists', () => checklists)
 vi.mock('./thumbnail', () => ({ makeThumbnail: async () => ({ base64: 'UklGRg==', type: 'image/webp', bytes: 6 }) }))
 vi.mock('next/navigation', () => ({ useRouter: () => router }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }))
+/** The caller's entitlements: set `value` to stand in a role; each test starts as a loaded member. */
+const entitlements = vi.hoisted(() => ({ value: null as unknown as EntitlementsValue }))
+vi.mock('@/context/EntitlementsContext', () => ({ useEntitlements: () => entitlements.value }))
 
 /** The editor, stood in for: it shows how many shapes it opened on and draws one more on a click. */
 vi.mock('./DrawingEditor', () => ({
@@ -39,6 +43,7 @@ vi.mock('./DrawingEditor', () => ({
 }))
 
 import { BoardPage, newBoardAsks } from './BoardPage'
+import { GUEST_BOARD_KEY, claimGuestBoard, loadGuestBoard, saveGuestBoard } from './guestBoard'
 
 const box = (id: string): BoxShape => ({ id, type: 'rectangle', x: 0, y: 0, width: 10, height: 10, ...DEFAULT_STYLE })
 const stored = (shapes: Drawing, version: number, link: DrawingBoardLink | null = null): DrawingBoard => ({
@@ -80,6 +85,8 @@ beforeEach(() => {
     { id: 'i', type: 'drawing', description: 'Worker pool', scope: 'longterm', archived: false },
   ])
   router.push.mockReset()
+  entitlements.value = member()
+  window.localStorage.clear()
 })
 
 afterEach(() => {
@@ -360,5 +367,150 @@ describe('BoardPage — Save to plan (R26–R28, R32, R64)', () => {
     expect(within(dialog).getByRole('alert').textContent).toBe('Your board changed in another tab and is reloaded. Save again.')
     expect(screen.getByText('2 shapes')).toBeTruthy()
     expect(board.createBoardCopy).toHaveBeenLastCalledWith(expect.objectContaining({ boardVersion: 4 }))
+  })
+})
+
+/** A member's entitlements, as read: every feature on. */
+function member(): EntitlementsValue {
+  return {
+    role: 'member',
+    status: 'loaded',
+    loaded: true,
+    day: '2026-12-12',
+    can: () => true,
+    limit: () => null,
+    used: () => 0,
+    refresh: async () => {},
+  }
+}
+
+/** A guest's entitlements (FS-Y3QMN R9): board sync and Save to plan are off. */
+const guest = (): EntitlementsValue => ({
+  role: 'guest',
+  status: 'loaded',
+  loaded: true,
+  day: '2026-12-12',
+  can: () => false,
+  limit: () => null,
+  used: () => 0,
+  refresh: async () => {},
+})
+
+/** No board, plan-drawing or plan read reached the server. */
+function expectNoServerCall() {
+  expect(board.getBoard).not.toHaveBeenCalled()
+  expect(board.saveBoard).not.toHaveBeenCalled()
+  expect(board.deleteBoard).not.toHaveBeenCalled()
+  expect(board.createBoardCopy).not.toHaveBeenCalled()
+  expect(plans.listPlans).not.toHaveBeenCalled()
+  expect(checklists.listChecklists).not.toHaveBeenCalled()
+}
+
+describe('BoardPage — a guest\'s board, in this browser only (FS-Y3QMN R36)', () => {
+  it('should open the stored board, autosave a change there, survive a reload, show no clip note and call no server', async () => {
+    entitlements.value = guest()
+    saveGuestBoard([box('a')])
+    render(<BoardPage />)
+    await settle()
+    expect(screen.getByText('1 shapes')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Draw' }))
+    await settle(800)
+    expect(loadGuestBoard()).toEqual([box('a'), box('s1')])
+    expect(screen.getByText('Saved')).toBeTruthy()
+    expect(screen.queryByText('Not clipped into a plan yet')).toBeNull()
+
+    cleanup()
+    render(<BoardPage />)
+    await settle()
+    expect(screen.getByText('2 shapes')).toBeTruthy()
+    expectNoServerCall()
+  })
+
+  it('should wait on the quiet loading line, with no board call and no read of its own, until the role is read', async () => {
+    const refresh = vi.fn(async () => {})
+    entitlements.value = { ...member(), status: 'pending', loaded: false, day: null, refresh }
+    const { rerender } = render(<BoardPage />)
+    await settle()
+    expect(screen.getByText('Loading your board…')).toBeTruthy()
+
+    entitlements.value = { ...guest(), refresh }
+    rerender(<BoardPage />)
+    await settle()
+    expect(screen.getByText('0 shapes')).toBeTruthy()
+    expectNoServerCall()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  // R42: a failed read behaves as a member; the server still refuses what the role lacks.
+  it('should open the account\'s board once the role read has failed, with no read of its own', async () => {
+    const refresh = vi.fn(async () => {})
+    entitlements.value = { ...member(), status: 'pending', loaded: false, day: null, refresh }
+    board.getBoard.mockResolvedValue(stored([box('a')], 2))
+    const { rerender } = render(<BoardPage />)
+    await settle()
+    expect(board.getBoard).not.toHaveBeenCalled()
+
+    entitlements.value = { ...member(), status: 'failed', loaded: false, day: null, refresh }
+    rerender(<BoardPage />)
+    await settle()
+    expect(board.getBoard).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('1 shapes')).toBeTruthy()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('should clear the local copy on New board', async () => {
+    entitlements.value = guest()
+    saveGuestBoard([box('a')])
+    render(<BoardPage />)
+    await settle()
+
+    fireEvent.click(screen.getByRole('button', { name: 'New board' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start new' }))
+    await settle()
+
+    expect(screen.getByText('0 shapes')).toBeTruthy()
+    expect(window.localStorage.getItem(GUEST_BOARD_KEY)).toBeNull()
+    expectNoServerCall()
+  })
+})
+
+describe('BoardPage — a claimed guest\'s board (FS-Y3QMN R39)', () => {
+  it('should upload the board a claim couldn\'t, from version 0, before reading the account\'s, then clear it', async () => {
+    saveGuestBoard([box('a')])
+    board.saveBoard.mockRejectedValueOnce(problem('SERVICE_UNAVAILABLE', 503))
+    await claimGuestBoard('u1')
+    board.saveBoard.mockClear()
+    board.getBoard.mockImplementation(async () =>
+      board.saveBoard.mock.calls.length ? stored([box('a')], 1) : stored([], 0),
+    )
+
+    render(<BoardPage />)
+    await settle()
+
+    expect(board.saveBoard).toHaveBeenCalledExactlyOnceWith({ document: { version: 3, shapes: [box('a')] }, version: 0 })
+    expect(screen.getByText('1 shapes')).toBeTruthy()
+    expect(window.localStorage.getItem(GUEST_BOARD_KEY)).toBeNull()
+  })
+})
+
+describe('BoardPage — a guest\'s Save to plan (FS-Y3QMN R37)', () => {
+  it('should say why it can\'t save and offer sign-up, with no server call; Cancel closes it', async () => {
+    entitlements.value = guest()
+    render(<BoardPage />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Draw' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save to plan' }))
+    await settle()
+    const dialog = screen.getByRole('dialog', { name: 'Save to plan' })
+    expect(dialog.textContent).toMatch(/copy .* into a plan/)
+    expect(dialog.textContent).toContain("free trial plan can't hold drawings")
+    expect(dialog.textContent).toMatch(/Signing up is free.*keeps this board/)
+    expect(within(dialog).getByRole('link', { name: "Sign up, it's free" }).getAttribute('href')).toBe('/auth?tab=signup')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expectNoServerCall()
   })
 })

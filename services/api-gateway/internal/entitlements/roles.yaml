@@ -1,0 +1,64 @@
+# The role policy (FS-Y3QMN R5–R10, ADR-0024): per role, every feature (on or
+# off) and every limit, plus the bounds on making guests. Parsed strictly at
+# boot: an unknown or missing role or key, or a wrong value, stops the gateway.
+# ROLE_POLICY_FILE may point at another file of this shape.
+#
+# Feature and limit keys are defined by the catalog in catalog.go; a new key
+# goes there first, then into every role here. Limits are per server UTC day,
+# a non-negative integer or `unlimited`. Insights' own caps apply on top.
+#
+# YAML is a time-saving choice for now: an admin panel can replace this file.
+
+roles:
+  guest:
+    features:
+      plan_create: false
+      plan_sharing: false
+      plan_delete: false
+      drawing_board_sync: false
+      drawing_save_to_plan: false
+      video_recommendations: false
+      checklist_suggestions: false
+      note_summaries: false
+      ai_notes: false
+      step_suggestions: false
+      brief_refresh: false
+      items: true
+      notes: true
+      milestones: true
+      search: true
+      calendar: true
+      plan_layout: true
+      day_plan: true
+      custom_day_plan: true
+    limits:
+      day_plan_generations_per_day: 2
+      custom_day_plan_generations_per_day: 2
+  member:
+    features:
+      plan_create: true
+      plan_sharing: true
+      plan_delete: true
+      drawing_board_sync: true
+      drawing_save_to_plan: true
+      video_recommendations: true
+      checklist_suggestions: true
+      note_summaries: true
+      ai_notes: true
+      step_suggestions: true
+      brief_refresh: true
+      items: true
+      notes: true
+      milestones: true
+      search: true
+      calendar: true
+      plan_layout: true
+      day_plan: true
+      custom_day_plan: true
+    limits:
+      day_plan_generations_per_day: unlimited
+      custom_day_plan_generations_per_day: unlimited
+
+guests:
+  max_new_per_ip_per_hour: 3
+  max_new_per_day: 100

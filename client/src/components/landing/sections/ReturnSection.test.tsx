@@ -40,4 +40,10 @@ describe('ReturnSection', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Start your project' })).toHaveAttribute('href', '/auth?tab=signup');
   });
+
+  it('should offer the same "Try it free, no account" link to /try (FS-Y3QMN R28)', () => {
+    render(<ReturnSection />);
+
+    expect(screen.getByRole('link', { name: 'Try it free, no account' })).toHaveAttribute('href', '/try');
+  });
 });

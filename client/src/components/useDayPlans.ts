@@ -1,6 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import {
   createChecklistItem,
   fetchChecklist,
@@ -49,6 +56,10 @@ import { useResetSaver } from '@/components/DayPlanReset';
 import { useFocusStyleSaver } from '@/components/FocusStyleSettings';
 import { useDailyReset } from '@/components/useDailyReset';
 import type { DoneAsk } from '@/components/DayPlanRows';
+import {
+  useEntitlements,
+  type EntitlementsValue,
+} from '@/context/EntitlementsContext';
 
 /**
  * The Day plan card's two plans and everything done to them (FS-02JBZ
@@ -75,6 +86,12 @@ import type { DoneAsk } from '@/components/DayPlanRows';
  * read picks it, taken from every read, draw and save, and rolled over by
  * its timer at the next boundary as well as on focus, a tab switch and
  * before a draw. The Daily reset block's saves land here too (R41, R42).
+ *
+ * The role's daily allowances (FS-Y3QMN R35) bound both generators on top of
+ * insights' own caps: read from the entitlements, never counted here. A draw
+ * or an order that the server answered refreshes them, since only the server
+ * knows whether it counted. They count by the server's UTC day: a count whose
+ * `day` isn't today's UTC date isn't shown, and is read again (R46).
  */
 
 /** `gone` is a 404 (R70): the page's own "not here" state applies. */
@@ -93,6 +110,72 @@ export type PlanNotice = 'unchanged' | 'failed' | 'hours-unsaved' | null;
  * failed and the plan is as it was.
  */
 export type OrderNotice = 'ordered' | 'kept' | 'spent' | 'failed' | null;
+
+/**
+ * A role's daily allowance for one generator (FS-Y3QMN R35): how many are
+ * left today, by the server's count, or null when the role has no limit.
+ */
+export type Allowance = { left: number | null };
+
+/** Plan my day's and Order my day's limit keys (FS-Y3QMN D6). */
+const PLAN_ALLOWANCE = 'day_plan_generations_per_day';
+const ORDER_ALLOWANCE = 'custom_day_plan_generations_per_day';
+type AllowanceKey = typeof PLAN_ALLOWANCE | typeof ORDER_ALLOWANCE;
+
+/** Today's date on the UTC clock the allowances count by (FS-Y3QMN). */
+const utcToday = () => new Date().toISOString().slice(0, 10);
+
+/**
+ * How long an automatic re-read of a stale count waits after one for the
+ * same server day (R46): a client clock ahead of the server's keeps the count
+ * looking stale after a re-read, and focus events mustn't turn that into a
+ * stream of reads.
+ */
+const STALE_RETRY_MS = 60_000;
+
+/** A refusal (429) per allowance: the server day and count it came at. */
+type Refusals = Partial<Record<AllowanceKey, { day: string | null; used: number }>>;
+
+/** A re-read settled: the value then on hand, and whether a read landed. */
+type Reread = { value: EntitlementsValue; landed: boolean };
+
+/** Whether the role has a day plan allowance at all. */
+const hasLimit = (value: EntitlementsValue) =>
+  value.limit(PLAN_ALLOWANCE) !== null || value.limit(ORDER_ALLOWANCE) !== null;
+
+/**
+ * The count on hand is for an earlier UTC day than the client's (R46): the
+ * server's `day` isn't today's UTC date. Only a loaded read with a limit can
+ * be; the member fallback carries no day. The client's clock decides "today",
+ * so one running ahead reads the server's day as stale until a re-read
+ * confirms it (`confirmedDay`).
+ */
+const isStale = (value: EntitlementsValue) =>
+  value.status === 'loaded' &&
+  value.day !== null &&
+  value.day !== utcToday() &&
+  hasLimit(value);
+
+/**
+ * One allowance as the card shows it (R35). A refusal held for this day and
+ * count is none left. An untrusted (stale) count shows nothing, as no limit
+ * would: a press reads it again first.
+ */
+const allowanceFor = (
+  value: EntitlementsValue,
+  refusedAt: Refusals,
+  key: AllowanceKey,
+  trusted: boolean
+): Allowance => {
+  const used = value.used(key);
+  const refusal = refusedAt[key];
+  if (refusal && refusal.day === value.day && refusal.used === used) {
+    return { left: 0 };
+  }
+  const limit = value.limit(key);
+  if (limit === null || !trusted) return { left: null };
+  return { left: Math.max(0, limit - used) };
+};
 
 /** The redraw cap is spent (R15). The client's `ErrorCode` list predates it. */
 const REFRESH_LIMIT_REACHED = 'BRIEF_REFRESH_LIMIT_REACHED';
@@ -176,6 +259,123 @@ export function useDayPlans(
   const [lastAnswer, setLastAnswer] = useState<{ minutes: HoursAnswer } | null>(
     null
   );
+
+  // The day plan allowances (FS-Y3QMN R35, R46). A refusal is held at the
+  // server day and count it was refused at: the server said none are left,
+  // so the action stays off until a read moves that count (another tab's
+  // draw) or the day. A count from an earlier UTC day than the client's
+  // (`isStale`) isn't shown as the answer: it is read again on mount, at the
+  // UTC midnight it turns stale, on coming back to the tab, and before a
+  // press, which then goes by the count that read brings.
+  const entitlements = useEntitlements();
+  const entitlementsRef = useRef(entitlements);
+  entitlementsRef.current = entitlements;
+  const [refusedAt, setRefusedAt] = useState<Refusals>({});
+  // A stale day a re-read landed on and left in place: the server still
+  // counts on it (the client's clock runs ahead), so its count is the answer.
+  const [confirmedDay, setConfirmedDay] = useState<string | null>(null);
+  const stale = isStale(entitlements);
+  const trusted = !stale || entitlements.day === confirmedDay;
+  const allowances = {
+    plan: allowanceFor(entitlements, refusedAt, PLAN_ALLOWANCE, trusted),
+    order: allowanceFor(entitlements, refusedAt, ORDER_ALLOWANCE, trusted),
+  };
+  // The server answered a generator: whether it counted is the server's to
+  // say (a stored plan, rules or kept don't), so read the count again.
+  const answered = (key: AllowanceKey) => {
+    if (entitlements.limit(key) !== null) void entitlements.refresh();
+  };
+  const refused = (key: AllowanceKey) => {
+    const now = entitlementsRef.current;
+    setRefusedAt((prev) => ({
+      ...prev,
+      [key]: { day: now.day, used: now.used(key) },
+    }));
+    void now.refresh();
+  };
+
+  // The stale count read again, one read at a time: a press, a focus and the
+  // mount share it. It resolves once the read has settled and rendered, with
+  // the value then on hand and whether a read landed at all (a failed read
+  // keeps the old value, which stays unconfirmed).
+  const rereadRef = useRef<Promise<Reread> | null>(null);
+  const renderedRef = useRef<(() => void) | null>(null);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  // The last re-read sent: an automatic one for the same day waits
+  // STALE_RETRY_MS after it, so a server still on that day isn't asked in a
+  // loop (only a press asks again sooner, one press at a time).
+  const triedRef = useRef<{ day: string | null; at: number } | null>(null);
+  useEffect(() => {
+    const done = renderedRef.current;
+    renderedRef.current = null;
+    done?.();
+  });
+  const reread = useCallback((): Promise<Reread> => {
+    if (rereadRef.current) return rereadRef.current;
+    const sent = entitlementsRef.current;
+    triedRef.current = { day: sent.day, at: Date.now() };
+    const settled = () =>
+      new Promise<void>((resolve) => {
+        renderedRef.current = resolve;
+        rerender();
+      });
+    const run = sent
+      .refresh()
+      .catch(() => {})
+      .then(settled)
+      .then((): Reread => {
+        const value = entitlementsRef.current;
+        const landed = value !== sent;
+        if (landed && value.day !== null && value.day === sent.day) {
+          setConfirmedDay(value.day);
+        }
+        return { value, landed };
+      })
+      .finally(() => {
+        rereadRef.current = null;
+      });
+    rereadRef.current = run;
+    return run;
+  }, []);
+  // Mount, focus, visibility and the UTC midnight: read a stale count again,
+  // unless one is in flight or one for the same day went out lately.
+  const rereadIfStale = useCallback(() => {
+    const value = entitlementsRef.current;
+    if (!isStale(value) || rereadRef.current) return;
+    const tried = triedRef.current;
+    if (tried && tried.day === value.day && Date.now() - tried.at < STALE_RETRY_MS) {
+      return;
+    }
+    void reread();
+  }, [reread]);
+  useEffect(() => {
+    if (stale) rereadIfStale();
+  }, [stale, entitlements.day, rereadIfStale]);
+  // A tab left open: at the next UTC midnight the count on hand turns stale.
+  // One timer per server day held, and only for a role with a limit; it only
+  // renders, and the rule above does the read.
+  const limited = hasLimit(entitlements);
+  useEffect(() => {
+    if (entitlements.status !== 'loaded' || !limited) return;
+    const now = Date.now();
+    const midnight = new Date(now);
+    midnight.setUTCHours(24, 0, 0, 0);
+    const timer = setTimeout(rerender, midnight.getTime() - now);
+    return () => clearTimeout(timer);
+  }, [entitlements.status, entitlements.day, limited]);
+  // Before a press: whether the allowance lets it go ahead, by a fresh count
+  // when the one on hand is stale. Only the server's count refuses; a read
+  // that failed lets the press go, and the server's 429 is handled by code.
+  const allowedNow = async (key: AllowanceKey): Promise<boolean> => {
+    let value = entitlementsRef.current;
+    let trustedNow = !isStale(value) || value.day === confirmedDay;
+    if (!trustedNow) {
+      const fresh = await reread();
+      value = fresh.value;
+      trustedNow = !isStale(value) || fresh.landed;
+    }
+    return allowanceFor(value, refusedAt, key, trustedNow).left !== 0;
+  };
 
   // The date the day plan on screen belongs to, and a counter so a read that
   // lost a race never writes over a newer one.
@@ -434,6 +634,19 @@ export function useDayPlans(
   // R36) reads that day's plan (R64); the same day re-reads the items only,
   // so an item finished elsewhere renders done. Focus and visibilitychange
   // both fire on a tab switch; one read covers both.
+  // Coming back after the UTC day turned: the allowances are another day's.
+  useEffect(() => {
+    const comeBack = () => {
+      if (document.visibilityState !== 'hidden') rereadIfStale();
+    };
+    window.addEventListener('focus', comeBack);
+    document.addEventListener('visibilitychange', comeBack);
+    return () => {
+      window.removeEventListener('focus', comeBack);
+      document.removeEventListener('visibilitychange', comeBack);
+    };
+  }, [rereadIfStale]);
+
   useEffect(() => {
     let inFlight = false;
     const reread = async () => {
@@ -827,6 +1040,11 @@ export function useDayPlans(
   // still the old day's: the response is the new day's My day, as served.
   const orderMyDay = async () => {
     if (orderRef.current !== null || !plansRef.current[1]) return;
+    if (allowances.order.left === 0) {
+      // FS-Y3QMN R35. A refusal held from an earlier UTC day is read again.
+      rereadIfStale();
+      return;
+    }
     const day = dayRef.current;
     if (daily.today() !== day) {
       startDay();
@@ -839,7 +1057,11 @@ export function useDayPlans(
     setOrderNotice(null);
     setAsk(null);
     try {
+      // A stale count is read first, under the order's hold (R46): the
+      // fresh count decides, and at zero the offer turns disabled unspent.
+      if (!(await allowedNow(ORDER_ALLOWANCE)) || !current()) return;
       const { outcome, plan: served } = await orderCustomDayPlan(plan, day);
+      answered(ORDER_ALLOWANCE);
       if (!current()) return;
       orderEpochRef.current += 1;
       setCustomPlan((prev) =>
@@ -855,7 +1077,11 @@ export function useDayPlans(
       if (!current()) return;
       // Switch on the domain code, never on `detail` (ADR-0004).
       const code = errorCode(err);
-      if (code === 'DAY_PLAN_ORDER_LIMIT') {
+      if (code === 'ALLOWANCE_EXHAUSTED') {
+        // Today's free orders are spent (FS-Y3QMN R35): My day as it was,
+        // and the offer says so.
+        refused(ORDER_ALLOWANCE);
+      } else if (code === 'DAY_PLAN_ORDER_LIMIT') {
         // Another tab spent the last one; the plan is unchanged (R57).
         setCustomPlan((prev) => prev && { ...prev, ordersRemaining: 0 });
         setOrderNotice('spent');
@@ -948,6 +1174,11 @@ export function useDayPlans(
   // yesterday's, and today's is a read, not a redraw of the old one.
   const startPlanning = (): number | null => {
     if (!dayPlan || planning || dayPlan.refreshesRemaining <= 0) return null;
+    if (allowances.plan.left === 0) {
+      // FS-Y3QMN R35. A refusal held from an earlier UTC day is read again.
+      rereadIfStale();
+      return null;
+    }
     if (daily.today() !== dayRef.current) {
       startDay();
       return null;
@@ -971,6 +1202,7 @@ export function useDayPlans(
         planMyDay(planId, dayRef.current),
         fetchChecklist(planId, 'longterm').catch(() => null),
       ]);
+      answered(PLAN_ALLOWANCE);
       if (read !== readRef.current) return false;
       if (nextItems) setItems(nextItems);
       if (dayPlan && isUnchangedRedraw(dayPlan, next)) {
@@ -989,6 +1221,12 @@ export function useDayPlans(
     } catch (err) {
       if (read !== readRef.current) return false;
       // Switch on the domain code, never on `detail` (ADR-0004).
+      if (errorCode(err) === 'ALLOWANCE_EXHAUSTED') {
+        // Today's free plans are spent (FS-Y3QMN R35): the stored plan stays
+        // on screen and only the action retires.
+        refused(PLAN_ALLOWANCE);
+        return false;
+      }
       if (err instanceof ApiError && err.code === REFRESH_LIMIT_REACHED) {
         // Another tab spent the last one; the stored plan is unchanged, so
         // the entries on screen stay and only the action retires (R68).
@@ -1003,11 +1241,18 @@ export function useDayPlans(
     }
   };
 
+  // Under a planning state just taken: whether the draw may go ahead by the
+  // allowance (FS-Y3QMN R46), a stale count read first, and the read still
+  // the card's.
+  const allowedFirst = async (read: number) =>
+    (await allowedNow(PLAN_ALLOWANCE)) && read === readRef.current;
+
   // Plan my day and Plan again are the same call (R65, R68).
   const plan = async () => {
     const read = startPlanning();
     if (read === null) return;
     try {
+      if (!(await allowedFirst(read))) return;
       await draw(read);
     } finally {
       // Unconditional: a read that superseded this draw must not leave the
@@ -1023,8 +1268,9 @@ export function useDayPlans(
   const answerAndPlan = async (minutes: HoursAnswer) => {
     const read = startPlanning();
     if (read === null) return;
-    setLastAnswer({ minutes });
     try {
+      if (!(await allowedFirst(read))) return;
+      setLastAnswer({ minutes });
       const saved = await saveHours(planId, minutes);
       if (read !== readRef.current) return;
       if (saved.outcome === 'gone') {
@@ -1099,6 +1345,8 @@ export function useDayPlans(
     /** My day's order is in flight (FS-BQ6GA R54). */
     ordering,
     orderNotice,
+    /** The role's daily allowances for Plan my day and Order my day (FS-Y3QMN R35). */
+    allowances,
     error,
     ask,
     removeFailed,

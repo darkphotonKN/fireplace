@@ -29,6 +29,17 @@ vi.mock('@/api/plans', () => ({ listPlans: api.listPlans }))
 vi.mock('./thumbnail', () => ({ makeThumbnail: api.makeThumbnail }))
 vi.mock('next/navigation', () => ({ useRouter: () => router }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }))
+/** A loaded member: the board link is read for a role with drawing_board_sync (FS-Y3QMN R36). */
+vi.mock('@/context/EntitlementsContext', () => ({
+  useEntitlements: () => ({
+    role: 'member',
+    loaded: true,
+    can: () => true,
+    limit: () => null,
+    used: () => 0,
+    refresh: async () => {},
+  }),
+}))
 
 /** The editor, stood in for: it shows how many shapes it opened on and draws one more on a click. */
 vi.mock('./DrawingEditor', () => ({

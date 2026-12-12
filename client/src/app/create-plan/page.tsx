@@ -5,6 +5,9 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Card } from '@/components/ui/card';
 import { createPlan } from '@/api/plans';
 import { toast } from '@/components/ui/use-toast';
+import { errorCode } from '@/api/client';
+import { useEntitlements } from '@/context/EntitlementsContext';
+import { MembersOnlyLine } from '@/components/MembersOnly';
 
 // Define plan types for the dropdown
 const PLAN_TYPES = [
@@ -31,6 +34,11 @@ function CreatePlanContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  // New plans are a members' feature (FS-Y3QMN R33): without plan_create, or
+  // once the server has refused by role, the page shows the members-only
+  // state and has no form to submit.
+  const [refusedByRole, setRefusedByRole] = useState(false);
+  const canCreate = useEntitlements().can('plan_create') && !refusedByRole;
 
   // Form state — pre-fill from query params if coming from dashboard
   const [formData, setFormData] = useState({
@@ -58,6 +66,7 @@ function CreatePlanContent() {
   // Handle form submission
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canCreate) return;
     setIsSubmitting(true);
     setError(null);
 
@@ -84,6 +93,11 @@ function CreatePlanContent() {
         router.push(`/plan/${newPlanId}`);
       }, 1500);
     } catch (err) {
+      // On the code, never the detail (ADR-0004).
+      if (errorCode(err) === 'FEATURE_NOT_IN_ROLE') {
+        setRefusedByRole(true);
+        return;
+      }
       console.error('Error creating plan:', err);
       setError(
         err instanceof Error
@@ -94,6 +108,43 @@ function CreatePlanContent() {
       setIsSubmitting(false);
     }
   };
+
+  // The members-only state: the same card, with the line in place of the form.
+  if (!canCreate) {
+    return (
+      <main className="min-h-screen md:p-8">
+        <div className="max-w-7xl mx-auto flex items-center justify-center h-[calc(100vh-8rem)]">
+          <Card className="w-full max-w-md backdrop-blur-sm shadow-lg border-0 bg-white/5 dark:bg-gray-900/10">
+            <div className="p-8">
+              <button
+                type="button"
+                onClick={() => router.back()}
+                className="group inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-[rgb(247,111,83)] transition-colors mb-4 -ml-1 px-1 py-1 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-[rgb(247,111,83)]/50"
+                aria-label="Go back"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className="w-4 h-4 transition-transform group-hover:-translate-x-0.5"
+                  aria-hidden="true"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                Back
+              </button>
+              <h1 className="text-2xl font-bold mb-6 text-center">Create New Plan</h1>
+              <MembersOnlyLine className="text-center text-base" />
+            </div>
+          </Card>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen md:p-8">

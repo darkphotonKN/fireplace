@@ -3,6 +3,8 @@ package insights
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,9 +13,11 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/humatest"
+	commonconstants "github.com/darkphotonKN/fireplace/common/constants"
 	"github.com/darkphotonKN/fireplace/common/errcode"
 	commongrpc "github.com/darkphotonKN/fireplace/common/grpcerror"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/auth"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/entitlements"
 	plangw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/plan"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -91,7 +95,7 @@ func newDayPlanAPIWith(t *testing.T, d DayPlanService, access PlanAccess, userID
 	cfg := huma.DefaultConfig("test", "1")
 	cfg.CreateHooks = nil // as in production: no injected $schema member
 	_, api := humatest.New(t, cfg)
-	RegisterDayPlanOperations(api, d, access, func(ctx huma.Context, next func(huma.Context)) {
+	RegisterDayPlanOperations(api, d, access, nil, func(ctx huma.Context, next func(huma.Context)) {
 		next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), userID)))
 	}, nil)
 	return api.(humatest.TestAPI)
@@ -593,7 +597,7 @@ func TestSetDayPlanSettings_APlanTheCallerCannotAccessIs404NotFound(t *testing.T
 			cfg := huma.DefaultConfig("test", "1")
 			cfg.CreateHooks = nil
 			_, api := humatest.New(t, cfg)
-			RegisterDayPlanOperations(api, d, tc.access, func(ctx huma.Context, next func(huma.Context)) {
+			RegisterDayPlanOperations(api, d, tc.access, nil, func(ctx huma.Context, next func(huma.Context)) {
 				next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), uuid.New())))
 			}, nil)
 
@@ -725,7 +729,7 @@ func TestSetDayPlanReset_RefusalsCarryTheirCode(t *testing.T) {
 			cfg := huma.DefaultConfig("test", "1")
 			cfg.CreateHooks = nil
 			_, api := humatest.New(t, cfg)
-			RegisterDayPlanOperations(api, d, tc.access, func(ctx huma.Context, next func(huma.Context)) {
+			RegisterDayPlanOperations(api, d, tc.access, nil, func(ctx huma.Context, next func(huma.Context)) {
 				next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), uuid.New())))
 			}, nil)
 
@@ -856,5 +860,268 @@ func TestDayPlanEntry_SkippedAtIsAbsentWhenNotSkipped(t *testing.T) {
 
 	if resp.Code != http.StatusOK || strings.Contains(resp.Body.String(), "skippedAt") {
 		t.Fatalf("status %d body %s, want no skippedAt", resp.Code, resp.Body.String())
+	}
+}
+
+// --- allowances (FS-Y3QMN R17, R18) -----------------------------------------
+
+// fakeAllowances counts like the ledger: up to limit, minus each give-back.
+type fakeAllowances struct {
+	limit       int
+	count       int
+	at          time.Time
+	err         error
+	giveBackErr error
+
+	reserves  int
+	gaveBack  int
+	gotOp     string
+	gotUser   uuid.UUID
+	gotReturn entitlements.Reservation
+	// giveBackDeadline is the give-back context's deadline; zero if none.
+	giveBackDeadline time.Time
+}
+
+func (f *fakeAllowances) Reserve(_ context.Context, userID uuid.UUID, operationID string) (entitlements.Reservation, bool, error) {
+	f.reserves++
+	f.gotOp, f.gotUser = operationID, userID
+	if f.err != nil {
+		return entitlements.Reservation{}, false, f.err
+	}
+	if f.count >= f.limit {
+		return entitlements.Reservation{}, false, nil
+	}
+	f.count++
+	return entitlements.Reservation{At: f.at}, true, nil
+}
+
+func (f *fakeAllowances) GiveBack(ctx context.Context, r entitlements.Reservation) error {
+	f.gaveBack++
+	f.giveBackDeadline, _ = ctx.Deadline()
+	f.gotReturn = r
+	if f.giveBackErr != nil {
+		return f.giveBackErr
+	}
+	f.count--
+	return nil
+}
+
+func newBoundedDayPlanAPI(t *testing.T, d DayPlanService, access PlanAccess, a Allowances, userID uuid.UUID) humatest.TestAPI {
+	t.Helper()
+	cfg := huma.DefaultConfig("test", "1")
+	cfg.CreateHooks = nil
+	_, api := humatest.New(t, cfg)
+	RegisterDayPlanOperations(api, d, access, a, func(ctx huma.Context, next func(huma.Context)) {
+		next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), userID)))
+	}, nil)
+	return api.(humatest.TestAPI)
+}
+
+func problemCode(t *testing.T, resp *httptest.ResponseRecorder) errcode.Code {
+	t.Helper()
+	var p struct {
+		Code errcode.Code `json:"code"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &p); err != nil {
+		t.Fatalf("body is not a problem: %s", resp.Body.String())
+	}
+	return p.Code
+}
+
+// R17: with the allowance used, planMyDay is 429 ALLOWANCE_EXHAUSTED and
+// insights is never called.
+func TestPlanMyDay_AllowanceUsedIs429AndInsightsIsNotCalled(t *testing.T) {
+	caller, planID := uuid.New(), uuid.New()
+	plan, _, _ := plannedDayPlan(planID) // source ai, drawn at 09:00
+	d := &fakeDayPlans{plan: plan}
+	a := &fakeAllowances{limit: 2, at: plan.GeneratedAt.Add(-time.Second)}
+	api := newBoundedDayPlanAPI(t, d, allowAccess{}, a, caller)
+	body := map[string]any{"planId": planID.String(), "date": "2026-10-25"}
+
+	for i := 1; i <= 2; i++ {
+		if resp := api.Post(dayPlanPath, body); resp.Code != http.StatusOK {
+			t.Fatalf("draw %d: status = %d, %s", i, resp.Code, resp.Body.String())
+		}
+	}
+	resp := api.Post(dayPlanPath, body)
+
+	if resp.Code != http.StatusTooManyRequests || problemCode(t, resp) != errcode.AllowanceExhausted {
+		t.Fatalf("third draw: status = %d, body %s; want 429 ALLOWANCE_EXHAUSTED", resp.Code, resp.Body.String())
+	}
+	if d.calls != 2 {
+		t.Fatalf("insights called %d times, want 2", d.calls)
+	}
+	if a.gotOp != "planMyDay" || a.gotUser != caller || a.gaveBack != 0 {
+		t.Fatalf("reserved %q for %s, gave back %d", a.gotOp, a.gotUser, a.gaveBack)
+	}
+}
+
+// R18: planMyDay keeps the allowance only for source ai drawn at or after the
+// reservation with at least one unticked entry; a rules plan, a stored plan, a
+// plan with no unticked entry (nothing to plan, or only pinned ticked entries,
+// D17) or any insights error gives it back, and
+// insights' own refusal passes through unchanged.
+func TestPlanMyDay_GivesTheAllowanceBackWhenNothingWasDrawn(t *testing.T) {
+	reservedAt := time.Date(2026, 10, 25, 9, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name       string
+		source     string
+		drawnAt    time.Time
+		err        error
+		wantStatus int
+		wantCode   errcode.Code
+		wantKept   bool
+		// groups, when set, replaces the planned plan's two entries.
+		groups []DayPlanGroupResponse
+	}{
+		{"ai drawn after the reservation", "ai", reservedAt.Add(time.Second), nil, http.StatusOK, "", true, nil},
+		{"ai drawn at the reservation", "ai", reservedAt, nil, http.StatusOK, "", true, nil},
+		{"ai drawn, one entry", "ai", reservedAt.Add(time.Second), nil, http.StatusOK, "", true,
+			[]DayPlanGroupResponse{{Label: "Graphs", Entries: []DayPlanEntryResponse{
+				{ID: uuid.New(), Kind: "new_step", Text: "Do the knapsack problem", Reason: "start"},
+			}}}},
+		{"ai drawn, ticked + one unticked", "ai", reservedAt.Add(time.Second), nil, http.StatusOK, "", true,
+			[]DayPlanGroupResponse{{Label: "Graphs", Entries: []DayPlanEntryResponse{
+				{ID: uuid.New(), Kind: "new_step", Text: "Solve 3 BFS problems", Reason: "pinned", Ticked: true},
+				{ID: uuid.New(), Kind: "new_step", Text: "Do the knapsack problem", Reason: "start"},
+			}}}},
+		{"ai drawn, nothing to plan", "ai", reservedAt.Add(time.Second), nil, http.StatusOK, "", false,
+			[]DayPlanGroupResponse{}},
+		{"ai drawn, only ticked entries", "ai", reservedAt.Add(time.Second), nil, http.StatusOK, "", false,
+			[]DayPlanGroupResponse{{Label: "Graphs", Entries: []DayPlanEntryResponse{
+				{ID: uuid.New(), Kind: "new_step", Text: "Solve 3 BFS problems", Reason: "pinned", Ticked: true},
+				{ID: uuid.New(), Kind: "new_step", Text: "Do the knapsack problem", Reason: "pinned", Ticked: true},
+			}}}},
+		// A redraw after a tick: the pinned all-ticked group first, the
+		// model's groups after. Any group's unticked entry keeps it.
+		{"ai drawn, ticked group then an unticked one", "ai", reservedAt.Add(time.Second), nil, http.StatusOK, "", true,
+			[]DayPlanGroupResponse{
+				{Label: "Graphs", Entries: []DayPlanEntryResponse{
+					{ID: uuid.New(), Kind: "new_step", Text: "Solve 3 BFS problems", Reason: "pinned", Ticked: true},
+				}},
+				{Label: "DP", Entries: []DayPlanEntryResponse{
+					{ID: uuid.New(), Kind: "new_step", Text: "Do the knapsack problem", Reason: "start"},
+				}},
+			}},
+		{"ai drawn, unticked group then a ticked one", "ai", reservedAt.Add(time.Second), nil, http.StatusOK, "", true,
+			[]DayPlanGroupResponse{
+				{Label: "DP", Entries: []DayPlanEntryResponse{
+					{ID: uuid.New(), Kind: "new_step", Text: "Do the knapsack problem", Reason: "start"},
+				}},
+				{Label: "Graphs", Entries: []DayPlanEntryResponse{
+					{ID: uuid.New(), Kind: "new_step", Text: "Solve 3 BFS problems", Reason: "pinned", Ticked: true},
+				}},
+			}},
+		{"rules plan", "rules", reservedAt.Add(time.Second), nil, http.StatusOK, "", false, nil},
+		{"stored plan served", "ai", reservedAt.Add(-time.Minute), nil, http.StatusOK, "", false, nil},
+		// The error rows carry a fresh ai plan with unticked entries, so only
+		// the error decides the give-back.
+		{"insights' own redraw cap",
+			"ai", reservedAt.Add(time.Second), commongrpc.WithCode(codes.ResourceExhausted, errcode.BriefRefreshLimitReached, "3 of 3 spent"),
+			http.StatusTooManyRequests, errcode.BriefRefreshLimitReached, false, nil},
+		{"insights unreachable", "ai", reservedAt.Add(time.Second), status.Error(codes.Unavailable, "down"),
+			http.StatusServiceUnavailable, errcode.ServiceUnavailable, false, nil},
+		{"plan not found downstream", "ai", reservedAt.Add(time.Second), status.Error(codes.NotFound, "no plan"),
+			http.StatusNotFound, errcode.NotFound, false, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			planID := uuid.New()
+			plan, _, _ := plannedDayPlan(planID)
+			plan.Source, plan.GeneratedAt = tt.source, &tt.drawnAt
+			if tt.groups != nil {
+				plan.Groups = tt.groups
+			}
+			a := &fakeAllowances{limit: 2, at: reservedAt}
+			api := newBoundedDayPlanAPI(t, &fakeDayPlans{plan: plan, err: tt.err}, allowAccess{}, a, uuid.New())
+
+			resp := api.Post(dayPlanPath, map[string]any{"planId": planID.String(), "date": "2026-10-25"})
+
+			if resp.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", resp.Code, tt.wantStatus, resp.Body.String())
+			}
+			if tt.wantCode != "" && problemCode(t, resp) != tt.wantCode {
+				t.Fatalf("code = %q, want %q", problemCode(t, resp), tt.wantCode)
+			}
+			if kept := a.count == 1; kept != tt.wantKept {
+				t.Fatalf("count = %d after one draw, gave back %d; want kept %v", a.count, a.gaveBack, tt.wantKept)
+			}
+			if !tt.wantKept && a.gotReturn.At != reservedAt {
+				t.Fatalf("gave back a reservation taken at %v, want the one taken at %v", a.gotReturn.At, reservedAt)
+			}
+		})
+	}
+}
+
+// R17: the reservation comes after the plan-access check, so a stranger spends
+// nothing, and a ledger that can't answer serves nothing uncounted (503). A
+// caller with no users row is 401 UNAUTHENTICATED (R13).
+func TestPlanMyDay_NothingReachesInsightsWithoutAReservation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		access       PlanAccess
+		ledgerErr    error
+		wantStatus   int
+		wantCode     errcode.Code
+		wantReserves int
+	}{
+		"stranger": {plangw.NewAccess(relations{rel: plangw.RelationNone}), nil, http.StatusNotFound, errcode.NotFound, 0},
+		"ledger down": {allowAccess{}, errors.New("db down"),
+			http.StatusServiceUnavailable, errcode.ServiceUnavailable, 1},
+		"no user row": {allowAccess{}, fmt.Errorf("role: %w", commonconstants.ErrNotFound),
+			http.StatusUnauthorized, errcode.Unauthenticated, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := &fakeDayPlans{}
+			a := &fakeAllowances{limit: 2, err: tc.ledgerErr}
+			resp := newBoundedDayPlanAPI(t, d, tc.access, a, uuid.New()).
+				Post(dayPlanPath, map[string]any{"planId": uuid.NewString(), "date": "2026-10-25"})
+
+			if resp.Code != tc.wantStatus || a.reserves != tc.wantReserves || d.calls != 0 {
+				t.Fatalf("status %d (want %d), reserves %d (want %d), insights calls %d: %s",
+					resp.Code, tc.wantStatus, a.reserves, tc.wantReserves, d.calls, resp.Body.String())
+			}
+			if got := problemCode(t, resp); got != tc.wantCode {
+				t.Fatalf("code = %q, want %q", got, tc.wantCode)
+			}
+		})
+	}
+}
+
+// R18: a failed give-back is logged, never returned to the caller.
+func TestPlanMyDay_AFailedGiveBackStillAnswers(t *testing.T) {
+	planID := uuid.New()
+	plan, _, _ := plannedDayPlan(planID)
+	plan.Source = "rules"
+	a := &fakeAllowances{limit: 2, at: *plan.GeneratedAt, giveBackErr: errors.New("db down")}
+
+	resp := newBoundedDayPlanAPI(t, &fakeDayPlans{plan: plan}, allowAccess{}, a, uuid.New()).
+		Post(dayPlanPath, map[string]any{"planId": planID.String(), "date": "2026-10-25"})
+
+	if resp.Code != http.StatusOK || a.gaveBack != 1 {
+		t.Fatalf("status = %d, gave back %d: %s", resp.Code, a.gaveBack, resp.Body.String())
+	}
+}
+
+// R18: the give-back outlives the request's cancellation but not by much: it
+// runs under its own short deadline, so a hung ledger can't hold the response
+// open.
+func TestPlanMyDay_TheGiveBackIsBounded(t *testing.T) {
+	planID := uuid.New()
+	plan, _, _ := plannedDayPlan(planID)
+	plan.Source = "rules"
+	a := &fakeAllowances{limit: 2, at: *plan.GeneratedAt}
+
+	start := time.Now()
+	resp := newBoundedDayPlanAPI(t, &fakeDayPlans{plan: plan}, allowAccess{}, a, uuid.New()).
+		Post(dayPlanPath, map[string]any{"planId": planID.String(), "date": "2026-10-25"})
+
+	if resp.Code != http.StatusOK || a.gaveBack != 1 {
+		t.Fatalf("status = %d, gave back %d: %s", resp.Code, a.gaveBack, resp.Body.String())
+	}
+	if a.giveBackDeadline.IsZero() {
+		t.Fatal("give-back ran with no deadline")
+	}
+	if left := a.giveBackDeadline.Sub(start); left > 5*time.Second {
+		t.Fatalf("give-back deadline is %v away, want a short bound", left)
 	}
 }

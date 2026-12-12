@@ -63,11 +63,13 @@ describe('LandingTour', () => {
       within(hero).getByRole('link', { name: 'New · My day, Focus mode and Search ↗' }),
       within(hero).getByRole('link', { name: 'Start your project' }),
       within(hero).getByRole('link', { name: 'Sign in' }),
+      within(hero).getByRole('link', { name: 'Try it free, no account' }),
       ...SECTIONS.flatMap(({ tiles }, i) =>
         tiles.map((label) => within(features[i]).getByRole('link', { name: `${label} Try it` }))
       ),
       within(close).getByRole('link', { name: 'Start your project' }),
       within(close).getByRole('link', { name: 'Sign in' }),
+      within(close).getByRole('link', { name: 'Try it free, no account' }),
     ];
 
     // Headings are never tab stops; only links and buttons are.

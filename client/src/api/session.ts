@@ -1,6 +1,6 @@
 import createClient from "openapi-fetch";
 import { config } from "@/config/environment";
-import type { paths } from "./generated/schema";
+import type { components, paths } from "./generated/schema";
 
 /**
  * The one place that attaches the bearer, renews an expired access token and
@@ -32,6 +32,34 @@ type Recovery =
   | { kind: "rejected" }
   /** No verdict on the session: keep the tokens, give the caller its 401. */
   | { kind: "kept" };
+
+/**
+ * The stored session: both tokens and the signed-in user, under the keys every
+ * reader here and `AuthContext` uses. Sign-in, a guest's start and a claim all
+ * store the finished session through this, so the three can't drift apart. One
+ * write comes earlier: a guest's start (`AuthContext.signInWithTokens`) puts its
+ * token pair in alone first, because the profile read can only carry the
+ * stored bearer (`send` overwrites an explicit one, and a 401 with none stored
+ * signs out). With no user stored the app doesn't count that as signed in, and
+ * a failed read clears it. The user is part of
+ * it, not an extra: a refresh keeps its new pair only for the stored user's id
+ * (R28), so a session stored without one can never be renewed.
+ */
+export function storeSession(
+  tokens: { accessToken: string; refreshToken: string },
+  user: components["schemas"]["UserResponse"],
+): void {
+  localStorage.setItem("accessToken", tokens.accessToken);
+  localStorage.setItem("refreshToken", tokens.refreshToken);
+  localStorage.setItem("user", JSON.stringify(user));
+}
+
+/** Forgets the stored session. Navigation, if any, is the caller's. */
+export function clearSession(): void {
+  localStorage.removeItem("accessToken");
+  localStorage.removeItem("refreshToken");
+  localStorage.removeItem("user");
+}
 
 function storedUserId(): string | undefined {
   try {
@@ -99,9 +127,7 @@ function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 function signOut() {
-  localStorage.removeItem("accessToken");
-  localStorage.removeItem("refreshToken");
-  localStorage.removeItem("user");
+  clearSession();
   window.location.href = "/auth";
 }
 

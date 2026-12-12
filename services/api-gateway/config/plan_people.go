@@ -46,3 +46,18 @@ func (p planPeople) PeopleByIDs(ctx context.Context, ids []uuid.UUID) ([]plangw.
 func personOf(u *authgw.User) plangw.Person {
 	return plangw.Person{ID: u.ID, Name: u.ShownName(), Email: u.Email}
 }
+
+// guestPlans makes a guest's plan through plan-service's existing CreatePlan
+// (FS-Y3QMN R20), so authgw never imports plangw. Empty focus and
+// description.
+type guestPlans struct {
+	plans plangw.PlansClient
+}
+
+func (g guestPlans) CreatePlan(ctx context.Context, owner uuid.UUID, name, planType string) (uuid.UUID, error) {
+	p, err := g.plans.CreatePlan(ctx, owner, plangw.CreatePlanReq{Name: name, PlanType: planType})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return p.ID, nil
+}

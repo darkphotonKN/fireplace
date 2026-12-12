@@ -20,6 +20,12 @@ describe('HeroSection', () => {
     expect(screen.getByRole('link', { name: /sign in/i })).toHaveAttribute('href', '/auth');
   });
 
+  it('should offer a quiet "Try it free, no account" link to /try beside the CTAs (FS-Y3QMN R28)', () => {
+    render(<HeroSection />);
+
+    expect(screen.getByRole('link', { name: 'Try it free, no account' })).toHaveAttribute('href', '/try');
+  });
+
   it('should link the badge, verbatim, to the Today tile and tab from it to the two CTAs', async () => {
     const user = userEvent.setup();
     render(<HeroSection />);

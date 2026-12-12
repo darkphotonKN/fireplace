@@ -10,8 +10,9 @@ import { useLayoutSave } from "@/components/planLayout/useLayoutSave";
 import EditBar, { SAVE_MESSAGES } from "@/components/planLayout/EditBar";
 import LayoutDragArea from "@/components/planLayout/LayoutDragArea";
 import { toast } from "@/components/ui/use-toast";
-import { DEFAULT_LAYOUT, newlyHidden, show } from "@/lib/planLayout";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { DEFAULT_LAYOUT, forFeatures, newlyHidden, show } from "@/lib/planLayout";
+import { useEntitlements } from "@/context/EntitlementsContext";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { getPlan, type Plan } from "@/api/plans";
 import PlanSettingsMenu from "@/components/PlanSettingsMenu";
@@ -61,7 +62,21 @@ function PlanBlocks({ children }: { children: ReactNode }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [notHere, setNotHere] = useState(false);
-  const { status: layoutStatus, layout, setCached } = usePlanLayout();
+  const { status: layoutStatus, layout: cached, setCached } = usePlanLayout();
+  // What the caller's role may see (FS-Y3QMN R34): without
+  // `video_recommendations`, Recommended videos is hidden whatever the stored
+  // layout says, so it never mounts and never fetches. Hidden here, not saved:
+  // only a change the user makes is saved, and that goes through the same gate.
+  // Until a read succeeds the context answers as a member, every feature on
+  // (R42). While it is pending, edit mode waits, so a guest can't save videos
+  // showing; once it fails the member state holds and edit mode opens (the
+  // server still refuses what the role lacks). The videos mount only once it
+  // has loaded, never on pending or failed (R45). The view and every save stay
+  // on `can`, so a member's saved layout never gets videos hidden by a read
+  // that hasn't succeeded.
+  const { can, status: entitlementsStatus } = useEntitlements();
+  const entitlementsSettled = entitlementsStatus !== "pending";
+  const layout = useMemo(() => forFeatures(cached, can), [cached, can]);
   // Edit mode is this layout's state, so it lasts across the plan's routes
   // and ends when the user leaves the plan, which changes `planId` (FS-QMRB1
   // R32). Every change is shown at once and saved behind it (R30).
@@ -76,27 +91,34 @@ function PlanBlocks({ children }: { children: ReactNode }) {
   // layout read settles, a ready layout opens edit mode and a failed one
   // doesn't; either way the param goes, replaced so no history entry keeps
   // it. This runs after commit, so arriving from another plan the reset
-  // above (during render) comes first and this opens edit mode after it.
+  // above (during render) comes first and this opens edit mode after it. A
+  // ready layout also waits for the entitlements read to settle, loaded or
+  // failed, as Customize does.
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
   const editRequested = searchParams.get("edit") === "1";
   useEffect(() => {
     if (!editRequested || layoutStatus === "loading") return;
-    if (layoutStatus === "ready") setEditing(true);
+    if (layoutStatus === "ready") {
+      if (!entitlementsSettled) return;
+      setEditing(true);
+    }
     const rest = new URLSearchParams(searchParams.toString());
     rest.delete("edit");
     const query = rest.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-  }, [editRequested, layoutStatus, searchParams, pathname, router]);
+  }, [editRequested, layoutStatus, entitlementsSettled, searchParams, pathname, router]);
 
   const save = useLayoutSave(setCached);
   const { state: saveState, retry: retrySave } = save;
 
   // Every change (a move, a hide, a show, Reset to default) is saved the
   // same way (R30), and a widget it hides that was showing gets its
-  // on-hidden action (R22, R28, R29).
-  const changeLayout = (next: typeof layout) => {
+  // on-hidden action (R22, R28, R29). A change never shows a block the role
+  // lacks (Reset to default would): it is gated like the read (FS-Y3QMN R34).
+  const changeLayout = (change: typeof layout) => {
+    const next = forFeatures(change, can);
     callOnHidden(newlyHidden(layout, next));
     save.change(next);
   };
@@ -159,9 +181,9 @@ function PlanBlocks({ children }: { children: ReactNode }) {
         // Bare resource, not planResponse.result — serialized (FS-0004).
         // A failure now throws rather than returning a body with a message,
         // so the catch below is the only error path.
-        const loaded = await getPlan(planId);
+        const next = await getPlan(planId);
         if (cancelled) return;
-        setPlan(loaded);
+        setPlan(next);
         // The plan the plans page's Customize layout opens (FS-QMRB1 R35);
         // only one that loaded, never a 404.
         recordLastOpenedPlan(planId);
@@ -222,14 +244,16 @@ function PlanBlocks({ children }: { children: ReactNode }) {
             <FireIntelligenceInfo />
             {/* The plan's settings (FS-QMRB1 §Change: Plan settings cog), shown
                 on hover, holding Customize layout (R23) and Sharing (FS-12ZMF
-                R28). Customize layout waits for the layout to read and is off
-                for good after a failed read (R17); in edit mode the edit bar
-                below has the controls. */}
+                R28). Customize layout waits for the layout read and the
+                entitlements read (FS-Y3QMN R42) to settle. It is off for good
+                after a failed layout read (R17), not after a failed
+                entitlements read; in edit mode the edit bar below has the
+                controls. */}
             <PlanSettingsMenu
               className="relative z-20"
               planId={planId}
               relation={plan?.relation ?? null}
-              canCustomize={layoutStatus === "ready" && !editing}
+              canCustomize={layoutStatus === "ready" && entitlementsSettled && !editing}
               customizeHint={layoutStatus === "failed" ? "Your layout couldn't load." : undefined}
               onCustomize={() => setEditing(true)}
             />
@@ -247,7 +271,7 @@ function PlanBlocks({ children }: { children: ReactNode }) {
               state={save.state}
               onReset={resetLayout}
               onRetry={save.retry}
-              hidden={hiddenBlocks(layout)}
+              hidden={hiddenBlocks(layout, can)}
               onShow={(id) => changeLayout(show(layout, id))}
               onDone={() => {
                 save.flush();
@@ -292,7 +316,10 @@ function PlanBlocks({ children }: { children: ReactNode }) {
                 </Card>
               ),
               schedule: <CalendarCard planId={planId} />,
-              videos: <RecommendedVideos planId={planId} />,
+              videos:
+                entitlementsStatus === "loaded" && can("video_recommendations") ? (
+                  <RecommendedVideos planId={planId} />
+                ) : null,
             }}
           />
         </LayoutDragArea>

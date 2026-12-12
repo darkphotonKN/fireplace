@@ -10,6 +10,12 @@
 - [x] Logged-out landing page → FS-none
 - [x] Product tour on the logged-out landing → FS-0003
 - [ ] Feature showcase on the logged-out landing → FS-XCTMG
+- [ ] Try Fireplace without an account → FS-Y3QMN
+- [ ] Sign up from a trial, keeping its work → FS-Y3QMN
+
+## Roles
+
+- [ ] Features and limits shown per the account's role → FS-Y3QMN
 
 ## Home
 

@@ -113,7 +113,7 @@ type DayPlanCandidatesQueryInput struct {
 
 // RegisterCustomDayPlanOperations registers the custom day plan operations.
 // Plan-addressed ones run the same authorizer as getDayPlan (R18).
-func RegisterCustomDayPlanOperations(api huma.API, customs CustomDayPlanService, access PlanAccess,
+func RegisterCustomDayPlanOperations(api huma.API, customs CustomDayPlanService, access PlanAccess, allowances Allowances,
 	protect func(huma.Context, func(huma.Context)), secured []map[string][]string,
 ) {
 	authorize := authorizer(access)
@@ -197,7 +197,13 @@ func RegisterCustomDayPlanOperations(api huma.API, customs CustomDayPlanService,
 		if err != nil {
 			return nil, err
 		}
+		hold, err := reserveAllowance(ctx, allowances, op, "orderCustomDayPlan", "Order my day", userID)
+		if err != nil {
+			return nil, err
+		}
 		o, err := customs.OrderCustomDayPlan(ctx, in.Body.PlanID, userID, in.Body.Date)
+		// Only an order that ran keeps the allowance; kept spent no model call.
+		hold.settle(ctx, err == nil && o.Outcome == "ordered")
 		if err != nil {
 			return nil, apierr.ProblemFor(op, err)
 		}

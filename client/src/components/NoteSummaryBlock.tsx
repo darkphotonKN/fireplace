@@ -3,6 +3,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { charCount, clipChars, NOTE_SUMMARY_MAX } from '@/lib/noteText';
 import type { SummarizeFailure } from '@/lib/useSummarizeNote';
+import MembersOnly from '@/components/MembersOnly';
 
 /**
  * The note page's "On the card" block (FS-PGG2N R28–R31): what the note's
@@ -137,15 +138,21 @@ export default function NoteSummaryBlock({
             <button type="button" onClick={() => open()} className={ACTION}>
               {current ? 'Edit summary' : 'Write a summary'}
             </button>
+            {/* A role without note_summaries sees it disabled, with the
+                members-only line beside it (FS-Y3QMN R33). */}
             {onSummarize && (
-              <button
-                type="button"
-                onClick={onSummarize}
-                disabled={summarizing}
-                className={ACTION}
-              >
-                {summarizing ? 'Summarizing…' : 'Summarize with AI'}
-              </button>
+              <MembersOnly feature="note_summaries">
+                {(allowed) => (
+                  <button
+                    type="button"
+                    onClick={allowed ? onSummarize : undefined}
+                    disabled={!allowed || summarizing}
+                    className={ACTION}
+                  >
+                    {summarizing ? 'Summarizing…' : 'Summarize with AI'}
+                  </button>
+                )}
+              </MembersOnly>
             )}
           </div>
         </>

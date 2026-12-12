@@ -4,6 +4,7 @@ import {
   WIDGETS,
   canMoveSection,
   canMoveWidget,
+  forFeatures,
   hide,
   isHideable,
   show,
@@ -522,6 +523,37 @@ describe('showable (R22, R28)', () => {
 
     expect(showable(layout, new Set(['pomodoro', 'today_tally']))).toEqual(['videos', 'today_tally']);
     expect(showable(DEFAULT_LAYOUT, NONE_BUILT)).toEqual([]);
+  });
+});
+
+describe('forFeatures (FS-Y3QMN R34)', () => {
+  const off = (key: string) => (feature: string) => feature !== key;
+  const allOn = () => true;
+
+  it('should hide Recommended videos when video_recommendations is off, whatever the layout says', () => {
+    const withWidgets = layoutOf(...ALWAYS, row('videos', ['pomodoro'], 'left'), row('schedule'));
+
+    for (const layout of [DEFAULT_LAYOUT, withWidgets]) {
+      const after = forFeatures(layout, off('video_recommendations'));
+
+      expect(after.hidden).toContain('videos');
+      expect(after.rows.some((r) => r.section === 'videos')).toBe(false);
+      expect(isValid(after)).toBe(true);
+    }
+    // A section's widgets stay where it was, as a widget row.
+    expect(forFeatures(withWidgets, off('video_recommendations')).rows).toEqual([
+      ...ALWAYS,
+      row(undefined, ['pomodoro']),
+      row('schedule'),
+    ]);
+  });
+
+  it('should give the layout itself when every feature is on, or videos are already hidden', () => {
+    const hidden = hide(DEFAULT_LAYOUT, 'videos');
+
+    expect(forFeatures(DEFAULT_LAYOUT, allOn)).toBe(DEFAULT_LAYOUT);
+    expect(forFeatures(DEFAULT_LAYOUT, off('ai_notes'))).toBe(DEFAULT_LAYOUT);
+    expect(forFeatures(hidden, off('video_recommendations'))).toBe(hidden);
   });
 });
 

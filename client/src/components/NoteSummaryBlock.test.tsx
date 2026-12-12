@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createRef } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+
+let features: Record<string, boolean> = {};
+vi.mock('@/context/EntitlementsContext', () => ({
+  useEntitlements: () => ({ can: (feature: string) => features[feature] === true }),
+}));
+
 import NoteSummaryBlock, { type NoteSummaryHandle } from './NoteSummaryBlock';
 
 /**
@@ -16,7 +22,10 @@ const renderBlock = (summary?: string | null) => {
 };
 const editor = () => screen.getByRole('textbox', { name: 'Summary' }) as HTMLTextAreaElement;
 
-beforeEach(() => onSave.mockReset());
+beforeEach(() => {
+  onSave.mockReset();
+  features = { note_summaries: true };
+});
 
 describe('NoteSummaryBlock showing (R28)', () => {
   it('should say there is no summary yet, and offer Write a summary', () => {
@@ -116,5 +125,22 @@ describe('NoteSummaryBlock Summarize with AI (R30, R31)', () => {
     expect(screen.getByText("Couldn't summarize")).toBeInTheDocument();
     expect(screen.getByText('AI summaries are paused until tomorrow')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Write a summary' })).toBeInTheDocument();
+  });
+});
+
+/** FS-Y3QMN R33: without note_summaries, the button is disabled with the line. */
+describe('NoteSummaryBlock Summarize with AI, without note_summaries', () => {
+  it('should be disabled with the members-only line and never summarize, while writing stays open', () => {
+    features = {};
+    const onSummarize = vi.fn();
+    render(<NoteSummaryBlock summary={null} onSave={onSave} onSummarize={onSummarize} />);
+
+    const summarize = screen.getByRole('button', { name: 'Summarize with AI' });
+    expect(summarize).toBeDisabled();
+    fireEvent.click(summarize);
+
+    expect(onSummarize).not.toHaveBeenCalled();
+    expect(screen.getByText(/Members only ·/)).toHaveTextContent('Members only · sign up free');
+    expect(screen.getByRole('button', { name: 'Write a summary' })).toBeEnabled();
   });
 });

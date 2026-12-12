@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	commonauth "github.com/darkphotonKN/fireplace/common/auth"
 	commonbroker "github.com/darkphotonKN/fireplace/common/broker"
 	commonconstants "github.com/darkphotonKN/fireplace/common/constants"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/auth"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/entitlements"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -27,6 +30,12 @@ type Repository interface {
 	ListAll(ctx context.Context) ([]*User, error)
 	UpdateProfile(ctx context.Context, in *UpdateProfileParams) (*User, error)
 	Delete(ctx context.Context, id uuid.UUID) error
+
+	// The guest paths (FS-Y3QMN R20–R25).
+	CreateGuest(ctx context.Context, u *User) error
+	CountGuestsSince(ctx context.Context, since time.Time) (int, error)
+	IsGuest(ctx context.Context, id uuid.UUID) (bool, error)
+	ClaimGuest(ctx context.Context, in *ClaimParams) (*User, error)
 }
 
 type service struct {
@@ -167,4 +176,147 @@ func (s *service) issueTokens(u *User) (*AuthTokens, error) {
 		AccessExpiresIn:  s.accessTTL,
 		RefreshExpiresIn: s.refreshTTL,
 	}, nil
+}
+
+// --- guests (FS-Y3QMN R20–R26, ADR-0023) ---------------------------------
+
+// GuestPlanName and GuestPlanType are the one plan a guest gets (R20).
+const (
+	GuestPlanName = "My free plan"
+	GuestPlanType = "project"
+	guestName     = "Guest"
+)
+
+// ErrGuestLimitReached is a guest creation refused by a bound (R21).
+var ErrGuestLimitReached = errors.New("auth: too many new guests")
+
+// GuestPlans makes the guest's plan through plan-service's existing
+// CreatePlan. Declared here and satisfied in config, so this package doesn't
+// import the plan gateway.
+type GuestPlans interface {
+	CreatePlan(ctx context.Context, owner uuid.UUID, name, planType string) (uuid.UUID, error)
+}
+
+// GuestPolicy is the part of the role policy guest creation reads: its two
+// bounds (R21). entitlements.Policy satisfies it.
+type GuestPolicy interface {
+	GuestBounds() entitlements.GuestBounds
+}
+
+// Guests makes guests and turns them into members. It shares the auth
+// service's repository, tokens and events, so a guest's session is exactly a
+// signed-in one.
+type Guests struct {
+	svc     *service
+	plans   GuestPlans
+	policy  GuestPolicy
+	limiter *GuestLimiter
+	now     func() time.Time
+}
+
+// NewGuests builds the guest paths on svc. now (nil: time.Now) picks the UTC
+// day the global bound counts.
+func NewGuests(svc *service, plans GuestPlans, policy GuestPolicy, limiter *GuestLimiter, now func() time.Time) *Guests {
+	if now == nil {
+		now = time.Now
+	}
+	return &Guests{svc: svc, plans: plans, policy: policy, limiter: limiter, now: now}
+}
+
+// CreateGuest makes a guest for a caller at clientIP (R20–R22): the per-IP
+// bound, then the global per-day bound, then the users row, its token pair,
+// and its plan, made as the guest. If the plan can't be made the row is
+// deleted and the plan's error returned, so no guest is left without its
+// plan. A creation that doesn't happen doesn't count toward the IP's bound.
+func (g *Guests) CreateGuest(ctx context.Context, clientIP string) (*GuestTokens, error) {
+	b := g.policy.GuestBounds()
+	slot, ok := g.limiter.take(clientIP, b.MaxNewPerIPPerHour)
+	if !ok {
+		return nil, ErrGuestLimitReached
+	}
+	created := false
+	defer func() {
+		if !created {
+			g.limiter.giveBack(clientIP, slot)
+		}
+	}()
+
+	now := g.now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	n, err := g.svc.repo.CountGuestsSince(ctx, today)
+	if err != nil {
+		return nil, fmt.Errorf("auth: create guest: %w", err)
+	}
+	if n >= b.MaxNewPerDay {
+		return nil, ErrGuestLimitReached
+	}
+
+	u := &User{Name: guestName}
+	if err := g.svc.repo.CreateGuest(ctx, u); err != nil {
+		return nil, fmt.Errorf("auth: create guest: %w", err)
+	}
+	tokens, err := g.svc.issueTokens(u)
+	if err != nil {
+		g.undo(ctx, u.ID)
+		return nil, err
+	}
+	// As the guest: identity rides the context (ADR-0001) as well as the
+	// owner argument.
+	planID, err := g.plans.CreatePlan(auth.WithUserID(ctx, u.ID), u.ID, GuestPlanName, GuestPlanType)
+	if err != nil {
+		g.undo(ctx, u.ID)
+		return nil, fmt.Errorf("auth: create guest plan: %w", err)
+	}
+
+	created = true
+	g.svc.PublishUserCreated(ctx, u)
+	return &GuestTokens{AuthTokens: *tokens, PlanID: planID}, nil
+}
+
+// undo deletes a guest whose creation failed and, as DeleteUser does,
+// publishes user.deleted: a plan create that failed ambiguously (a deadline,
+// a cancelled caller) may have committed the plan anyway, and plan-service
+// and insights-service delete what the guest owned on that event. It runs
+// even if the request was cancelled; a failure is logged, never returned
+// over the original error.
+func (g *Guests) undo(ctx context.Context, id uuid.UUID) {
+	ctx = context.WithoutCancel(ctx)
+	if err := g.svc.repo.Delete(ctx, id); err != nil {
+		slog.ErrorContext(ctx, "create guest: delete the half-made guest", "user_id", id, "err", err)
+		return
+	}
+	g.svc.PublishUserDeleted(ctx, id)
+}
+
+// ClaimGuest makes the guest id a member with sign-up's fields and
+// validation (R24, R25), keeping its id, and issues a fresh token pair. A
+// caller that isn't a guest is ErrForbidden; a taken email is
+// ErrDuplicateResource.
+//
+// A caller that is already no guest is refused on a role read, before the
+// bcrypt hash is paid for. The read only short-cuts: the repository's
+// conditional UPDATE still decides, so of two racing claims that both read
+// guest, exactly one wins.
+func (g *Guests) ClaimGuest(ctx context.Context, id uuid.UUID, in ClaimInput) (*AuthTokens, error) {
+	if in.Email == "" || in.Password == "" || in.Name == "" {
+		return nil, commonconstants.ErrInvalidInput
+	}
+	isGuest, err := g.svc.repo.IsGuest(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("auth: claim guest: %w", err)
+	}
+	if !isGuest {
+		return nil, fmt.Errorf("%w: %s is not a guest", commonconstants.ErrForbidden, id)
+	}
+	hashed, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, fmt.Errorf("auth: hash password: %w", err)
+	}
+	u, err := g.svc.repo.ClaimGuest(ctx, &ClaimParams{
+		ID: id, Name: in.Name, Email: in.Email, HashedPassword: string(hashed),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("auth: claim guest: %w", err)
+	}
+	return g.svc.issueTokens(u)
 }

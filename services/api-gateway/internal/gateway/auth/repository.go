@@ -2,8 +2,11 @@ package authgw
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	commonconstants "github.com/darkphotonKN/fireplace/common/constants"
 	commonhelpers "github.com/darkphotonKN/fireplace/common/utils"
@@ -25,9 +28,30 @@ func NewRepository(db *sqlx.DB) *repository {
 // duplicate keys, constraint violations, transient failures) into domain
 // sentinels and wraps anything else with the repo name + operation for context.
 // It never logs and never decides transport status.
+//
+// The shared helper recognises a unique violation only as pgx's error, and
+// this repository runs on lib/pq, so a taken email is translated here: it is
+// ErrDuplicateResource (409 ALREADY_EXISTS), for sign-up and claim alike
+// (FS-Y3QMN R25), never an internal error.
 func wrapDBErr(op string, err error) error {
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+		return fmt.Errorf("%w: %s", commonconstants.ErrDuplicateResource, op)
+	}
 	return commonhelpers.WrapDBErr("auth repo", op, err)
 }
+
+// A guest has no email and no password (FS-Y3QMN R3, ADR-0023), so every read
+// of users goes through these column lists: NULL arrives as "", which keeps
+// User's string fields and every response's email as they are. An empty hash
+// never signs in (bcrypt refuses it), and `email = $1` never matches NULL.
+const (
+	userColumns = `id, COALESCE(email, '') AS email, name, COALESCE(password, '') AS password,
+		 display_name, bio, created_at, updated_at`
+	// userColumnsNoHash is for reads that never need the password hash.
+	userColumnsNoHash = `id, COALESCE(email, '') AS email, name, '' AS password,
+		 display_name, bio, created_at, updated_at`
+)
 
 func (r *repository) Create(ctx context.Context, u *User) error {
 	query := `INSERT INTO users (name, email, password)
@@ -41,7 +65,7 @@ func (r *repository) Create(ctx context.Context, u *User) error {
 func (r *repository) GetByID(ctx context.Context, id uuid.UUID) (*User, error) {
 	var u User
 	err := r.DB.GetContext(ctx, &u,
-		`SELECT id, email, name, password, display_name, bio, created_at, updated_at
+		`SELECT `+userColumns+`
 		 FROM users WHERE id = $1`, id)
 	if err != nil {
 		return nil, wrapDBErr("get user by id "+id.String(), err)
@@ -52,7 +76,7 @@ func (r *repository) GetByID(ctx context.Context, id uuid.UUID) (*User, error) {
 func (r *repository) GetByEmail(ctx context.Context, email string) (*User, error) {
 	var u User
 	err := r.DB.GetContext(ctx, &u,
-		`SELECT id, email, name, password, display_name, bio, created_at, updated_at
+		`SELECT `+userColumns+`
 		 FROM users WHERE email = $1`, email)
 	if err != nil {
 		return nil, wrapDBErr("get user by email", err)
@@ -73,7 +97,7 @@ func (r *repository) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*User, er
 		strs = append(strs, id.String())
 	}
 	err := r.DB.SelectContext(ctx, &users,
-		`SELECT id, email, name, '' AS password, display_name, bio, created_at, updated_at
+		`SELECT `+userColumnsNoHash+`
 		 FROM users WHERE id = ANY($1::uuid[])`, pq.Array(strs))
 	if err != nil {
 		return nil, wrapDBErr("get users by ids", err)
@@ -84,7 +108,7 @@ func (r *repository) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*User, er
 func (r *repository) ListAll(ctx context.Context) ([]*User, error) {
 	var users []*User
 	err := r.DB.SelectContext(ctx, &users,
-		`SELECT id, email, name, '' AS password, display_name, bio, created_at, updated_at
+		`SELECT `+userColumnsNoHash+`
 		 FROM users
 		 ORDER BY created_at DESC`)
 	if err != nil {
@@ -135,4 +159,57 @@ func (r *repository) Delete(ctx context.Context, id uuid.UUID) error {
 		return commonconstants.ErrNotFound
 	}
 	return nil
+}
+
+// CreateGuest inserts a guest (FS-Y3QMN R20, ADR-0023): role guest, no email,
+// no password. u.Name is the name it gets; id and times are filled in.
+func (r *repository) CreateGuest(ctx context.Context, u *User) error {
+	err := r.DB.QueryRowContext(ctx,
+		`INSERT INTO users (name, role) VALUES ($1, 'guest')
+		 RETURNING id, created_at, updated_at`, u.Name).
+		Scan(&u.ID, &u.CreatedAt, &u.UpdatedAt)
+	return wrapDBErr("create guest", err)
+}
+
+// CountGuestsSince counts the rows with role guest created at or after since
+// (FS-Y3QMN R21). created_at is a TIMESTAMP without zone, written by
+// CURRENT_TIMESTAMP in the session's zone, so it is read back in that zone
+// before it is compared with since.
+func (r *repository) CountGuestsSince(ctx context.Context, since time.Time) (int, error) {
+	var n int
+	err := r.DB.GetContext(ctx, &n,
+		`SELECT COUNT(*) FROM users
+		 WHERE role = 'guest'
+		   AND created_at AT TIME ZONE current_setting('TimeZone') >= $1`, since)
+	return n, wrapDBErr("count guests", err)
+}
+
+// IsGuest reports whether id is a guest now (FS-Y3QMN R25). A missing user
+// is not one. It only lets a claim refuse a non-guest before hashing; the
+// claim's own conditional UPDATE still decides.
+func (r *repository) IsGuest(ctx context.Context, id uuid.UUID) (bool, error) {
+	var ok bool
+	err := r.DB.GetContext(ctx, &ok,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND role = 'guest')`, id)
+	return ok, wrapDBErr("is guest "+id.String(), err)
+}
+
+// ClaimGuest makes a guest a member in one statement (FS-Y3QMN R24, R25),
+// only while the row's role is guest: of two racing claims, the second finds
+// a member and changes nothing. No row changed is ErrForbidden; a taken email
+// is ErrDuplicateResource, and the row stays a guest.
+func (r *repository) ClaimGuest(ctx context.Context, in *ClaimParams) (*User, error) {
+	var u User
+	err := r.DB.GetContext(ctx, &u,
+		`UPDATE users
+		 SET name = $2, email = $3, password = $4, role = 'member', updated_at = NOW()
+		 WHERE id = $1 AND role = 'guest'
+		 RETURNING `+userColumnsNoHash, in.ID, in.Name, in.Email, in.HashedPassword)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: %s is not a guest", commonconstants.ErrForbidden, in.ID)
+	}
+	if err != nil {
+		return nil, wrapDBErr("claim guest "+in.ID.String(), err)
+	}
+	return &u, nil
 }

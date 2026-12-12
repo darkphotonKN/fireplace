@@ -181,4 +181,21 @@ const (
 	// drawing are not refused. Decided by plan-service and sent as an
 	// ErrorInfo detail on FailedPrecondition.
 	ItemIsADrawing Code = "ITEM_IS_A_DRAWING"
+
+	// Roles and their policy (FS-Y3QMN R41, ADR-0024). All three are decided
+	// by the gateway, which holds the users table and the role policy.
+	//
+	// FeatureNotInRole (403): the operation's feature is off for the caller's
+	// role in the role policy, so the handler never ran: nothing was read
+	// downstream or written (FS-Y3QMN R12). A guest who signs up is served
+	// on its next request.
+	FeatureNotInRole Code = "FEATURE_NOT_IN_ROLE"
+	// AllowanceExhausted (429): the caller's role allows a number of this
+	// generation per server UTC day and today's are spent, so no model call
+	// was made (FS-Y3QMN R17). Retrying after 00:00 UTC is correct.
+	AllowanceExhausted Code = "ALLOWANCE_EXHAUSTED"
+	// GuestLimitReached (429): a new guest was refused because too many were
+	// made from this address in the last hour, or across the platform today,
+	// so no account was made (FS-Y3QMN R21). Signing up is the way on.
+	GuestLimitReached Code = "GUEST_LIMIT_REACHED"
 )

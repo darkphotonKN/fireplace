@@ -45,3 +45,7 @@ export default function CtaLink({
 /** Auth targets, unchanged from the pre-tour landing. */
 export const SIGN_UP_HREF = '/auth?tab=signup';
 export const SIGN_IN_HREF = '/auth';
+
+/** A guest trial: no account, one free plan (FS-Y3QMN R28). Never replaces a sign-up CTA. */
+export const TRY_HREF = '/try';
+export const TRY_LABEL = 'Try it free, no account';

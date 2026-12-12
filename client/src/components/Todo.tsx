@@ -52,6 +52,7 @@ import {
 import SortableItem from '@/components/SortableItem';
 import { closestInSameSet } from '@/lib/sortableCollision';
 import { getChecklistSuggestion } from '@/api/insights';
+import { useEntitlements } from '@/context/EntitlementsContext';
 import { duplicateChecklistItem } from '@/api/checklists';
 import { errorCode, NOTE_HAS_COMMENTS_MESSAGE } from '@/api/client';
 import { insertDuplicate } from '@/lib/duplicate';
@@ -322,6 +323,10 @@ export default function Todo({
   const [displaySuggestion, setDisplaySuggestion] = useState('');
   const [isSuggestionTyping, setIsSuggestionTyping] = useState(false);
   const [isFetchingSuggestion, setIsFetchingSuggestion] = useState(false);
+  // A members' feature (FS-Y3QMN R33). No surface draws the suggestion today;
+  // whichever does next shows it disabled with MembersOnly, and this keeps the
+  // call from being made for a role without it.
+  const canSuggest = useEntitlements().can('checklist_suggestions');
 
   // Typing animation state
   const [isTyping, setIsTyping] = useState(false);
@@ -700,7 +705,7 @@ export default function Todo({
 
   // Get AI suggestion for a new todo
   const getAISuggestion = async () => {
-    if (isFetchingSuggestion || isTyping || isSuggestionTyping) return;
+    if (!canSuggest || isFetchingSuggestion || isTyping || isSuggestionTyping) return;
 
     try {
       setIsFetchingSuggestion(true);

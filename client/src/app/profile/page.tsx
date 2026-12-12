@@ -8,6 +8,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
+import { useEntitlements } from '@/context/EntitlementsContext';
+import { MembersOnlyLine } from '@/components/MembersOnly';
 
 type EditableField = 'name' | 'displayName' | 'bio';
 
@@ -34,6 +36,11 @@ export default function ProfilePage() {
   const inputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const { toast } = useToast();
+  // Profile editing is for members (FS-Y3QMN R33, D13). A client rule only:
+  // no gateway feature gates updateProfile, so it reads the role, and opens
+  // while the role is unread (a guest renaming its own row is harmless).
+  const isGuest = useEntitlements().role === 'guest';
+  const canEdit = !isGuest;
 
   useEffect(() => {
     getProfile()
@@ -53,7 +60,7 @@ export default function ProfilePage() {
   }, [editingField]);
 
   const startEdit = (field: EditableField) => {
-    if (!profile) return;
+    if (!profile || !canEdit) return;
     setEditValue(profile[field] || '');
     setEditingField(field);
   };
@@ -180,7 +187,8 @@ export default function ProfilePage() {
             ) : (
               <button
                 onClick={() => startEdit(field.key)}
-                className="w-full text-left text-base py-2 px-3 rounded-md bg-foreground/5 hover:bg-foreground/10 transition-colors cursor-pointer"
+                disabled={!canEdit}
+                className="w-full text-left text-base py-2 px-3 rounded-md bg-foreground/5 hover:bg-foreground/10 transition-colors cursor-pointer disabled:cursor-default disabled:hover:bg-foreground/5"
               >
                 {profile[field.key] ? (
                   <span className="text-foreground/80">{profile[field.key]}</span>
@@ -191,13 +199,16 @@ export default function ProfilePage() {
             )}
           </div>
         ))}
+        {!canEdit && <MembersOnlyLine className="-mt-3" />}
 
-        {/* Member since */}
-        <div className="pt-4 border-t border-foreground/10">
-          <span className="text-sm text-foreground/30">
-            Member since {new Date(profile.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long' })}
-          </span>
-        </div>
+        {/* Member since: a guest isn't a member, so it has no such line. */}
+        {!isGuest && (
+          <div className="pt-4 border-t border-foreground/10">
+            <span className="text-sm text-foreground/30">
+              Member since {new Date(profile.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long' })}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

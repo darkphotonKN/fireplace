@@ -1,11 +1,15 @@
 package config
 
 import (
+	"net/http"
+	"strconv"
+
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humagin"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/apierr"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/auth"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/drawingboard"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/entitlements"
 	authgw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/auth"
 	calendargw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/calendar"
 	plangw "github.com/darkphotonKN/fireplace/services/api-gateway/internal/gateway/plan"
@@ -128,6 +132,19 @@ type APIDeps struct {
 	// BoardCopies saves the board into a plan: the copy in plan-service, the
 	// link in the board's row, behind the plan-access seam (FS-KP5R3 R27–R34).
 	BoardCopies drawingboard.BoardCopyService
+
+	// Entitlements is the feature check every protected operation runs after
+	// authentication (FS-Y3QMN R12, ADR-0024). Nil refuses every gated
+	// operation with 503; it never allows.
+	Entitlements *entitlements.Check
+	// MyEntitlements answers getEntitlements (FS-Y3QMN R27). Nil answers 503.
+	MyEntitlements entitlements.Reader
+	// Allowances counts planMyDay and orderCustomDayPlan against the caller's
+	// role's daily limit (FS-Y3QMN R17, R18). Nil counts nothing.
+	Allowances insights.Allowances
+
+	// Guests makes guests and claims them (FS-Y3QMN R20–R26).
+	Guests authgw.GuestsClient
 }
 
 // Doc surface paths. Public by design: the contract is browsable without a
@@ -223,8 +240,8 @@ func RegisterAPI(engine *gin.Engine, deps APIDeps, protect func(huma.Context, fu
 	plangw.RegisterDrawingOperations(api, deps.PlanDrawings, deps.PlanAccess, protect, Secured)
 	notes.RegisterNotesOperations(api, deps.Notes, deps.PlanAccess, protect, Secured)
 	insights.RegisterInsightsOperations(api, deps.Suggestions, deps.VideoSuggestions, deps.PlanAccess, protect, Secured)
-	insights.RegisterDayPlanOperations(api, deps.DayPlans, deps.PlanAccess, protect, Secured)
-	insights.RegisterCustomDayPlanOperations(api, deps.CustomDayPlans, deps.PlanAccess, protect, Secured)
+	insights.RegisterDayPlanOperations(api, deps.DayPlans, deps.PlanAccess, deps.Allowances, protect, Secured)
+	insights.RegisterCustomDayPlanOperations(api, deps.CustomDayPlans, deps.PlanAccess, deps.Allowances, protect, Secured)
 	insights.RegisterNoteSummaryOperations(api, deps.NoteSummaries, deps.PlanAccess, protect, Secured)
 	useranalytics.RegisterAnalyticsOperations(api, deps.Analytics, protect, Secured)
 	calendargw.RegisterCalendarOperations(api, deps.Calendar, protect, Secured)
@@ -232,12 +249,56 @@ func RegisterAPI(engine *gin.Engine, deps APIDeps, protect func(huma.Context, fu
 	scratchpad.RegisterScratchpadOperations(api, deps.Scratchpad, deps.PlanAccess, protect, Secured)
 	drawingboard.RegisterDrawingBoardOperations(api, deps.DrawingBoard, protect, Secured)
 	drawingboard.RegisterBoardCopyOperations(api, deps.BoardCopies, protect, Secured)
+	authgw.RegisterGuestOperations(api, deps.Guests, protect, Secured)
+	entitlements.RegisterEntitlementsOperations(api, deps.MyEntitlements, protect, Secured)
+	documentRoleRefusals(api)
 	return api
 }
 
-// MountSerialized is the one line SetupRouter needs.
+// documentRoleRefusals adds the role policy's refusals to the contract
+// (FS-Y3QMN R15): 403 on every operation the catalog gates, and 429 on every
+// operation an allowance counts, where the operation doesn't document them
+// already. From the catalog, after registration, so no package lists them
+// itself. The response is the operation's own problem+json shape.
+func documentRoleRefusals(api huma.API) {
+	for _, item := range api.OpenAPI().Paths {
+		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put, item.Patch, item.Delete} {
+			if op == nil {
+				continue
+			}
+			if _, gated := entitlements.FeatureFor(op.OperationID); gated {
+				documentError(op, http.StatusForbidden)
+			}
+			if _, counted := entitlements.AllowanceFor(op.OperationID); counted {
+				documentError(op, http.StatusTooManyRequests)
+			}
+		}
+	}
+}
+
+// documentError documents status on op with the content of the error
+// response huma already documents on it (every operation has a 500).
+func documentError(op *huma.Operation, status int) {
+	key := strconv.Itoa(status)
+	if _, ok := op.Responses[key]; ok {
+		return
+	}
+	model, ok := op.Responses[strconv.Itoa(http.StatusInternalServerError)]
+	if !ok {
+		panic("documentRoleRefusals: " + op.OperationID + " documents no 500 to copy")
+	}
+	op.Responses[key] = &huma.Response{Description: http.StatusText(status), Content: model.Content}
+	op.Errors = append(op.Errors, status)
+}
+
+// MountSerialized is the one line SetupRouter needs. The protected chain is
+// authentication, then the role policy's feature check (FS-Y3QMN R12).
 func MountSerialized(engine *gin.Engine, deps APIDeps) huma.API {
-	return RegisterAPI(engine, deps, Protected(auth.ProblemMiddleware(), auth.BridgeIdentity()))
+	authenticate := Protected(auth.ProblemMiddleware(), auth.BridgeIdentity())
+	protect := func(ctx huma.Context, next func(huma.Context)) {
+		authenticate(ctx, func(ctx huma.Context) { deps.Entitlements.Middleware(ctx, next) })
+	}
+	return RegisterAPI(engine, deps, protect)
 }
 
 func statusTitle(status int) string {
@@ -256,6 +317,8 @@ func statusTitle(status int) string {
 		return "Request Entity Too Large"
 	case 422:
 		return "Unprocessable Entity"
+	case 429:
+		return "Too Many Requests"
 	default:
 		return "Internal Server Error"
 	}

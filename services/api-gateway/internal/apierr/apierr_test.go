@@ -248,3 +248,29 @@ func TestProblem_OrdinaryProblemsHaveNoCopyMember(t *testing.T) {
 		})
 	}
 }
+
+// FS-Y3QMN R41: a refusal of the role policy carries its code, and the code
+// decides the status: a feature off for the role is 403, a spent allowance or
+// guest bound 429. An unknown code is a programming error, so it is a 500.
+func TestRoleRefusal_StatusFollowsTheCode(t *testing.T) {
+	tests := []struct {
+		code errcode.Code
+		want int
+	}{
+		{errcode.FeatureNotInRole, http.StatusForbidden},
+		{errcode.AllowanceExhausted, http.StatusTooManyRequests},
+		{errcode.GuestLimitReached, http.StatusTooManyRequests},
+		{errcode.NotFound, http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.code), func(t *testing.T) {
+			p := RoleRefusal("createPlan", tt.code, "creating plans is for members")
+			if p.Status != tt.want || p.Title != http.StatusText(tt.want) {
+				t.Errorf("status %d %q, want %d %q", p.Status, p.Title, tt.want, http.StatusText(tt.want))
+			}
+			if p.Code != tt.code || p.Detail != "createPlan: creating plans is for members" || p.Errors == nil {
+				t.Errorf("problem = %+v", p)
+			}
+		})
+	}
+}

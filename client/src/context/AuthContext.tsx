@@ -9,6 +9,9 @@ import {
   type ReactNode,
 } from 'react';
 import { signIn as apiSignIn, signUp as apiSignUp, type AuthUser } from '@/services/api';
+import { getProfile } from '@/api/profile';
+import { claimGuest } from '@/api/guest';
+import { clearSession, storeSession } from '@/api/session';
 import { toast } from '@/components/ui/use-toast';
 
 interface AuthContextType {
@@ -17,6 +20,18 @@ interface AuthContextType {
   isLoading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (name: string, email: string, password: string) => Promise<void>;
+  /**
+   * Signs a guest up by claiming its account (FS-Y3QMN R38): the same user, now
+   * a member, its new session stored as sign-in stores one. Resolves to the
+   * user; on failure nothing is stored and it rejects with the `ApiError`.
+   */
+  claim: (name: string, email: string, password: string) => Promise<AuthUser>;
+  /**
+   * Signs in with a token pair that came without its user (a guest's session,
+   * FS-Y3QMN R29): reads the user with the new bearer, then stores the session
+   * as sign-in does. On failure nothing is kept and it rejects.
+   */
+  signInWithTokens: (tokens: { accessToken: string; refreshToken: string }) => Promise<AuthUser>;
   signOut: () => void;
 }
 
@@ -35,9 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         setUser(JSON.parse(storedUser));
       } catch {
-        localStorage.removeItem('accessToken');
-        localStorage.removeItem('refreshToken');
-        localStorage.removeItem('user');
+        clearSession();
       }
     }
     setIsLoading(false);
@@ -48,9 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // envelope was removed when this endpoint was serialized (FS-0004 R4).
     const { accessToken, refreshToken, userInfo } = await apiSignIn(email, password);
 
-    localStorage.setItem('accessToken', accessToken);
-    localStorage.setItem('refreshToken', refreshToken);
-    localStorage.setItem('user', JSON.stringify(userInfo));
+    storeSession({ accessToken, refreshToken }, userInfo);
     setUser(userInfo);
     toast({ title: `Welcome back, ${userInfo.name}` });
   }, []);
@@ -61,10 +72,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await signIn(email, password);
   }, [signIn]);
 
+  const claim = useCallback(async (name: string, email: string, password: string) => {
+    const { accessToken, refreshToken, userInfo } = await claimGuest({ name, email, password });
+
+    storeSession({ accessToken, refreshToken }, userInfo);
+    setUser(userInfo);
+    toast({ title: `Welcome, ${userInfo.name}` });
+    return userInfo;
+  }, []);
+
+  const signInWithTokens = useCallback(
+    async (tokens: { accessToken: string; refreshToken: string }) => {
+      // The profile read can only send the stored bearer (session.ts's `send`
+      // overwrites an explicit one), so the pair goes in first, alone: no user
+      // yet, so the app doesn't count it as signed in. See `storeSession`.
+      clearSession();
+      localStorage.setItem('accessToken', tokens.accessToken);
+      localStorage.setItem('refreshToken', tokens.refreshToken);
+      let profile: AuthUser;
+      try {
+        profile = await getProfile();
+      } catch (err) {
+        clearSession();
+        throw err;
+      }
+      storeSession(tokens, profile);
+      setUser(profile);
+      return profile;
+    },
+    [],
+  );
+
   const signOut = useCallback(() => {
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('user');
+    clearSession();
     setUser(null);
   }, []);
 
@@ -76,6 +116,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         signIn,
         signUp,
+        claim,
+        signInWithTokens,
         signOut,
       }}
     >

@@ -11,6 +11,18 @@ import {
   typeFilter,
 } from '@/test/todoHarness';
 
+/** A loaded member: the board link is read for a role with drawing_board_sync (FS-Y3QMN R36). */
+vi.mock('@/context/EntitlementsContext', () => ({
+  useEntitlements: () => ({
+    role: 'member',
+    loaded: true,
+    can: () => true,
+    limit: () => null,
+    used: () => 0,
+    refresh: async () => {},
+  }),
+}));
+
 /**
  * Drawings in their plan (FS-KP5R3 R59, R67–R73, D16 "margin sketches"): the margin reading,
  * the narrow fold, the list reading, and what the page fetches for them.

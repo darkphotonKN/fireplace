@@ -9,6 +9,7 @@ import (
 	"github.com/darkphotonKN/fireplace/common/discovery/static"
 	commonhelpers "github.com/darkphotonKN/fireplace/common/utils"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/config"
+	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/entitlements"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/logger"
 	"github.com/joho/godotenv"
 )
@@ -26,6 +27,15 @@ func main() {
 	// env setup
 	if err := godotenv.Load(); err != nil {
 		logger.Info("No .env file found, using system environment variables")
+	}
+
+	// The role policy (FS-Y3QMN R6, ADR-0024): ROLE_POLICY_FILE or the embedded
+	// roles.yaml, parsed strictly. A policy that doesn't parse whole stops the
+	// gateway here, before it serves anything.
+	policy, err := entitlements.LoadPolicy()
+	if err != nil {
+		logger.Error("Failed to load the role policy", "error", err)
+		os.Exit(1)
 	}
 
 	// database setup
@@ -57,7 +67,7 @@ func main() {
 	publisher := broker.NewAmqpPublisher(amqpCh)
 
 	// router setup
-	router := config.SetupRouter(db, registry, publisher)
+	router := config.SetupRouter(db, registry, publisher, policy)
 
 	// The listen address is built with a colon exactly once. The default used to
 	// carry its own (":8080") while the address was also built with one, so an

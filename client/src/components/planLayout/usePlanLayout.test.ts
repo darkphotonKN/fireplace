@@ -9,10 +9,14 @@ import type { PlanLayout } from '@/api/planLayout';
  */
 
 const getPlanLayout = vi.fn();
+const setPlanLayout = vi.fn();
 const pausePomodoro = vi.fn();
 const stopBreakReminder = vi.fn();
 
-vi.mock('@/api/planLayout', () => ({ getPlanLayout: () => getPlanLayout() }));
+vi.mock('@/api/planLayout', () => ({
+  getPlanLayout: () => getPlanLayout(),
+  setPlanLayout: (layout: PlanLayout) => setPlanLayout(layout),
+}));
 vi.mock('@/components/widgets/registry', () => {
   const ids = ['pomodoro', 'scratchpad', 'today_tally', 'break_reminder'];
   const entries: Record<string, object> = {
@@ -27,7 +31,7 @@ vi.mock('@/components/widgets/registry', () => {
   };
 });
 
-import { usePlanLayout, forgetPlanLayout } from './usePlanLayout';
+import { usePlanLayout, forgetPlanLayout, hiddenBlocks, storeHidden } from './usePlanLayout';
 import { DEFAULT_LAYOUT } from '@/lib/planLayout';
 
 const stored: PlanLayout = {
@@ -42,6 +46,7 @@ const stored: PlanLayout = {
 beforeEach(() => {
   forgetPlanLayout();
   getPlanLayout.mockReset().mockResolvedValue(stored);
+  setPlanLayout.mockReset().mockImplementation(async (layout: PlanLayout) => layout);
   pausePomodoro.mockReset();
   stopBreakReminder.mockReset();
 });
@@ -116,5 +121,38 @@ describe('usePlanLayout', () => {
 
     expect(second.result.current.layout).toEqual(DEFAULT_LAYOUT);
     expect(second.result.current.status).toBe('ready');
+  });
+});
+
+describe('storeHidden', () => {
+  it('should store the layout with the block hidden and share it, as after a claim (FS-Y3QMN §Edge States)', async () => {
+    getPlanLayout.mockResolvedValue(DEFAULT_LAYOUT);
+    const { result } = renderHook(() => usePlanLayout());
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    await act(() => storeHidden('videos'));
+
+    const expected = { rows: DEFAULT_LAYOUT.rows.filter((r) => r.section !== 'videos'), hidden: [...DEFAULT_LAYOUT.hidden, 'videos'] };
+    expect(setPlanLayout).toHaveBeenCalledExactlyOnceWith(expected);
+    expect(result.current.layout).toEqual(expected);
+  });
+
+  it('should store nothing when the block is already hidden', async () => {
+    await storeHidden('videos');
+
+    expect(setPlanLayout).not.toHaveBeenCalled();
+  });
+});
+
+describe('hiddenBlocks', () => {
+  it('should list Recommended videos as members only when its feature is off (FS-Y3QMN R34)', () => {
+    const videosOff = (feature: string) => feature !== 'video_recommendations';
+
+    expect(hiddenBlocks(stored, videosOff)).toEqual([
+      { id: 'videos', name: 'Recommended videos', membersOnly: true },
+      { id: 'pomodoro', name: 'Pomodoro', membersOnly: false },
+      { id: 'break_reminder', name: 'Break reminder', membersOnly: false },
+    ]);
+    expect(hiddenBlocks(stored, () => true)[0]).toEqual({ id: 'videos', name: 'Recommended videos', membersOnly: false });
   });
 });

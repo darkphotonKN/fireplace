@@ -58,7 +58,7 @@ func TestMount_DrawingBoard(t *testing.T) {
 	const path = "/api/board"
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	MountSerialized(engine, APIDeps{DrawingBoard: acceptingBoard{}})
+	MountSerialized(engine, APIDeps{DrawingBoard: acceptingBoard{}, Entitlements: memberCheck()})
 
 	cases := []struct {
 		name       string
@@ -136,7 +136,7 @@ func TestMount_PlanDrawing(t *testing.T) {
 	t.Setenv("JWT_SECRET", testSecret)
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	MountSerialized(engine, APIDeps{})
+	MountSerialized(engine, APIDeps{Entitlements: memberCheck()})
 	path := "/api/plans/" + uuid.NewString() + "/drawings/" + uuid.NewString()
 
 	cases := []struct {

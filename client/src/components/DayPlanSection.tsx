@@ -22,9 +22,13 @@ import DayPlanPicker from '@/components/DayPlanPicker';
 import { FireIntelligence } from '@/components/FireIntelligence';
 import FocusView from '@/components/FocusView';
 import MyDay from '@/components/MyDay';
-import OrderMyDay from '@/components/OrderMyDay';
+import OrderMyDay, { AllowanceLine } from '@/components/OrderMyDay';
 import { PillSwitch } from '@/components/PillSwitch';
-import { useDayPlans, type PlanNotice } from '@/components/useDayPlans';
+import {
+  useDayPlans,
+  type Allowance,
+  type PlanNotice,
+} from '@/components/useDayPlans';
 import { useFocusMode, type DayPlanMode } from '@/components/useFocusMode';
 import { usePlanSwitch } from '@/components/usePlanSwitch';
 
@@ -59,6 +63,11 @@ import { usePlanSwitch } from '@/components/usePlanSwitch';
  * Basic plan line, Plan again and My day's Add to-dos stay as they are.
  * My day, in either mode, carries Order my day under its body (`OrderMyDay`,
  * FS-BQ6GA R53–R58); FireIntelligence's plan is ordered by its draw.
+ *
+ * A role with daily allowances (FS-Y3QMN R35) sees how many free plans are
+ * left under Cook up my day, Plan again and Order my day; at zero those are
+ * disabled with the sign-up line, and the stored plan, Build it myself,
+ * ticks, skips and settings carry on. A role with none sees nothing new.
  */
 
 /** The key Today's moves used, so a hidden section stays hidden (R72). */
@@ -180,6 +189,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
       <NotPlanned
         failed={notice === 'failed'}
         retired={generated.refreshesRemaining <= 0}
+        allowance={plans.allowances.plan}
         asking={asking && !generated.settings.asked}
         onCookUp={cookUp}
         onRetry={() => plans.plan()}
@@ -372,6 +382,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
                   mode={inFocus ? 'focus' : 'list'}
                   ordering={plans.ordering}
                   remaining={customPlan.ordersRemaining}
+                  allowance={plans.allowances.order}
                   notice={plans.orderNotice}
                   onOrder={plans.orderMyDay}
                 />
@@ -427,6 +438,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
               <PlanBar
                 label={isBasic ? 'Plan my day' : 'Plan again'}
                 remaining={dayPlan.refreshesRemaining}
+                allowance={plans.allowances.plan}
                 planning={planning}
                 notice={notice}
                 onPlan={() => plans.plan()}
@@ -514,6 +526,7 @@ function DayPlanInfo({ settings }: { settings?: DayPlanSettings }) {
 function NotPlanned({
   failed,
   retired,
+  allowance,
   asking,
   onCookUp,
   onRetry,
@@ -523,6 +536,8 @@ function NotPlanned({
 }: {
   failed: boolean;
   retired: boolean;
+  /** Plan my day's allowance (FS-Y3QMN R35): at zero it retires too. */
+  allowance: Allowance;
   /**
    * Cook up my day was pressed on a plan never asked its hours (R108; FS-QVWTD
    * S4). Retired wins: a chip must be able to plan (R112).
@@ -537,7 +552,8 @@ function NotPlanned({
   /** The ask's retry: the last answer, saved again, then the draw (R110). */
   onRetryAnswer: () => void;
 }) {
-  if (asking && !retired) {
+  const off = retired || allowance.left === 0;
+  if (asking && !off) {
     return (
       <HoursAsk
         failed={failed}
@@ -571,7 +587,7 @@ function NotPlanned({
         <button
           type="button"
           onClick={onCookUp}
-          disabled={retired}
+          disabled={off}
           className={cn(PRIMARY_ACTION, 'shrink text-left')}
         >
           Cook up my day{' '}
@@ -585,6 +601,7 @@ function NotPlanned({
           </button>
         )}
       </div>
+      <AllowanceLine allowance={allowance} className="basis-full" />
     </div>
   );
 }
@@ -676,34 +693,43 @@ function PlanFailed({ onRetry }: { onRetry: () => void }) {
 function PlanBar({
   label,
   remaining,
+  allowance,
   planning,
   notice,
   onPlan,
 }: {
   label: string;
   remaining: number;
+  /** Plan my day's allowance (FS-Y3QMN R35); the smaller count wins (R19). */
+  allowance: Allowance;
   planning: boolean;
   notice: PlanNotice;
   onPlan: () => void;
 }) {
+  const left =
+    allowance.left === null ? remaining : Math.min(remaining, allowance.left);
   return (
     <div className="flex items-center justify-between gap-3 text-sm text-foreground/45">
-      <p aria-live="polite" className="flex min-w-0 items-center gap-2">
-        {notice === 'unchanged' &&
-          'Nothing has changed since this plan was made.'}
-        {notice === 'failed' && <PlanFailed onRetry={onPlan} />}
-        {notice === 'hours-unsaved' &&
-          "Couldn't save your hours, so this plan uses a typical day."}
-      </p>
+      <div className="min-w-0 space-y-1">
+        <p aria-live="polite" className="flex min-w-0 items-center gap-2">
+          {notice === 'unchanged' &&
+            'Nothing has changed since this plan was made.'}
+          {notice === 'failed' && <PlanFailed onRetry={onPlan} />}
+          {notice === 'hours-unsaved' &&
+            "Couldn't save your hours, so this plan uses a typical day."}
+        </p>
+        {/* Insights' own cap, at zero, says so on the button alone. */}
+        {remaining > 0 && <AllowanceLine allowance={allowance} />}
+      </div>
       <button
         type="button"
         onClick={onPlan}
-        // Retired at zero (R68): the count is on the day plan, so no request
-        // is needed to find out.
-        disabled={planning || remaining <= 0}
+        // Retired at zero (R68): the count is on the day plan, and the
+        // allowance in the entitlements, so no request is needed to find out.
+        disabled={planning || left <= 0}
         className="shrink-0 rounded-control px-2.5 py-1 tabular-nums transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-foreground/45"
       >
-        {planning ? 'Planning…' : label} · {remaining} left
+        {planning ? 'Planning…' : label} · {left} left
       </button>
     </div>
   );

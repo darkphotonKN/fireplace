@@ -1,9 +1,11 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { getPlanLayout } from '@/api/planLayout';
+import { getPlanLayout, setPlanLayout } from '@/api/planLayout';
 import { getWidget, isWidgetId, WIDGET_IDS } from '@/components/widgets/registry';
 import {
   DEFAULT_LAYOUT,
   SECTION_NAMES,
+  hide,
+  isAllowed,
   isSectionId,
   normalize,
   showable,
@@ -85,20 +87,44 @@ export function callOnHidden(ids: readonly string[]) {
   }
 }
 
+/** An entry of edit mode's hidden list. A `membersOnly` one is listed but can't be shown (FS-Y3QMN R34). */
+export interface HiddenBlock {
+  id: string;
+  name: string;
+  membersOnly: boolean;
+}
+
 /**
- * Edit mode's hidden list (R28): the hidden blocks that can be shown, with
- * their names on screen. Only widgets with a registry entry appear (R22).
+ * Edit mode's hidden list (R28): the hidden blocks that could be shown, with
+ * their names on screen. Only widgets with a registry entry appear (R22). A
+ * block whose feature the caller's role lacks (`can`) is still listed, marked
+ * `membersOnly` and not showable, so a guest learns it exists (FS-Y3QMN R34).
  */
-export function hiddenBlocks(layout: PlanLayout): { id: string; name: string }[] {
+export function hiddenBlocks(layout: PlanLayout, can: (feature: string) => boolean): HiddenBlock[] {
   return showable(layout, builtWidgets()).map((id) => ({
     id,
     name: isSectionId(id) ? SECTION_NAMES[id] : (isWidgetId(id) && getWidget(id)?.title) || id,
+    membersOnly: !isAllowed(id, can),
   }));
 }
 
 /** Replaces the kept layout, for every mount: what a successful save stored (R15). */
 function setCached(layout: PlanLayout) {
   publish({ status: snapshot.status, layout: normalize(layout, builtWidgets()) });
+}
+
+/**
+ * Stores the account's layout with `id` hidden, unless it is hidden already, and keeps what was
+ * stored for every mount. For a claim (FS-Y3QMN §Edge States): a guest's videos were hidden by
+ * role, not by the layout, and the new member must still find them hidden until shown. Reads the
+ * stored layout first, not the kept one, which may be stale or unread. THROWS the read's or the
+ * save's `ApiError`.
+ */
+export async function storeHidden(id: string): Promise<void> {
+  const layout = normalize(await getPlanLayout(), builtWidgets());
+  const hidden = hide(layout, id);
+  if (hidden === layout) return;
+  setCached(await setPlanLayout(hidden));
 }
 
 export function usePlanLayout(): Snapshot & { setCached: (layout: PlanLayout) => void } {

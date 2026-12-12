@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import MembersOnly from "@/components/MembersOnly";
 
 /**
  * The focus prompt — the new-plan funnel that opens `/` (FS-KSJFR R7–R10).
@@ -100,20 +101,28 @@ export default function FocusPrompt({ onSkip }: { onSkip: () => void }) {
             />
           </div>
 
-          {/* Start button — always occupies space so nothing jumps when it appears */}
-          <button
-            onClick={handleStart}
-            disabled={!focusText.trim()}
-            aria-hidden={!focusText.trim()}
-            tabIndex={focusText.trim() ? 0 : -1}
-            className={`w-full max-w-2xl rounded-control bg-action py-4 text-lg font-semibold text-action-foreground transition-all duration-300 hover:bg-action/90 hover:shadow-lg hover:shadow-action/30 active:scale-[0.98] ${
-              focusText.trim()
-                ? "pointer-events-auto opacity-100"
-                : "pointer-events-none opacity-0"
-            }`}
-          >
-            Start this plan
-          </button>
+          {/* Start button — always occupies space so nothing jumps when it appears.
+              A role without plan_create sees it disabled, with the
+              members-only line below (FS-Y3QMN R33, D13). */}
+          <MembersOnly feature="plan_create" className="mt-3 text-sm">
+            {(allowed) => (
+              <button
+                onClick={allowed ? handleStart : undefined}
+                disabled={!allowed || !focusText.trim()}
+                aria-hidden={!focusText.trim()}
+                tabIndex={focusText.trim() ? 0 : -1}
+                className={`w-full max-w-2xl rounded-control bg-action py-4 text-lg font-semibold text-action-foreground transition-all duration-300 hover:bg-action/90 hover:shadow-lg hover:shadow-action/30 active:scale-[0.98] ${
+                  !focusText.trim()
+                    ? "pointer-events-none opacity-0"
+                    : allowed
+                      ? "pointer-events-auto opacity-100"
+                      : "cursor-not-allowed opacity-50 hover:bg-action hover:shadow-none active:scale-100"
+                }`}
+              >
+                Start this plan
+              </button>
+            )}
+          </MembersOnly>
 
           {/* Kept strategically lower, clear breathing room from the Start slot.
               A button, not a link: there is nowhere to go. */}
