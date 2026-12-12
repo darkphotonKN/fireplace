@@ -2,7 +2,7 @@
 
 import Section from '../Section';
 import EmberGlow from '../EmberGlow';
-import CtaLink, { SIGN_IN_HREF, SIGN_UP_HREF } from '../CtaLink';
+import CtaLink, { SIGN_IN_HREF, SIGN_UP_HREF, TRY_HREF, TRY_LABEL } from '../CtaLink';
 
 /**
  * The close. Reprises the hero's hearth light so the scroll ends where it began
@@ -34,6 +34,9 @@ export default function ReturnSection() {
         <CtaLink href={SIGN_UP_HREF}>Start your project</CtaLink>
         <CtaLink href={SIGN_IN_HREF} variant="quiet">
           Sign in
+        </CtaLink>
+        <CtaLink href={TRY_HREF} variant="quiet">
+          {TRY_LABEL}
         </CtaLink>
       </div>
     </Section>

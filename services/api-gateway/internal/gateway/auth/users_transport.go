@@ -139,3 +139,46 @@ type GetUserOutput struct {
 type ListUsersOutput struct {
 	Body []UserResponse
 }
+
+// --- guests (FS-Y3QMN §API surface) ----------------------------------------
+
+// GuestSession is what createGuest publishes: sign-in's token pair, without
+// userInfo, plus the guest's one plan.
+type GuestSession struct {
+	AccessToken      string    `json:"accessToken" doc:"Bearer token for the Authorization header"`
+	RefreshToken     string    `json:"refreshToken" doc:"Refresh token"`
+	AccessExpiresIn  int64     `json:"accessExpiresIn" doc:"Access token lifetime in NANOSECONDS"`
+	RefreshExpiresIn int64     `json:"refreshExpiresIn" doc:"Refresh token lifetime in NANOSECONDS"`
+	PlanID           uuid.UUID `json:"planId" format:"uuid" doc:"The guest's one plan, \"My free plan\""`
+}
+
+func guestSessionFrom(t *GuestTokens) GuestSession {
+	return GuestSession{
+		AccessToken:      t.AccessToken,
+		RefreshToken:     t.RefreshToken,
+		AccessExpiresIn:  int64(t.AccessExpiresIn),
+		RefreshExpiresIn: int64(t.RefreshExpiresIn),
+		PlanID:           t.PlanID,
+	}
+}
+
+// ClaimGuestRequest is the body of POST /api/guest/claim: sign-up's three
+// fields with sign-up's validation. No id and no role: the caller is the
+// bearer, and the role it gets is member.
+type ClaimGuestRequest struct {
+	Name     string `json:"name" doc:"Account name" example:"Kranti"`
+	Email    string `json:"email" doc:"Email address" example:"a@b.com"`
+	Password string `json:"password" doc:"Plaintext password; hashed before it is stored"`
+}
+
+type CreateGuestOutput struct {
+	Body GuestSession
+}
+
+type ClaimGuestInput struct {
+	Body ClaimGuestRequest
+}
+
+type ClaimGuestOutput struct {
+	Body AuthResponse
+}

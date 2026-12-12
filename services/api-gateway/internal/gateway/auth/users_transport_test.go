@@ -2,10 +2,12 @@ package authgw
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	pb "github.com/darkphotonKN/fireplace/common/api/proto/auth"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/models"
 	"github.com/google/uuid"
@@ -189,4 +191,18 @@ func keysOf(m map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// FS-Y3QMN §API surface: planId publishes as a uuid string, as every other
+// id in the contract does, so the generated client and validators know it.
+func TestGuestSession_PlanIDPublishesAsUUID(t *testing.T) {
+	r := huma.NewMapRegistry("#/components/schemas/", huma.DefaultSchemaNamer)
+	s := r.Schema(reflect.TypeOf(GuestSession{}), false, "")
+	prop, ok := s.Properties["planId"]
+	if !ok {
+		t.Fatalf("GuestSession publishes no planId; got %v", s.Properties)
+	}
+	if prop.Type != "string" || prop.Format != "uuid" {
+		t.Errorf("planId = type %q format %q, want string uuid", prop.Type, prop.Format)
+	}
 }

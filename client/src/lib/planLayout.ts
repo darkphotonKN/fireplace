@@ -368,6 +368,30 @@ export function hide(layout: PlanLayout, id: string): PlanLayout {
 }
 
 /**
+ * The catalog feature a block needs (FS-Y3QMN R34): without it the block is
+ * hidden whatever the stored layout says, and edit mode can't show it.
+ */
+const BLOCK_FEATURES: Readonly<Record<string, string>> = { videos: 'video_recommendations' };
+
+/** Whether the caller's role lets `id` show (R34). A block no feature gates always may. */
+export function isAllowed(id: string, can: (feature: string) => boolean): boolean {
+  const feature = BLOCK_FEATURES[id];
+  return feature === undefined || can(feature);
+}
+
+/**
+ * The layout the caller sees and saves (FS-Y3QMN R34): every block whose
+ * feature is off hidden, as `hide` would, so it is never rendered and never
+ * fetches. Returns `layout` itself when nothing changes. Never changes
+ * `layout`.
+ */
+export function forFeatures(layout: PlanLayout, can: (feature: string) => boolean): PlanLayout {
+  return Object.keys(BLOCK_FEATURES)
+    .filter((id) => !isAllowed(id, can))
+    .reduce(hide, layout);
+}
+
+/**
  * Shows a hidden block at the bottom of the page (R28): a section in a row of
  * its own, a widget in a widget row of its own, the one place that never
  * breaks the row rule. Returns `layout` itself for an id that isn't hidden.

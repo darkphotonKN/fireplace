@@ -196,7 +196,7 @@ type FocusStyleResponse struct {
 type FocusStyleOutput struct{ Body FocusStyleResponse }
 
 // RegisterDayPlanOperations registers the day plan operations.
-func RegisterDayPlanOperations(api huma.API, dayPlans DayPlanService, access PlanAccess,
+func RegisterDayPlanOperations(api huma.API, dayPlans DayPlanService, access PlanAccess, allowances Allowances,
 	protect func(huma.Context, func(huma.Context)), secured []map[string][]string,
 ) {
 	authorize := authorizer(access)
@@ -249,7 +249,12 @@ func RegisterDayPlanOperations(api huma.API, dayPlans DayPlanService, access Pla
 		if err != nil {
 			return nil, err
 		}
+		hold, err := reserveAllowance(ctx, allowances, op, "planMyDay", "Plan my day", userID)
+		if err != nil {
+			return nil, err
+		}
 		p, err := dayPlans.PlanMyDay(ctx, in.Body.PlanID, userID, in.Body.Date)
+		hold.settle(ctx, err == nil && drewWithAI(p, hold.r.At))
 		return dayPlanOutput(op, p, err)
 	})
 
@@ -464,6 +469,29 @@ func RegisterDayPlanOperations(api huma.API, dayPlans DayPlanService, access Pla
 		}
 		return &FocusStyleOutput{Body: FocusStyleResponse{FocusStyle: style}}, nil
 	})
+}
+
+// drewWithAI is whether planMyDay drew with the model for this request: source
+// ai, drawn at or after the reservation, holding at least one unticked entry.
+// An earlier generatedAt is the stored plan served unchanged, and rules is the
+// basic plan. An ai plan with no unticked entry means nothing usable was drawn:
+// usually insights saved "nothing to plan" (empty, or only the pinned ticked
+// entries) without a model call. Its validate can also drop every model entry;
+// giving back is harmless then, since insights counted its own draw. None of
+// them spent one here (FS-Y3QMN R18, D17).
+func drewWithAI(p DayPlanResponse, reservedAt time.Time) bool {
+	return p.Source == "ai" && p.GeneratedAt != nil && !p.GeneratedAt.Before(reservedAt) && hasUntickedEntry(p)
+}
+
+func hasUntickedEntry(p DayPlanResponse) bool {
+	for _, g := range p.Groups {
+		for _, e := range g.Entries {
+			if !e.Ticked {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dayPlanOutput publishes a day plan from insights-service, or its failure as

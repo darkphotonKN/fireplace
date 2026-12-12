@@ -96,7 +96,7 @@ func buildEngineWithUsers(c authgw.ProfileClient, users authgw.UsersClient) *gin
 		c.JSON(http.StatusOK, gin.H{"statusCode": 200, "message": "ok", "result": []string{}})
 	})
 
-	MountSerialized(engine, APIDeps{Profile: c, Users: users})
+	MountSerialized(engine, APIDeps{Profile: c, Users: users, Entitlements: memberCheck()})
 	return engine
 }
 

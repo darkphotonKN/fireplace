@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useEffect } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { DndContextProps } from '@dnd-kit/core';
 
@@ -26,6 +26,30 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
     },
   };
 });
+
+// The caller's entitlements (FS-Y3QMN R31, R42): a member, read, unless a test
+// turns a feature off or sets the read's `status` (`pending` or `failed`, every
+// feature on, as the context answers until a read succeeds).
+const entitlements = vi.hoisted(() => {
+  const off = new Set<string>();
+  const value = {
+    role: 'member',
+    status: 'loaded' as 'pending' | 'loaded' | 'failed',
+    loaded: true,
+    day: '2026-12-13' as string | null,
+    can: (feature: string) => value.status !== 'loaded' || !off.has(feature),
+    limit: () => null,
+    used: () => 0,
+    refresh: async () => {},
+  };
+  const setStatus = (status: typeof value.status) => {
+    value.status = status;
+    value.loaded = status === 'loaded';
+    value.day = status === 'loaded' ? '2026-12-13' : null;
+  };
+  return { off, value, setStatus };
+});
+vi.mock('@/context/EntitlementsContext', () => ({ useEntitlements: () => entitlements.value }));
 
 const getPlan = vi.fn();
 const getSuggestedVideos = vi.fn();
@@ -149,6 +173,8 @@ beforeEach(() => {
   mounts.todo = 0;
   mounts.calendar = 0;
   dnd.props = null;
+  entitlements.off.clear();
+  entitlements.setStatus('loaded');
 });
 
 describe('PlanLayout', () => {
@@ -813,6 +839,109 @@ describe('PlanLayout edit mode (FS-QMRB1 R23–R32)', () => {
     expect(setPlanLayout).toHaveBeenCalledTimes(1);
     expect(setPlanLayout).toHaveBeenCalledWith(scheduleUp);
     expect(mounts).toEqual({ todo: 0, calendar: 1 });
+  });
+
+  describe('without video_recommendations, as a guest (FS-Y3QMN R34)', () => {
+    beforeEach(() => entitlements.off.add('video_recommendations'));
+
+    it('should render no Recommended videos and fetch none, though the stored layout shows them, saving nothing', async () => {
+      render(page());
+
+      await screen.findByTestId('calendar');
+      expect(screen.queryByRole('heading', { name: 'Recommended Videos' })).toBeNull();
+      expect(getSuggestedVideos).not.toHaveBeenCalled();
+      expect(setPlanLayout).not.toHaveBeenCalled();
+    });
+
+    it('should list Recommended videos as members only, with no Show or grip, and save a reset with it hidden', async () => {
+      const { user } = await openEditor();
+
+      const entry = within(screen.getByRole('list', { name: 'Hidden' })).getByText('Recommended videos').closest('li')!;
+      expect(entry).toHaveTextContent('Members only · sign up free');
+      expect(within(entry).getByRole('link', { name: 'sign up free' })).toHaveAttribute('href', '/auth?tab=signup');
+      expect(screen.queryByRole('button', { name: 'Show Recommended videos' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Hide Recommended videos' })).toBeNull();
+      expect(document.querySelector('[data-grip="videos"]')).toBeNull();
+
+      await user.click(screen.getByRole('button', { name: 'Reset to default' }));
+
+      await waitFor(() => expect(setPlanLayout).toHaveBeenCalledTimes(1), { timeout: 2000 });
+      const saved = setPlanLayout.mock.calls[0][0] as typeof DEFAULT_LAYOUT;
+      expect(saved.rows).toEqual([section('day_plan'), section('items'), section('schedule')]);
+      expect(saved.hidden).toContain('videos');
+      expect(screen.queryByRole('heading', { name: 'Recommended Videos' })).toBeNull();
+      expect(getSuggestedVideos).not.toHaveBeenCalled();
+    });
+
+    it('should save a move with Recommended videos still hidden, though the stored layout shows them', async () => {
+      const { user } = await openEditor();
+
+      await user.click(screen.getByRole('button', { name: 'Move Schedule up' }));
+      await user.click(screen.getByRole('button', { name: 'Done' }));
+
+      expect(setPlanLayout).toHaveBeenCalledTimes(1);
+      const saved = setPlanLayout.mock.calls[0][0] as typeof DEFAULT_LAYOUT;
+      expect(saved.rows).toEqual([section('day_plan'), section('schedule'), section('items')]);
+      expect(saved.hidden).toContain('videos');
+      expect(getSuggestedVideos).not.toHaveBeenCalled();
+    });
+  });
+
+  // Before the read lands the context answers as a member, every feature on,
+  // so a guest would see Recommended videos and could save them showing. The
+  // page waits for the read instead (FS-Y3QMN R34, R42, R45).
+  describe('before the entitlements read lands (FS-Y3QMN R42, R45)', () => {
+    beforeEach(() => entitlements.setStatus('pending'));
+
+    it('should mount no Recommended videos, fetch none, save nothing and offer no Customize layout', async () => {
+      render(page());
+
+      await screen.findByRole('heading', { name: 'Ship the thing' });
+      await screen.findByTestId('calendar');
+      expect(screen.queryByRole('heading', { name: 'Recommended Videos' })).toBeNull();
+      expect(getSuggestedVideos).not.toHaveBeenCalled();
+      expect(customize()).toBeDisabled();
+      expect(setPlanLayout).not.toHaveBeenCalled();
+    });
+
+    it('should hold ?edit=1 until the read lands, then open edit mode and drop the param', async () => {
+      url.search = new URLSearchParams('edit=1');
+      const { rerender } = render(page());
+
+      await screen.findByTestId('calendar');
+      expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+      expect(router.replace).not.toHaveBeenCalled();
+
+      entitlements.setStatus('loaded');
+      rerender(page());
+
+      expect(await screen.findByRole('button', { name: 'Done' })).toBeInTheDocument();
+      expect(router.replace).toHaveBeenCalledWith('/plan/plan-1', { scroll: false });
+    });
+  });
+
+  // A failed read leaves the member state (FS-Y3QMN R42, §Edge States): Customize
+  // layout isn't locked and the server still refuses what the role lacks. Only
+  // Recommended videos waits for a read that succeeds (R45).
+  describe('after the entitlements read fails (FS-Y3QMN R42, R45)', () => {
+    beforeEach(() => entitlements.setStatus('failed'));
+
+    it('should offer Customize layout, and mount no Recommended videos and fetch none', async () => {
+      render(page());
+
+      await screen.findByTestId('calendar');
+      await waitFor(() => expect(customize()).toBeEnabled());
+      expect(screen.queryByRole('heading', { name: 'Recommended Videos' })).toBeNull();
+      expect(getSuggestedVideos).not.toHaveBeenCalled();
+    });
+
+    it('should open edit mode from ?edit=1 and drop the param', async () => {
+      url.search = new URLSearchParams('edit=1');
+      render(page());
+
+      expect(await screen.findByRole('button', { name: 'Done' })).toBeInTheDocument();
+      expect(router.replace).toHaveBeenCalledWith('/plan/plan-1', { scroll: false });
+    });
   });
 
   it('should offer nothing to drag outside edit mode (R33)', async () => {

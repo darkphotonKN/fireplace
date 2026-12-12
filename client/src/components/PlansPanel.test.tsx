@@ -13,6 +13,10 @@ let pathname = '/';
 
 vi.mock('@/api/plans', () => ({ listPlans: (...a: unknown[]) => listPlans(...a) }));
 vi.mock('next/navigation', () => ({ usePathname: () => pathname }));
+let features: Record<string, boolean> = { plan_create: true };
+vi.mock('@/context/EntitlementsContext', () => ({
+  useEntitlements: () => ({ can: (feature: string) => features[feature] === true }),
+}));
 
 import PlansPanel from './PlansPanel';
 import { PlansListProvider } from './PlansList';
@@ -133,5 +137,31 @@ describe('PlansPanel — the current plan (FS-3YT0H R11, R34)', () => {
 
     await screen.findByRole('link', { name: 'My garden' });
     screen.getAllByRole('link').forEach((row) => expect(dots(row)).toHaveLength(0));
+  });
+});
+
+describe('PlansPanel — New plan for a role without plan_create (FS-Y3QMN R33)', () => {
+  beforeEach(() => {
+    listPlans.mockReset().mockResolvedValue([
+      { id: 'mine', name: 'My garden', planType: 'project', relation: 'owner' },
+    ]);
+    pathname = '/plan/mine';
+  });
+
+  it('should offer New plan to a member', async () => {
+    features = { plan_create: true };
+    renderPanel();
+
+    expect(await screen.findByRole('link', { name: /New plan/ })).toHaveAttribute('href', '/create-plan');
+    expect(screen.queryByText(/Members only/)).toBeNull();
+  });
+
+  it('should show "Members only · sign up free" in its place, and no way to /create-plan', async () => {
+    features = {};
+    renderPanel();
+
+    await screen.findByRole('link', { name: 'My garden' });
+    expect(screen.queryByRole('link', { name: /New plan/ })).toBeNull();
+    expect(screen.getByText(/Members only ·/)).toHaveTextContent('Members only · sign up free');
   });
 });

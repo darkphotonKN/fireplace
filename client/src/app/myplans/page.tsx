@@ -7,6 +7,8 @@ import { Card } from "@/components/ui/card";
 import { listPlans, searchPlans, deletePlan as apiDeletePlan } from "@/api/plans";
 import { useTheme } from "@/context/ThemeContext";
 import SharedMark from "@/components/SharedMark";
+import MembersOnly, { MembersOnlyLine } from "@/components/MembersOnly";
+import { useEntitlements } from "@/context/EntitlementsContext";
 import { readLastOpenedPlan } from "@/lib/lastOpenedPlan";
 
 const PAGE_SIZE = 10;
@@ -52,6 +54,7 @@ export default function MyPlans() {
   const [page, setPage] = useState(0); // 0-indexed
 
   const { theme } = useTheme();
+  const canDelete = useEntitlements().can("plan_delete");
   const isDarkMode = theme === "dark";
 
   const isSearching = debouncedSearch.length > 0;
@@ -193,20 +196,24 @@ export default function MyPlans() {
               Customize layout
             </Link>
           )}
-          <Link
-            href="/create-plan"
-            className="relative inline-block py-2 px-4 rounded-md text-base font-medium text-center transition-all duration-300 hover:shadow-lg hover:shadow-amber-900/20 group overflow-hidden whitespace-nowrap"
-            style={{
-              border: "1px solid rgb(247, 111, 83)",
-              color: "rgb(247, 111, 83)",
-              backgroundColor: isDarkMode
-                ? "rgba(247, 111, 83, 0.05)"
-                : "rgba(247, 111, 83, 0.02)",
-            }}
-          >
-            <span className="absolute inset-0 bg-gradient-to-r from-amber-600/10 via-orange-600/10 to-amber-600/10 translate-x-full group-hover:translate-x-0 transition-transform duration-500" />
-            <span className="relative z-10">+ New Plan</span>
-          </Link>
+          {/* A role without plan_create sees the members-only line in
+              its place (FS-Y3QMN R33, D13). */}
+          <MembersOnly feature="plan_create">
+            <Link
+              href="/create-plan"
+              className="relative inline-block py-2 px-4 rounded-md text-base font-medium text-center transition-all duration-300 hover:shadow-lg hover:shadow-amber-900/20 group overflow-hidden whitespace-nowrap"
+              style={{
+                border: "1px solid rgb(247, 111, 83)",
+                color: "rgb(247, 111, 83)",
+                backgroundColor: isDarkMode
+                  ? "rgba(247, 111, 83, 0.05)"
+                  : "rgba(247, 111, 83, 0.02)",
+              }}
+            >
+              <span className="absolute inset-0 bg-gradient-to-r from-amber-600/10 via-orange-600/10 to-amber-600/10 translate-x-full group-hover:translate-x-0 transition-transform duration-500" />
+              <span className="relative z-10">+ New Plan</span>
+            </Link>
+          </MembersOnly>
         </div>
 
         {/* Plans Section */}
@@ -243,13 +250,15 @@ export default function MyPlans() {
                 <p className="text-muted-foreground">
                   No plans found. Create your first plan!
                 </p>
-                <Link
-                  href="/create-plan"
-                  className="inline-block mt-4 px-6 py-2 rounded-md text-white font-medium transition-colors"
-                  style={{ backgroundColor: "rgb(247, 111, 83)" }}
-                >
-                  Create New Plan
-                </Link>
+                <MembersOnly feature="plan_create" className="mt-4">
+                  <Link
+                    href="/create-plan"
+                    className="inline-block mt-4 px-6 py-2 rounded-md text-white font-medium transition-colors"
+                    style={{ backgroundColor: "rgb(247, 111, 83)" }}
+                  >
+                    Create New Plan
+                  </Link>
+                </MembersOnly>
               </div>
             )
           ) : (
@@ -304,31 +313,50 @@ export default function MyPlans() {
                     </Link>
                   )}
                   {/* Deleting is the owner's alone (FS-12ZMF R27): a member
-                      gets no control rather than one that answers 403. */}
+                      gets no control rather than one that answers 403. A role
+                      without plan_delete (a guest, FS-Y3QMN D16, R43) sees it
+                      disabled and always visible, so the corner icon and the
+                      line under the card read as one, and it never fires. A
+                      disabled button takes no focus, so the line names the
+                      feature and the button points at it. */}
                   {plan.relation !== "member" && (
-                    <button
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setPlanToDelete(plan.id);
-                      }}
-                      className="absolute top-2 right-2 p-1.5 rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity hover:bg-gray-100 dark:hover:bg-gray-800"
-                      title="Delete plan"
-                      aria-label="Delete plan"
-                    >
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 20 20"
-                        fill="currentColor"
-                        className="w-4 h-4 text-muted-foreground hover:text-destructive transition-colors"
+                    <>
+                      <button
+                        disabled={!canDelete}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (canDelete) setPlanToDelete(plan.id);
+                        }}
+                        className={`absolute top-2 right-2 p-1.5 rounded-full transition-opacity ${
+                          canDelete
+                            ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-gray-100 dark:hover:bg-gray-800"
+                            : "opacity-40 cursor-not-allowed"
+                        }`}
+                        title={canDelete ? "Delete plan" : "Members only"}
+                        aria-label="Delete plan"
+                        aria-describedby={canDelete ? undefined : `delete-plan-${plan.id}-members-only`}
                       >
-                        <path
-                          fillRule="evenodd"
-                          d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                    </button>
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                          className={`w-4 h-4 text-muted-foreground transition-colors ${canDelete ? "hover:text-destructive" : ""}`}
+                        >
+                          <path
+                            fillRule="evenodd"
+                            d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z"
+                            clipRule="evenodd"
+                          />
+                        </svg>
+                      </button>
+                      {!canDelete && (
+                        <div id={`delete-plan-${plan.id}-members-only`} className="mt-2">
+                          <span className="sr-only">Deleting a plan: </span>
+                          <MembersOnlyLine />
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               ))}

@@ -3,7 +3,7 @@
 import Logo from '@/components/Logo';
 import Section from '../Section';
 import EmberGlow from '../EmberGlow';
-import CtaLink, { SIGN_IN_HREF, SIGN_UP_HREF } from '../CtaLink';
+import CtaLink, { SIGN_IN_HREF, SIGN_UP_HREF, TRY_HREF, TRY_LABEL } from '../CtaLink';
 
 /**
  * Documented product voice (see `docs/design-guideline.md`), locked by FS-XCTMG
@@ -86,6 +86,11 @@ export default function HeroSection() {
         <CtaLink href={SIGN_UP_HREF}>Start your project</CtaLink>
         <CtaLink href={SIGN_IN_HREF} variant="muted">
           Sign in
+        </CtaLink>
+        {/* Secondary to the pair, never a third pill: sign-up stays the ask
+            (FS-Y3QMN R28). */}
+        <CtaLink href={TRY_HREF} variant="quiet" className="px-2">
+          {TRY_LABEL}
         </CtaLink>
       </div>
 

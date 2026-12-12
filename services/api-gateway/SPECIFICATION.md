@@ -19,6 +19,7 @@ The api-gateway is the **only HTTP surface** in the Fireplace platform — the e
 - [ ] `user.updated` event → FS-none
 - [ ] Password change / reset flow → FS-none
 - [ ] Refresh-token revocation → FS-none
+- [ ] Guest accounts, and claiming one as a member → FS-Y3QMN
 
 ## Calendar
 
@@ -36,6 +37,7 @@ The api-gateway is the **only HTTP surface** in the Fireplace platform — the e
 - [x] Bearer accepts access tokens only → FS-ZESEF
 - [ ] Per-user authorization on plan-scoped resources → FS-0005
 - [x] Plan access for owners and members → FS-12ZMF
+- [ ] Features and limits per role → FS-Y3QMN
 
 ## Insights
 

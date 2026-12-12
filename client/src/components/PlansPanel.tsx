@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import SharedMark from './SharedMark';
+import MembersOnly from './MembersOnly';
 import { usePlansList, type PlanFilter } from './PlansList';
 import { FOCUS_RING } from '@/lib/chrome';
 import { cn } from '@/lib/utils';
@@ -147,17 +148,21 @@ export default function PlansPanel({ titleClassName }: { titleClassName?: string
       </nav>
 
       <div className="shrink-0 p-3">
-        <Link
-          href="/create-plan"
-          className={cn(
-            // Plain text, no border, fill or icon (R35).
-            'flex w-full items-center rounded-control px-1 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground',
-            FOCUS_RING,
-          )}
-        >
-          <span aria-hidden>+&nbsp;</span>
-          New plan
-        </Link>
+        {/* A role without plan_create sees the members-only line in its
+            place (FS-Y3QMN R33, D13). */}
+        <MembersOnly feature="plan_create" className="px-1 py-1.5">
+          <Link
+            href="/create-plan"
+            className={cn(
+              // Plain text, no border, fill or icon (R35).
+              'flex w-full items-center rounded-control px-1 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground',
+              FOCUS_RING,
+            )}
+          >
+            <span aria-hidden>+&nbsp;</span>
+            New plan
+          </Link>
+        </MembersOnly>
       </div>
     </>
   );

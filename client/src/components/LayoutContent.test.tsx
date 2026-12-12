@@ -20,19 +20,20 @@ import { mockMatchMedia } from '@/test/motion';
  */
 
 const toast = vi.fn();
+const replace = vi.fn();
 let pathname = '/';
 let isAuthenticated = true;
 
 vi.mock('@/components/ui/use-toast', () => ({ toast: (...args: unknown[]) => toast(...args) }));
-vi.mock('next/navigation', () => ({ usePathname: () => pathname }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => pathname,
+  useRouter: () => ({ replace }),
+}));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ isAuthenticated }) }));
 vi.mock('./Sidebar', () => ({ default: () => <div data-testid="sidebar" /> }));
 vi.mock('./UserProfile', () => ({ default: () => null }));
 vi.mock('./Logo', () => ({ default: () => null }));
 vi.mock('./ThemeToggle', () => ({ default: () => null }));
-vi.mock('./AuthGuard', () => ({
-  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
 
 import LayoutContent from './LayoutContent';
 
@@ -57,6 +58,7 @@ beforeEach(() => {
   mockMatchMedia({ wide: true });
   vi.useFakeTimers();
   toast.mockReset();
+  replace.mockReset();
   localStorage.clear();
   document.documentElement.removeAttribute('data-sidebar');
   isAuthenticated = true;
@@ -218,5 +220,21 @@ describe('LayoutContent — a plan drawing covers the sidebar (FS-KP5R3 R51)', (
 
     expect(toast).not.toHaveBeenCalled();
     expect(localStorage.getItem('hasSeenSidebarHint')).toBeNull();
+  });
+});
+
+describe('LayoutContent — /try is open to a signed-out visitor (FS-Y3QMN R29)', () => {
+  // The real AuthGuard is in play here: a guarded /try would send the visitor
+  // to /auth, and the chrome's plan list would 401 before there is a session.
+  it('should render the try page bare, with no redirect to /auth and no app chrome', () => {
+    pathname = '/try';
+    isAuthenticated = false;
+
+    const { getByText, queryByRole, queryByTestId } = render(<LayoutContent>the try page</LayoutContent>);
+
+    expect(getByText('the try page')).toBeTruthy();
+    expect(replace).not.toHaveBeenCalledWith('/auth');
+    expect(queryByRole('banner')).toBeNull();
+    expect(queryByTestId('sidebar')).toBeNull();
   });
 });

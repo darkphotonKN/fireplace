@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
+import { MembersOnlyLine } from '@/components/MembersOnly';
 import type { LayoutSaveState } from './useLayoutSave';
+import type { HiddenBlock } from './usePlanLayout';
 import { DragGrip } from './LayoutDragArea';
 
 /** What the bar says about saving (R30, R31); nothing before the first change. */
@@ -18,7 +20,9 @@ export const SAVE_MESSAGES: Record<LayoutSaveState, string> = {
  * valid layout. Each hidden block that can be shown has Show, which is also
  * how a widget first gets onto the page (every widget starts hidden), and a
  * grip to drag it into a slot instead (R33), inside the page's
- * `LayoutDragArea`.
+ * `LayoutDragArea`. A block the caller's role lacks (`membersOnly`) is listed
+ * disabled with "Members only · sign up free", with no Show and no grip, so
+ * it can't be chosen (FS-Y3QMN R34).
  */
 export default function EditBar({
   state,
@@ -32,8 +36,8 @@ export default function EditBar({
   onReset: () => void;
   onDone: () => void;
   onRetry: () => void;
-  /** The hidden blocks that can be shown (`showable`), with their names on screen. */
-  hidden: readonly { id: string; name: string }[];
+  /** Edit mode's hidden list (`hiddenBlocks`): the blocks that can be shown, and those listed `membersOnly`. */
+  hidden: readonly HiddenBlock[];
   onShow: (id: string) => void;
 }) {
   const failed = state === 'failed' || state === 'invalid';
@@ -63,24 +67,31 @@ export default function EditBar({
       )}
       {hidden.length > 0 && (
         <ul aria-label="Hidden" className="flex flex-wrap items-center gap-2">
-          {hidden.map(({ id, name }) => (
-            <li key={id} className="flex items-center gap-1 rounded-md bg-foreground/5 py-0.5 pl-1 text-sm">
-              <DragGrip id={id} name={name} />
-              {name}
-              <button
-                type="button"
-                aria-label={`Show ${name}`}
-                data-show={id}
-                onClick={() => {
-                  shown.current = id;
-                  onShow(id);
-                }}
-                className={BUTTON}
-              >
-                Show
-              </button>
-            </li>
-          ))}
+          {hidden.map(({ id, name, membersOnly }) =>
+            membersOnly ? (
+              <li key={id} className="flex items-center gap-2 rounded-md bg-foreground/5 px-3 py-1.5 text-sm">
+                <span className="text-muted-foreground">{name}</span>
+                <MembersOnlyLine />
+              </li>
+            ) : (
+              <li key={id} className="flex items-center gap-1 rounded-md bg-foreground/5 py-0.5 pl-1 text-sm">
+                <DragGrip id={id} name={name} />
+                {name}
+                <button
+                  type="button"
+                  aria-label={`Show ${name}`}
+                  data-show={id}
+                  onClick={() => {
+                    shown.current = id;
+                    onShow(id);
+                  }}
+                  className={BUTTON}
+                >
+                  Show
+                </button>
+              </li>
+            ),
+          )}
         </ul>
       )}
       <div className="ml-auto flex items-center gap-2">

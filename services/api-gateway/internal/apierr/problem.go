@@ -190,6 +190,28 @@ func Conflict(op string, code errcode.Code, detail string) *Problem {
 	}
 }
 
+// RoleRefusal is a request the role policy refused (FS-Y3QMN R41, ADR-0024),
+// decided by the gateway. The code picks the status: FEATURE_NOT_IN_ROLE is
+// 403, ALLOWANCE_EXHAUSTED and GUEST_LIMIT_REACHED are 429. Any other code is
+// a programming error and leaves as a 500 carrying it, so it is loud.
+func RoleRefusal(op string, code errcode.Code, detail string) *Problem {
+	status := http.StatusInternalServerError
+	switch code {
+	case errcode.FeatureNotInRole:
+		status = http.StatusForbidden
+	case errcode.AllowanceExhausted, errcode.GuestLimitReached:
+		status = http.StatusTooManyRequests
+	}
+	return &Problem{
+		Type:   "about:blank",
+		Title:  http.StatusText(status),
+		Status: status,
+		Detail: op + ": " + detail,
+		Code:   code,
+		Errors: []*huma.ErrorDetail{},
+	}
+}
+
 // Unlinked is the 503 DRAWING_COPY_UNLINKED of a step that failed after an
 // earlier one stood: the copy was written in planID as itemID, but the
 // board's link wasn't written or advanced (FS-KP5R3 R33, R63, R76). The

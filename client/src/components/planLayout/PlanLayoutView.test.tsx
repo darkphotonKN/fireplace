@@ -214,7 +214,7 @@ function Arranged({ initial, onChange }: { initial: PlanLayout; onChange: (layou
     onChange(next);
     setLayout(next);
   };
-  const hidden = layout.hidden.filter((id) => id === 'pomodoro').map((id) => ({ id, name: 'Pomodoro' }));
+  const hidden = layout.hidden.filter((id) => id === 'pomodoro').map((id) => ({ id, name: 'Pomodoro', membersOnly: false }));
   return (
     <LayoutDragArea layout={layout} onChange={change}>
       <EditBar state="idle" onReset={() => {}} onDone={() => {}} onRetry={() => {}} hidden={hidden} onShow={() => {}} />

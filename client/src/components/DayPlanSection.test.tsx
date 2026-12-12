@@ -6,6 +6,7 @@ import WidgetFrame from './widgets/WidgetFrame';
 import { toDateOnly } from '@/lib/itemDates';
 import { ApiError } from '@/api/client';
 import { deferred, settle } from '@/test/async';
+import { EntitlementsProvider } from '@/context/EntitlementsContext';
 
 /**
  * The Day plan section on the plan page (FS-02JBZ R62–R74). It reads the day
@@ -53,6 +54,16 @@ vi.mock('@/api/insights', () => ({
   skipDayPlanEntry: (...a: unknown[]) => skipDayPlanEntry(...a),
   orderCustomDayPlan: (...a: unknown[]) => orderCustomDayPlan(...a),
   setFocusStyle: (...a: unknown[]) => setFocusStyle(...a),
+}));
+
+// The allowances suite mounts the card under the real entitlements provider;
+// everywhere else there is no provider, so the caller reads as a member.
+const getEntitlements = vi.fn();
+vi.mock('@/api/entitlements', () => ({
+  getEntitlements: (...a: unknown[]) => getEntitlements(...a),
+}));
+vi.mock('@/context/AuthContext', () => ({
+  useAuth: () => ({ user: { id: 'guest-1' }, isAuthenticated: true }),
 }));
 
 // ---------------------------------------------------------------------------
@@ -1715,6 +1726,363 @@ describe('DayPlanSection', () => {
     await userEvent.click(retry);
     expect(await screen.findByText('Write the release notes')).toBeTruthy();
     expect(cog()).toBeTruthy();
+  });
+
+  describe('Day plan allowances (FS-Y3QMN R35)', () => {
+    const PLAN_KEY = 'day_plan_generations_per_day';
+    const ORDER_KEY = 'custom_day_plan_generations_per_day';
+    const SPENT = /^Today.s free plans are used · sign up free for more$/;
+    /** The line on screen, not the status region that also announces it. */
+    const spentLine = () =>
+      screen.queryByText((_, el) => el?.tagName === 'P' && SPENT.test(el.textContent ?? ''), {
+        ignore: '[role="status"], script, style',
+      });
+
+    /** The UTC date `days` from the clock's now: the server's `day`. */
+    const utcDay = (days = 0) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
+    /**
+     * The server's entitlements: a guest at 2 a day each, unless `limit` says
+     * otherwise, counted on today's UTC date as the clock reads when built,
+     * unless `day` says otherwise.
+     */
+    const entitlements = (
+      used: { plan?: number; order?: number },
+      limit: number | null = 2,
+      day = utcDay()
+    ) => ({
+      role: limit === null ? 'member' : 'guest',
+      features: { day_plan: true },
+      limits: { [PLAN_KEY]: limit, [ORDER_KEY]: limit },
+      usage: { [PLAN_KEY]: used.plan ?? 0, [ORDER_KEY]: used.order ?? 0 },
+      day,
+    });
+
+    const mountWith = () =>
+      render(
+        <EntitlementsProvider>
+          <DayPlanSection planId="plan-1" />
+        </EntitlementsProvider>
+      );
+
+    beforeEach(() => {
+      getEntitlements.mockReset().mockResolvedValue(entitlements({}));
+    });
+
+    it('should disable Cook up my day at zero with the sign-up line, Build it myself still working', async () => {
+      getEntitlements.mockResolvedValue(entitlements({ plan: 2 }));
+      getDayPlan.mockResolvedValue(notPlanned());
+      mountWith();
+
+      await waitFor(() => expect(screen.getByRole('button', { name: COOK })).toBeDisabled());
+      expect(spentLine()).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'sign up free' })).toHaveAttribute('href', '/auth?tab=signup');
+
+      // Build it myself opens My day's picker as ever.
+      await userEvent.click(screen.getByRole('button', { name: 'Build it myself' }));
+      await waitFor(() => expect(listDayPlanCandidates).toHaveBeenCalled());
+      expect(planMyDay).not.toHaveBeenCalled();
+    });
+
+    it("should show what is left and, after a draw, the server's new count, retiring Plan again at zero with the plan kept", async () => {
+      getEntitlements
+        .mockResolvedValueOnce(entitlements({ plan: 1 }))
+        .mockResolvedValue(entitlements({ plan: 2 }));
+      getDayPlan.mockResolvedValue(notPlanned());
+      planMyDay.mockResolvedValue(PLAN);
+      mountWith();
+      expect(await screen.findByText('1 free plan left today')).toBeTruthy();
+
+      await userEvent.click(screen.getByRole('button', { name: COOK }));
+
+      expect(await screen.findByText('Write the release notes')).toBeTruthy();
+      await waitFor(() => expect(spentLine()).toBeTruthy());
+      expect(getEntitlements).toHaveBeenCalledTimes(2);
+      expect(planAgain()).toBeDisabled();
+      expect(planAgain()).toHaveTextContent('0 left');
+      // Ticks carry on.
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Done for today: Write the release notes' }));
+      await waitFor(() => expect(tickDayPlanEntry).toHaveBeenCalled());
+    });
+
+    it('should retire Plan again on ALLOWANCE_EXHAUSTED by code, keeping the plan, even if the re-read fails', async () => {
+      getEntitlements
+        .mockResolvedValueOnce(entitlements({ plan: 0 }))
+        .mockRejectedValue(unavailable());
+      planMyDay.mockRejectedValue(apiError('ALLOWANCE_EXHAUSTED', 429, 'prose that may change'));
+      mountWith();
+      await screen.findByText('2 free plans left today');
+
+      await userEvent.click(planAgain());
+
+      await waitFor(() => expect(planAgain()).toBeDisabled());
+      expect(spentLine()).toBeTruthy();
+      expect(screen.getByText('Write the release notes')).toBeTruthy();
+      expect(screen.queryByText(/Couldn.t plan your day/)).toBeNull();
+      expect(getEntitlements).toHaveBeenCalledTimes(2);
+      await userEvent.click(planAgain());
+      expect(planMyDay).toHaveBeenCalledTimes(1);
+    });
+
+    describe('Order my day', () => {
+      const PICK = { id: 'c-pick', kind: 'existing_item', itemId: 'S1', parentItemId: 'M1', text: 'Write the release notes', reason: '', ticked: false };
+      const SHIP = { id: 'c-ship', kind: 'existing_item', itemId: 'M1', text: 'Ship the beta', reason: '', ticked: false };
+      const PICKED = myDay([PICK, SHIP], { ordersRemaining: 5 });
+      const orderButton = () => screen.getByRole('button', { name: 'Order my day' });
+
+      beforeEach(() => {
+        getDayPlan.mockResolvedValue(notPlanned());
+        getCustomDayPlan.mockResolvedValue(PICKED);
+      });
+
+      it('should disable the offer at zero with the sign-up line, and never order', async () => {
+        getEntitlements.mockResolvedValue(entitlements({ order: 2 }));
+        mountWith();
+        await screen.findByRole('list', { name: 'My day' });
+
+        await waitFor(() => expect(orderButton()).toBeDisabled());
+        expect(spentLine()).toBeTruthy();
+        // Said once: the status region says the line, so the visible copy is
+        // hidden from assistive tech, all but its link.
+        expect(within(spentLine()!).getByText(/^Today.s free plans are used/).closest('[aria-hidden="true"]')).toBeTruthy();
+        expect(within(spentLine()!).getByRole('link', { name: 'sign up free' })).toBeTruthy();
+        await userEvent.click(orderButton());
+        expect(orderCustomDayPlan).not.toHaveBeenCalled();
+      });
+
+      it('should move the focus to the sign-up link when the re-read after an order spends the last one', async () => {
+        const ORDERED = myDay([{ ...SHIP, reason: 'It unblocks the rest' }, { ...PICK, reason: 'Notes come after' }], { ordersRemaining: 4 });
+        const reread = deferred<ReturnType<typeof entitlements>>();
+        getEntitlements.mockResolvedValueOnce(entitlements({ order: 1 })).mockReturnValueOnce(reread.promise);
+        orderCustomDayPlan.mockResolvedValueOnce({ outcome: 'ordered', plan: ORDERED });
+        mountWith();
+        await screen.findByText('1 free plan left today');
+
+        await userEvent.click(orderButton());
+        const again = await screen.findByRole('button', { name: 'order again' });
+        await waitFor(() => expect(again).toHaveFocus());
+
+        await act(async () => reread.resolve(entitlements({ order: 2 })));
+
+        await waitFor(() => expect(again).toBeDisabled());
+        expect(screen.getByRole('link', { name: 'sign up free' })).toHaveFocus();
+      });
+
+      it("should drop a refusal held from yesterday once the new UTC day's count is read, on coming back to the tab", async () => {
+        freezeDate(new Date('2026-10-25T23:50:00Z'));
+        getDayPlan.mockImplementation(async () => notPlanned());
+        getCustomDayPlan.mockImplementation(async () => myDay([PICK, SHIP], { ordersRemaining: 5 }));
+        // The count read says none used, but the server refuses: a hold at 0.
+        getEntitlements.mockImplementation(async () => entitlements({ order: 0 }));
+        orderCustomDayPlan.mockRejectedValueOnce(apiError('ALLOWANCE_EXHAUSTED', 429));
+        mountWith();
+        await screen.findByText('2 free plans left today');
+        await userEvent.click(orderButton());
+        await waitFor(() => expect(orderButton()).toBeDisabled());
+        await settle();
+        const reads = getEntitlements.mock.calls.length;
+
+        vi.setSystemTime(new Date('2026-10-26T00:10:00Z'));
+        await act(async () => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+
+        await waitFor(() => expect(orderButton()).toBeEnabled());
+        expect(getEntitlements).toHaveBeenCalledTimes(reads + 1);
+      });
+
+      it('should read the count again after an order, and on ALLOWANCE_EXHAUSTED keep My day and disable the offer', async () => {
+        getEntitlements
+          .mockResolvedValueOnce(entitlements({ order: 0 }))
+          .mockResolvedValueOnce(entitlements({ order: 1 }))
+          .mockResolvedValue(entitlements({ order: 1 }));
+        orderCustomDayPlan
+          .mockResolvedValueOnce({ outcome: 'ordered', plan: PICKED })
+          .mockRejectedValueOnce(apiError('ALLOWANCE_EXHAUSTED', 429, 'prose that may change'));
+        mountWith();
+        await screen.findByText('2 free plans left today');
+
+        await userEvent.click(orderButton());
+        // The server counted it or not; the card shows what it says.
+        expect(await screen.findByText('1 free plan left today')).toBeTruthy();
+
+        await userEvent.click(orderButton());
+
+        await waitFor(() => expect(orderButton()).toBeDisabled());
+        expect(spentLine()).toBeTruthy();
+        expect(within(screen.getByRole('list', { name: 'My day' })).getAllByRole('listitem')[0]).toHaveTextContent('Write the release notes');
+        expect(screen.queryByText(/Couldn.t order your day/)).toBeNull();
+      });
+    });
+
+    it("should read the count again on coming back once the UTC day has turned, so yesterday's zero doesn't hold", async () => {
+      freezeDate(new Date('2026-10-25T23:50:00Z'));
+      getDayPlan.mockImplementation(async () => notPlanned());
+      getEntitlements
+        .mockResolvedValueOnce(entitlements({ plan: 2 }))
+        .mockImplementation(async () => entitlements({}));
+      mountWith();
+      await waitFor(() => expect(screen.getByRole('button', { name: COOK })).toBeDisabled());
+      // The same UTC day: what is held stands, with no read.
+      await refocus();
+      await settle();
+      expect(getEntitlements).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(new Date('2026-10-26T00:10:00Z'));
+      await refocus();
+
+      await waitFor(() => expect(screen.getByRole('button', { name: COOK })).toBeEnabled());
+      expect(screen.getByText('2 free plans left today')).toBeTruthy();
+      expect(getEntitlements).toHaveBeenCalledTimes(2);
+    });
+
+    describe('a count from an earlier UTC day (R46)', () => {
+      /** The card alone mounts or unmounts; the provider and what it read stay. */
+      const Page = ({ card }: { card: boolean }) => (
+        <EntitlementsProvider>{card && <DayPlanSection planId="plan-1" />}</EntitlementsProvider>
+      );
+
+      it("should read the count again when the card mounts after 00:00 UTC on a read from before, never showing yesterday's zero", async () => {
+        freezeDate(new Date('2026-10-25T23:50:00Z'));
+        getDayPlan.mockImplementation(async () => notPlanned());
+        const reread = deferred<ReturnType<typeof entitlements>>();
+        getEntitlements.mockResolvedValueOnce(entitlements({ plan: 2 })).mockReturnValueOnce(reread.promise);
+        const { rerender } = render(<Page card={false} />);
+        await waitFor(() => expect(getEntitlements).toHaveBeenCalledTimes(1));
+        await settle();
+
+        vi.setSystemTime(new Date('2026-10-26T00:10:00Z'));
+        rerender(<Page card />);
+
+        await waitFor(() => expect(getEntitlements).toHaveBeenCalledTimes(2));
+        // While it reads, yesterday's count isn't the answer: nothing is retired.
+        expect(await screen.findByRole('button', { name: COOK })).toBeEnabled();
+        expect(spentLine()).toBeNull();
+        expect(screen.queryByText(/free plans? left today/)).toBeNull();
+
+        await act(async () => reread.resolve(entitlements({})));
+
+        expect(await screen.findByText('2 free plans left today')).toBeTruthy();
+        expect(planMyDay).not.toHaveBeenCalled();
+      });
+
+      it('should not read in a loop when the server still answers the old day (a clock ahead): one read in flight, then one a minute at most', async () => {
+        freezeDate(new Date('2026-10-26T00:10:00Z'));
+        getDayPlan.mockImplementation(async () => notPlanned());
+        // The server's clock is behind: every read is for the 25th.
+        const reread = deferred<ReturnType<typeof entitlements>>();
+        getEntitlements
+          .mockResolvedValueOnce(entitlements({ plan: 1 }, 2, '2026-10-25'))
+          .mockReturnValueOnce(reread.promise)
+          .mockImplementation(async () => entitlements({ plan: 1 }, 2, '2026-10-25'));
+        mountWith();
+        await waitFor(() => expect(getEntitlements).toHaveBeenCalledTimes(2));
+
+        // Coming back while the re-read is out shares it.
+        await refocus();
+        await refocus();
+        await act(async () => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await settle();
+        expect(getEntitlements).toHaveBeenCalledTimes(2);
+
+        await act(async () => reread.resolve(entitlements({ plan: 1 }, 2, '2026-10-25')));
+        // The server's own count is the answer now.
+        expect(await screen.findByText('1 free plan left today')).toBeTruthy();
+        await refocus();
+        await refocus();
+        await settle();
+        expect(getEntitlements).toHaveBeenCalledTimes(2);
+
+        vi.setSystemTime(new Date('2026-10-26T00:11:01Z'));
+        await refocus();
+        await waitFor(() => expect(getEntitlements).toHaveBeenCalledTimes(3));
+        await settle();
+        expect(getEntitlements).toHaveBeenCalledTimes(3);
+        expect(planMyDay).not.toHaveBeenCalled();
+      });
+
+      it('should read the count again on a press before drawing, when the read on mount failed', async () => {
+        freezeDate(new Date('2026-10-26T00:10:00Z'));
+        getEntitlements
+          .mockResolvedValueOnce(entitlements({ plan: 2 }, 2, '2026-10-25'))
+          .mockRejectedValueOnce(unavailable())
+          .mockImplementation(async () => entitlements({}));
+        planMyDay.mockResolvedValue(PLAN);
+        mountWith();
+        await screen.findByText('Write the release notes');
+        await waitFor(() => expect(getEntitlements).toHaveBeenCalledTimes(2));
+        await settle();
+        // Yesterday's zero doesn't retire Plan again.
+        expect(planAgain()).toBeEnabled();
+
+        await userEvent.click(planAgain());
+
+        await waitFor(() => expect(planMyDay).toHaveBeenCalledTimes(1));
+        expect(getEntitlements.mock.invocationCallOrder[2]).toBeLessThan(planMyDay.mock.invocationCallOrder[0]);
+      });
+
+      it('should wait on the read in flight when Order my day is pressed, and not order when it says today is spent', async () => {
+        freezeDate(new Date('2026-10-26T00:10:00Z'));
+        getDayPlan.mockImplementation(async () => notPlanned());
+        const PICK = { id: 'c-pick', kind: 'existing_item', itemId: 'S1', parentItemId: 'M1', text: 'Write the release notes', reason: '', ticked: false };
+        const SHIP = { id: 'c-ship', kind: 'existing_item', itemId: 'M1', text: 'Ship the beta', reason: '', ticked: false };
+        getCustomDayPlan.mockResolvedValue(myDay([PICK, SHIP], { ordersRemaining: 5 }));
+        const reread = deferred<ReturnType<typeof entitlements>>();
+        getEntitlements
+          .mockResolvedValueOnce(entitlements({ order: 0 }, 2, '2026-10-25'))
+          .mockReturnValueOnce(reread.promise);
+        mountWith();
+        await screen.findByRole('list', { name: 'My day' });
+        await waitFor(() => expect(getEntitlements).toHaveBeenCalledTimes(2));
+
+        await userEvent.click(screen.getByRole('button', { name: 'Order my day' }));
+        await settle();
+        expect(orderCustomDayPlan).not.toHaveBeenCalled();
+        expect(getEntitlements).toHaveBeenCalledTimes(2);
+
+        // Another tab spent today's two.
+        await act(async () => reread.resolve(entitlements({ order: 2 })));
+
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Order my day' })).toBeDisabled());
+        expect(spentLine()).toBeTruthy();
+        expect(orderCustomDayPlan).not.toHaveBeenCalled();
+      });
+
+      it('should read the count again at 00:00 UTC on a tab left open, with no focus or press', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        vi.setSystemTime(new Date('2026-10-25T23:59:00Z'));
+        getDayPlan.mockImplementation(async () => notPlanned());
+        getEntitlements.mockImplementation(async () => entitlements({ plan: Date.now() < Date.parse('2026-10-26T00:00:00Z') ? 2 : 0 }));
+        mountWith();
+        await waitFor(() => expect(screen.getByRole('button', { name: COOK })).toBeDisabled());
+        expect(getEntitlements).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          vi.advanceTimersByTime(60_000);
+        });
+
+        await waitFor(() => expect(getEntitlements).toHaveBeenCalledTimes(2));
+        expect(await screen.findByText('2 free plans left today')).toBeTruthy();
+        expect(planMyDay).not.toHaveBeenCalled();
+      });
+    });
+
+    it('should show a member (no limits) nothing new, and read the entitlements only once', async () => {
+      getEntitlements.mockResolvedValue(entitlements({}, null));
+      planMyDay.mockResolvedValue(planned(PLAN.groups, { generatedAt: '2026-10-25T09:00:00Z', refreshesRemaining: 2 }));
+      mountWith();
+      await screen.findByText('Write the release notes');
+      await waitFor(() => expect(getEntitlements).toHaveBeenCalled());
+
+      await userEvent.click(planAgain());
+
+      await waitFor(() => expect(planAgain()).toHaveTextContent('2 left'));
+      expect(screen.queryByText(/free plans? left today/)).toBeNull();
+      expect(spentLine()).toBeNull();
+      expect(getEntitlements).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('show / hide (R72)', () => {

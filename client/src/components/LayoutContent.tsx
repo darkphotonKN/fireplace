@@ -17,6 +17,7 @@ import { PlansListProvider } from "./PlansList";
 import { DOCKED_QUERY } from "@/lib/chrome";
 import { cn } from "@/lib/utils";
 import { isPlanDrawingPath } from "@/drawing/routes";
+import GuestBanner from "./GuestBanner";
 
 /** The tip's own flags; blocked storage reads as unset and drops writes (FS-S6WVY R8). */
 function readFlag(key: string): string | null {
@@ -43,7 +44,10 @@ export default function LayoutContent({ children }: LayoutContentProps) {
   const { isAuthenticated } = useAuth();
   const pathname = usePathname();
   const isHomePage = pathname === "/";
-  const isAuthPage = pathname === "/auth";
+  // /try is the auth page's sibling (FS-Y3QMN R29): a signed-out visitor
+  // reaches it, and it renders outside AuthGuard and the chrome, whose plan
+  // list would 401 before the guest session exists.
+  const isAuthPage = pathname === "/auth" || pathname === "/try";
   const isPlanPage = pathname.startsWith("/plan/");
   // The Drawing board fills everything under the top bar and beside the
   // sidebar: its main has no gutters and no centred column (FS-KP5R3 R19).
@@ -116,7 +120,7 @@ export default function LayoutContent({ children }: LayoutContentProps) {
   // Below md the plans panel is a drawer, local to the page (FS-49CQ2 R3-R8).
   const drawer = usePlansDrawer();
 
-  // Auth page always gets minimal layout
+  // Auth and try pages always get the minimal layout
   if (isAuthPage) {
     return <>{children}</>;
   }
@@ -187,11 +191,20 @@ export default function LayoutContent({ children }: LayoutContentProps) {
         {/* Main content with top padding to accommodate the top bar. On
             /board and a plan drawing it is the viewport's height below the
             bar, edge to edge. */}
+        {/* A guest's banner sits first in the page, on every signed-in route
+            (FS-Y3QMN R32); a member gets none. On a full-bleed page it
+            takes a strip off the top and the page fills the rest. */}
         {isFullBleed ? (
-          <main className="h-dvh pt-16">{children}</main>
+          <main className="flex h-dvh flex-col pt-16">
+            <GuestBanner className="shrink-0 border-b border-border" />
+            <div className="min-h-0 flex-1">{children}</div>
+          </main>
         ) : (
           <main className="px-4 pb-4 pt-20 md:px-8 md:pb-8">
-            <div className="max-w-7xl mx-auto">{children}</div>
+            <div className="max-w-7xl mx-auto">
+              <GuestBanner className="mb-4 rounded-md" />
+              {children}
+            </div>
           </main>
         )}
       </div>

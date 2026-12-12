@@ -8,6 +8,9 @@ import {
   removePlanMember,
   type PlanMember,
 } from '@/api/plans';
+import { useEntitlements } from '@/context/EntitlementsContext';
+import { MembersOnlyLine } from '@/components/MembersOnly';
+import { cn } from '@/lib/utils';
 
 /**
  * The Sharing section of a plan's settings, behind the title card's cog
@@ -50,6 +53,9 @@ const failure = (err: unknown): string =>
 
 export default function PlanSharing({ planId, relation }: PlanSharingProps) {
   const isOwner = relation === 'owner';
+  // Adding and removing people is a members' feature (FS-Y3QMN R33): without
+  // it the owner still sees who's here, but both are disabled and never call.
+  const canShare = useEntitlements().can('plan_sharing');
   const [people, setPeople] = useState<PlanMember[] | null>(null);
   const [email, setEmail] = useState('');
   const [adding, setAdding] = useState(false);
@@ -73,7 +79,7 @@ export default function PlanSharing({ planId, relation }: PlanSharingProps) {
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
     const wanted = email.trim();
-    if (!wanted || adding) return;
+    if (!wanted || adding || !canShare) return;
     setAdding(true);
     setError(null);
     try {
@@ -91,6 +97,7 @@ export default function PlanSharing({ planId, relation }: PlanSharingProps) {
   };
 
   const handleRemove = async (member: PlanMember) => {
+    if (!canShare) return;
     setRemovingId(member.id);
     setError(null);
     try {
@@ -138,18 +145,24 @@ export default function PlanSharing({ planId, relation }: PlanSharingProps) {
             placeholder="Their Fireplace email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            disabled={adding}
-            className="flex-1 min-w-0 h-9 rounded-md border border-gray-300 dark:border-gray-600 bg-transparent px-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+            disabled={adding || !canShare}
+            className={cn(
+              'flex-1 min-w-0 h-9 rounded-md border border-gray-300 dark:border-gray-600 bg-transparent px-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400',
+              // Dimmed only in the members-only state; a member's add in
+              // flight looks as it always has.
+              !canShare && 'cursor-not-allowed opacity-50'
+            )}
           />
           <button
             type="submit"
-            disabled={adding || !email.trim()}
+            disabled={adding || !email.trim() || !canShare}
             className="h-9 px-4 rounded-md text-sm font-medium bg-orange-500 text-white hover:bg-orange-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Add
           </button>
         </form>
       )}
+      {isOwner && !canShare && <MembersOnlyLine className="-mt-2" />}
 
       {error && (
         <p role="alert" className="text-sm text-red-600 dark:text-red-400">
@@ -181,9 +194,14 @@ export default function PlanSharing({ planId, relation }: PlanSharingProps) {
                 <button
                   type="button"
                   onClick={() => handleRemove(p)}
-                  disabled={removingId === p.id}
+                  disabled={removingId === p.id || !canShare}
                   aria-label={`Remove ${p.name}`}
-                  className="shrink-0 text-xs text-muted-foreground hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+                  className={cn(
+                    'shrink-0 text-xs text-muted-foreground transition-colors disabled:opacity-50',
+                    canShare
+                      ? 'hover:text-red-600 dark:hover:text-red-400'
+                      : 'disabled:cursor-not-allowed'
+                  )}
                 >
                   Remove
                 </button>

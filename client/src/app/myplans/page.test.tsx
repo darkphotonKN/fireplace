@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, waitFor, fireEvent } from '@testing-library/react';
 
 /**
  * FS-12ZMF R26, R27: My Plans lists shared plans beside owned ones, marks the
@@ -7,16 +7,27 @@ import { render, screen, within } from '@testing-library/react';
  */
 
 const listPlans = vi.fn();
+const deletePlan = vi.fn();
 
 vi.mock('@/api/plans', () => ({
   listPlans: (...a: unknown[]) => listPlans(...a),
   searchPlans: vi.fn(),
-  deletePlan: vi.fn(),
+  deletePlan: (...a: unknown[]) => deletePlan(...a),
 }));
 vi.mock('@/context/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
+const MEMBER = { plan_create: true, plan_delete: true };
+let features: Record<string, boolean> = MEMBER;
+vi.mock('@/context/EntitlementsContext', () => ({
+  useEntitlements: () => ({ can: (feature: string) => features[feature] === true }),
+}));
 
 import MyPlans from './page';
 import { recordLastOpenedPlan } from '@/lib/lastOpenedPlan';
+
+beforeEach(() => {
+  features = MEMBER;
+  deletePlan.mockReset().mockResolvedValue(undefined);
+});
 
 /** The card wrapper around a plan's link: where its delete control lives. */
 const cardOf = (name: RegExp) =>
@@ -60,6 +71,37 @@ describe('My Plans', () => {
     expect(
       within(cardOf(/my garden/i)).getByRole('button', { name: 'Delete plan' }),
     ).toBeInTheDocument();
+  });
+
+  it('should delete an owned plan after the confirmation, for a member', async () => {
+    render(<MyPlans />);
+    await screen.findByRole('link', { name: /my garden/i });
+    expect(within(cardOf(/my garden/i)).queryByText(/Members only/)).toBeNull();
+
+    fireEvent.click(within(cardOf(/my garden/i)).getByRole('button', { name: 'Delete plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(deletePlan).toHaveBeenCalledWith('mine'));
+  });
+
+  /** FS-Y3QMN D16, R43: a guest can't delete its one plan. */
+  it('should show delete disabled with the members-only line, and never delete, without plan_delete', async () => {
+    features = { plan_create: true };
+    render(<MyPlans />);
+    await screen.findByRole('link', { name: /my garden/i });
+
+    const card = cardOf(/my garden/i);
+    const del = within(card).getByRole('button', { name: 'Delete plan' });
+    expect(del).toBeDisabled();
+    expect(within(card).getByText(/Members only ·/)).toHaveTextContent('Members only · sign up free');
+    // The line names what is members-only, and the control points at it.
+    expect(del).toHaveAccessibleDescription('Deleting a plan: Members only · sign up free');
+
+    fireEvent.click(del);
+    expect(screen.queryByText(/Are you sure you want to delete/)).toBeNull();
+    expect(deletePlan).not.toHaveBeenCalled();
+    // A plan's member still gets no control, and so no line.
+    expect(within(cardOf(/their kitchen/i)).queryByText(/Members only/)).toBeNull();
   });
 });
 
@@ -105,5 +147,44 @@ describe('My Plans: Customize layout', () => {
     await screen.findByText('Failed to load plans');
     expect(screen.queryByRole('link', { name: 'Customize layout' })).toBeNull();
     quiet.mockRestore();
+  });
+});
+
+/**
+ * FS-Y3QMN R33: without plan_create, both ways to /create-plan (the button
+ * by the search and the empty state's) give way to the members-only line.
+ */
+describe('My Plans: New plan for a role without plan_create', () => {
+  beforeEach(() => {
+    features = {};
+  });
+
+  it.each([
+    ['with plans', [{ id: 'mine', name: 'My garden', planType: 'project', relation: 'owner' }]],
+    ['with none', []],
+  ])('should show the members-only line and no link to /create-plan, %s', async (_, list) => {
+    listPlans.mockReset().mockResolvedValue(list);
+    const { container } = render(<MyPlans />);
+
+    await waitFor(() => expect(screen.queryByText('Loading plans...')).toBeNull());
+    expect(container.querySelector('a[href="/create-plan"]')).toBeNull();
+    expect(screen.getAllByText(/Members only ·/)[0]).toHaveTextContent('Members only · sign up free');
+  });
+});
+
+/** With plan_create (a member), both ways to /create-plan stay, with no line. */
+describe('My Plans: New plan for a member', () => {
+  it.each([
+    ['with plans', [{ id: 'mine', name: 'My garden', planType: 'project', relation: 'owner' }], ['+ New Plan']],
+    ['with none', [], ['+ New Plan', 'Create New Plan']],
+  ])('should link to /create-plan and show no members-only line, %s', async (_, list, links) => {
+    listPlans.mockReset().mockResolvedValue(list);
+    render(<MyPlans />);
+
+    await waitFor(() => expect(screen.queryByText('Loading plans...')).toBeNull());
+    for (const name of links) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', '/create-plan');
+    }
+    expect(screen.queryByText(/Members only/)).toBeNull();
   });
 });

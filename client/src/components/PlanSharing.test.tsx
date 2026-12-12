@@ -19,6 +19,11 @@ vi.mock('@/api/plans', () => ({
   removePlanMember: (...a: unknown[]) => removePlanMember(...a),
 }));
 
+let features: Record<string, boolean> = {};
+vi.mock('@/context/EntitlementsContext', () => ({
+  useEntitlements: () => ({ can: (feature: string) => features[feature] === true }),
+}));
+
 import PlanSharing from './PlanSharing';
 
 const person = (
@@ -44,6 +49,7 @@ const refusal = (status: number, code?: string) =>
 const rows = () => within(screen.getByRole('list', { name: /people on this plan/i })).getAllByRole('listitem');
 
 beforeEach(() => {
+  features = { plan_sharing: true };
   listPlanMembers.mockReset().mockResolvedValue([kranti, nick]);
   addPlanMember.mockReset();
   removePlanMember.mockReset();
@@ -144,6 +150,30 @@ describe('PlanSharing — as the owner', () => {
 
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.getByText('Nick')).toBeInTheDocument();
+  });
+});
+
+/**
+ * FS-Y3QMN R33, §Edge States "Policy file turns a feature off for members":
+ * without plan_sharing the owner still sees who's on the plan, but Add and
+ * Remove are disabled with the members-only line and never call.
+ */
+describe('PlanSharing — as the owner, without plan_sharing', () => {
+  it('should disable adding and removing, show the line, and make no call', async () => {
+    features = {};
+    render(<PlanSharing planId="plan-1" relation="owner" />);
+    await screen.findByText('Nick');
+
+    const field = screen.getByRole('textbox', { name: /email/i });
+    expect(field).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^add$/i })).toBeDisabled();
+    const remove = screen.getByRole('button', { name: 'Remove Nick' });
+    expect(remove).toBeDisabled();
+    await userEvent.click(remove);
+
+    expect(screen.getByText(/Members only ·/)).toHaveTextContent('Members only · sign up free');
+    expect(addPlanMember).not.toHaveBeenCalled();
+    expect(removePlanMember).not.toHaveBeenCalled();
   });
 });
 

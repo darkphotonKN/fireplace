@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
 import type { LeavePromptProblem } from '@/lib/useNoteLeave';
+import MembersOnly from '@/components/MembersOnly';
 
 /**
  * The leave prompt (FS-PGG2N R32–R34): leaving a long note that has no
@@ -33,7 +34,7 @@ export default function NoteLeavePrompt({
   // Focus moves in on open, and back to where it was on close.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    dialogRef.current?.querySelector('button')?.focus();
+    dialogRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     return () => {
       if (before?.isConnected) before.focus();
     };
@@ -46,13 +47,14 @@ export default function NoteLeavePrompt({
       return;
     }
     if (e.key !== 'Tab') return;
-    // Keep Tab inside the dialog while it is open.
-    const buttons = Array.from(
-      dialogRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []
+    // Keep Tab inside the dialog while it is open. The members-only line's
+    // link is in the cycle too.
+    const focusable = Array.from(
+      dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]') ?? []
     );
-    if (buttons.length === 0) return;
-    const first = buttons[0];
-    const last = buttons[buttons.length - 1];
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
     if (e.shiftKey && document.activeElement === first) {
       e.preventDefault();
       last.focus();
@@ -92,15 +94,21 @@ export default function NoteLeavePrompt({
           </div>
         )}
         <div className="mt-5 flex flex-col gap-2">
+          {/* A role without note_summaries sees it disabled, with the
+              members-only line under it (FS-Y3QMN R33). */}
           {!problem && (
-            <button
-              type="button"
-              onClick={onSummarize}
-              disabled={summarizing}
-              className={PRIMARY}
-            >
-              {summarizing ? 'Summarizing…' : 'Summarize with AI'}
-            </button>
+            <MembersOnly feature="note_summaries" className="text-center">
+              {(allowed) => (
+                <button
+                  type="button"
+                  onClick={allowed ? onSummarize : undefined}
+                  disabled={!allowed || summarizing}
+                  className={PRIMARY}
+                >
+                  {summarizing ? 'Summarizing…' : 'Summarize with AI'}
+                </button>
+              )}
+            </MembersOnly>
           )}
           <button type="button" onClick={onWrite} disabled={summarizing} className={OUTLINE}>
             Write a summary

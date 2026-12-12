@@ -56,3 +56,27 @@ type AuthTokens struct {
 	AccessExpiresIn  time.Duration
 	RefreshExpiresIn time.Duration
 }
+
+// ClaimInput is what a guest gives to become a member (FS-Y3QMN R24): sign-up's
+// three fields.
+type ClaimInput struct {
+	Name     string
+	Email    string
+	Password string
+}
+
+// ClaimParams is the claim as the repository writes it: the password already
+// hashed.
+type ClaimParams struct {
+	ID             uuid.UUID
+	Name           string
+	Email          string
+	HashedPassword string
+}
+
+// GuestTokens is a new guest's session: the token pair sign-in issues, plus
+// the guest's one plan (FS-Y3QMN R20).
+type GuestTokens struct {
+	AuthTokens
+	PlanID uuid.UUID
+}

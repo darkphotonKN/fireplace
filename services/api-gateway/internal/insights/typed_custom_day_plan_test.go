@@ -3,6 +3,8 @@ package insights
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/humatest"
+	commonconstants "github.com/darkphotonKN/fireplace/common/constants"
 	"github.com/darkphotonKN/fireplace/common/errcode"
 	commongrpc "github.com/darkphotonKN/fireplace/common/grpcerror"
 	"github.com/darkphotonKN/fireplace/services/api-gateway/internal/auth"
@@ -72,7 +75,7 @@ func newCustomDayPlanAPIWith(t *testing.T, c CustomDayPlanService, access PlanAc
 	cfg := huma.DefaultConfig("test", "1")
 	cfg.CreateHooks = nil // as in production: no injected $schema member
 	_, api := humatest.New(t, cfg)
-	RegisterCustomDayPlanOperations(api, c, access, func(ctx huma.Context, next func(huma.Context)) {
+	RegisterCustomDayPlanOperations(api, c, access, nil, func(ctx huma.Context, next func(huma.Context)) {
 		next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), userID)))
 	}, nil)
 	return api.(humatest.TestAPI)
@@ -454,5 +457,107 @@ func TestOrderCustomDayPlan_NotPlannedEntriesAreNotNull(t *testing.T) {
 
 	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"entries":[]`) {
 		t.Fatalf("status %d body %s, want entries: []", resp.Code, resp.Body.String())
+	}
+}
+
+// --- allowances (FS-Y3QMN R17, R18) -----------------------------------------
+
+func newBoundedCustomDayPlanAPI(t *testing.T, c CustomDayPlanService, a Allowances, userID uuid.UUID) humatest.TestAPI {
+	t.Helper()
+	cfg := huma.DefaultConfig("test", "1")
+	cfg.CreateHooks = nil
+	_, api := humatest.New(t, cfg)
+	RegisterCustomDayPlanOperations(api, c, allowAccess{}, a, func(ctx huma.Context, next func(huma.Context)) {
+		next(huma.WithContext(ctx, auth.WithUserID(ctx.Context(), userID)))
+	}, nil)
+	return api.(humatest.TestAPI)
+}
+
+// R17: each ordered call spends one; with the allowance used the order is 429
+// ALLOWANCE_EXHAUSTED and insights is never called.
+func TestOrderCustomDayPlan_AllowanceUsedIs429AndInsightsIsNotCalled(t *testing.T) {
+	caller, planID := uuid.New(), uuid.New()
+	c := &fakeCustomDayPlans{outcome: "ordered"}
+	a := &fakeAllowances{limit: 2}
+	api := newBoundedCustomDayPlanAPI(t, c, a, caller)
+	body := map[string]any{"planId": planID.String(), "date": "2026-10-25"}
+
+	for i := 1; i <= 2; i++ {
+		if resp := api.Post(customOrderPath, body); resp.Code != http.StatusOK {
+			t.Fatalf("order %d: status = %d, %s", i, resp.Code, resp.Body.String())
+		}
+	}
+	resp := api.Post(customOrderPath, body)
+
+	if resp.Code != http.StatusTooManyRequests || problemCode(t, resp) != errcode.AllowanceExhausted {
+		t.Fatalf("third order: status = %d, body %s; want 429 ALLOWANCE_EXHAUSTED", resp.Code, resp.Body.String())
+	}
+	if c.calls != 2 || a.gotOp != "orderCustomDayPlan" || a.gotUser != caller || a.gaveBack != 0 {
+		t.Fatalf("insights called %d times; reserved %q for %s, gave back %d", c.calls, a.gotOp, a.gotUser, a.gaveBack)
+	}
+}
+
+// R18: outcome kept or any insights error gives the order back; insights' own
+// cap passes through unchanged.
+func TestOrderCustomDayPlan_GivesTheAllowanceBackWhenNothingWasOrdered(t *testing.T) {
+	tests := []struct {
+		name       string
+		outcome    string
+		err        error
+		wantStatus int
+		wantCode   errcode.Code
+		wantKept   bool
+	}{
+		{"ordered", "ordered", nil, http.StatusOK, "", true},
+		{"kept", "kept", nil, http.StatusOK, "", false},
+		{"insights' own order cap", "ordered", commongrpc.WithCode(codes.ResourceExhausted, errcode.DayPlanOrderLimit, "5 of 5"),
+			http.StatusTooManyRequests, errcode.DayPlanOrderLimit, false},
+		{"insights unreachable", "ordered", status.Error(codes.Unavailable, "down"),
+			http.StatusServiceUnavailable, errcode.ServiceUnavailable, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := &fakeAllowances{limit: 2}
+			api := newBoundedCustomDayPlanAPI(t, &fakeCustomDayPlans{outcome: tt.outcome, err: tt.err}, a, uuid.New())
+
+			resp := api.Post(customOrderPath, map[string]any{"planId": uuid.NewString(), "date": "2026-10-25"})
+
+			if resp.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", resp.Code, tt.wantStatus, resp.Body.String())
+			}
+			if tt.wantCode != "" && problemCode(t, resp) != tt.wantCode {
+				t.Fatalf("code = %q, want %q", problemCode(t, resp), tt.wantCode)
+			}
+			if kept := a.count == 1; kept != tt.wantKept {
+				t.Fatalf("count = %d after one order, gave back %d; want kept %v", a.count, a.gaveBack, tt.wantKept)
+			}
+		})
+	}
+}
+
+// R17, R13: a ledger that can't answer serves no order uncounted (503), and a
+// caller with no users row is 401 UNAUTHENTICATED; insights is never called.
+func TestOrderCustomDayPlan_NothingReachesInsightsWithoutAReservation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ledgerErr  error
+		wantStatus int
+		wantCode   errcode.Code
+	}{
+		"ledger down": {errors.New("db down"), http.StatusServiceUnavailable, errcode.ServiceUnavailable},
+		"no user row": {fmt.Errorf("role: %w", commonconstants.ErrNotFound), http.StatusUnauthorized, errcode.Unauthenticated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &fakeCustomDayPlans{outcome: "ordered"}
+			a := &fakeAllowances{limit: 2, err: tc.ledgerErr}
+			resp := newBoundedCustomDayPlanAPI(t, c, a, uuid.New()).
+				Post(customOrderPath, map[string]any{"planId": uuid.NewString(), "date": "2026-10-25"})
+
+			if resp.Code != tc.wantStatus || c.calls != 0 {
+				t.Fatalf("status %d (want %d), insights calls %d: %s", resp.Code, tc.wantStatus, c.calls, resp.Body.String())
+			}
+			if got := problemCode(t, resp); got != tc.wantCode {
+				t.Fatalf("code = %q, want %q", got, tc.wantCode)
+			}
+		})
 	}
 }

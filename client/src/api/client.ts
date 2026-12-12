@@ -40,6 +40,35 @@ export const api = createClient<paths>({
   fetch: sessionFetch,
 });
 
+/**
+ * Who hears that a call was refused as not in the caller's role (FS-Y3QMN R31).
+ * A `403 · FEATURE_NOT_IN_ROLE` means the client's entitlements are stale (the
+ * role or the policy moved), so the entitlements provider listens here and
+ * reads them again. Any serialized call can be the one that finds out, which is
+ * why this lives on the client and not in each caller.
+ */
+const notInRoleListeners = new Set<() => void>();
+
+/** Calls `listener` on every `403 · FEATURE_NOT_IN_ROLE`; returns the unsubscribe. */
+export function onFeatureNotInRole(listener: () => void): () => void {
+  notInRoleListeners.add(listener);
+  return () => notInRoleListeners.delete(listener);
+}
+
+api.use({
+  async onResponse({ response }) {
+    if (response.status !== 403 || notInRoleListeners.size === 0) return undefined;
+    // Read a copy: the caller still reads the body through openapi-fetch.
+    const code = await response
+      .clone()
+      .json()
+      .then((body: Problem | undefined) => body?.code)
+      .catch(() => undefined);
+    if (code === "FEATURE_NOT_IN_ROLE") notInRoleListeners.forEach((listener) => listener());
+    return undefined;
+  },
+});
+
 /** RFC 9457 problem, exactly as the contract publishes it. */
 export type Problem = components["schemas"]["Problem"];
 
@@ -66,7 +95,10 @@ export type ErrorCode =
   | "DRAWING_COPY_CHANGED"
   | "DRAWING_COPY_GONE"
   | "DRAWING_COPY_UNLINKED"
-  | "ITEM_IS_A_DRAWING";
+  | "ITEM_IS_A_DRAWING"
+  | "FEATURE_NOT_IN_ROLE"
+  | "ALLOWANCE_EXHAUSTED"
+  | "GUEST_LIMIT_REACHED";
 
 /**
  * Why a note with comments stays a note when asked to become a task
@@ -120,6 +152,15 @@ const MESSAGES: Record<ErrorCode, string> = {
   // A drawing is never done, nested, retyped, dated or duplicated (FS-KP5R3
   // R43). The plan offers none of these on a drawing; this covers a stale view.
   ITEM_IS_A_DRAWING: "A drawing can't do that.",
+  // The caller's role doesn't include this (FS-Y3QMN R41, D4): a guest asking
+  // for a members' feature. The UI hides or disables these; this covers a
+  // stale view, and the 403 also refreshes the entitlements (R31).
+  FEATURE_NOT_IN_ROLE: "Members only. Sign up free to use it.",
+  // Today's allowance for the role is spent (R41, D6). Places that know which
+  // allowance (the Day plan card, R35) word it themselves.
+  ALLOWANCE_EXHAUSTED: "Today's free allowance is used. Sign up free for more.",
+  // Creating a guest refused by the per-IP or per-day bound (R30, D7).
+  GUEST_LIMIT_REACHED: "The free trial is busy right now. Sign up free, or try again later.",
 };
 
 export function messageFor(problem: Problem | undefined): string {

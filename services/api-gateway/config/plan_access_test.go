@@ -46,8 +46,9 @@ func engineWithAccess(access *plangw.Access) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	MountSerialized(engine, APIDeps{
-		PlanAccess: access,
-		Calendar:   calendargw.NewLocalClient(nil, access),
+		PlanAccess:   access,
+		Calendar:     calendargw.NewLocalClient(nil, access),
+		Entitlements: memberCheck(),
 	})
 	return engine
 }

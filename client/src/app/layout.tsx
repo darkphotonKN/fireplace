@@ -3,6 +3,7 @@ import { Caveat, Lora } from 'next/font/google';
 import './globals.css';
 import LayoutWrapper from '@/components/LayoutWrapper';
 import LayoutContent from '@/components/LayoutContent';
+import { EntitlementsProvider } from '@/context/EntitlementsContext';
 import { SIDEBAR_HEAD_SCRIPT } from '@/lib/sidebarState';
 
 // Lora is a variable font, so there's no weight list: body text at 400 and
@@ -57,7 +58,10 @@ export default function RootLayout({
       </head>
       <body className={lora.className}>
         <LayoutWrapper>
-          <LayoutContent>{children}</LayoutContent>
+          {/* Inside LayoutWrapper: it reads the signed-in user from AuthProvider (FS-Y3QMN R31). */}
+          <EntitlementsProvider>
+            <LayoutContent>{children}</LayoutContent>
+          </EntitlementsProvider>
         </LayoutWrapper>
       </body>
     </html>
