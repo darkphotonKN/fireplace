@@ -166,6 +166,14 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
   // Space held makes a primary drag on the canvas pan the view (R80, R81).
   const panKeyHeld = useSpaceKey(state, focused)
 
+  // The editor opens with the canvas focused, so the first key on a fresh load or arrival is its own
+  // without a click first. Only from nowhere: focus the page already put somewhere stays there. No
+  // ring: nothing was reached by keyboard.
+  useEffect(() => {
+    if (document.activeElement !== null && document.activeElement !== document.body) return
+    rootRef.current?.querySelector('canvas')?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+  }, [])
+
   // A text or Label edit that closes with focus nowhere (its textarea gone, as at Enter or Escape)
   // hands focus back to the canvas, so the keys go on working. One closed by focus moving
   // elsewhere leaves it there.
