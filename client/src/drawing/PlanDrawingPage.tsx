@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { errorCode } from '@/api/client'
 import { getPlanDrawing, savePlanDrawing, type PlanDrawing } from '@/api/drawings'
 import { getChecklist, listChecklists, updateChecklistItem } from '@/api/checklists'
@@ -16,6 +16,8 @@ import { useLeaveGuard } from '@/lib/useLeaveGuard'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { FOCUS_RING } from '@/lib/chrome'
 import { cn } from '@/lib/utils'
+import AccountIsland from '@/components/AccountIsland'
+import Logo from '@/components/Logo'
 import { DrawingEditor } from './DrawingEditor'
 import { parseDrawing } from './document/drawingDocument'
 import type { Drawing } from './model/shape'
@@ -52,8 +54,8 @@ const textButton = cn(
   'rounded-md px-2 py-1 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground',
   FOCUS_RING,
 )
-const quietLink = cn(
-  'shrink-0 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground',
+const backLink = cn(
+  'flex shrink-0 items-center sm:max-w-[9rem] gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
   FOCUS_RING,
 )
 
@@ -95,7 +97,7 @@ export function PlanDrawingPage({ planId, itemId }: { planId: string; itemId: st
   const [load, setLoad] = useState<Load>({ phase: 'loading' })
   const sessions = useRef(0)
   const planName = usePlanName(planId)
-  const back = { href: `/plan/${planId}`, label: planName ? `Back to ${planName}` : 'Back to plan' }
+  const back = { href: `/plan/${planId}`, label: planName ? `Back to ${planName}` : 'Back to plan', name: planName ?? 'Plan' }
 
   const open = useCallback(async () => {
     setLoad({ phase: 'loading' })
@@ -132,19 +134,9 @@ export function PlanDrawingPage({ planId, itemId }: { planId: string; itemId: st
 
   return (
     <PageFrame
-      bar={
-        <>
-          <Link href={back.href} className={quietLink}>
-            {back.label}
-          </Link>
-          {load.phase === 'unreadable' && (
-            <>
-              <Title planId={planId} itemId={itemId} initial={load.title} />
-              <Place planId={planId} itemId={itemId} />
-            </>
-          )}
-        </>
-      }
+      back={back}
+      title={load.phase === 'unreadable' && <Title planId={planId} itemId={itemId} initial={load.title} />}
+      line={load.phase === 'unreadable' && <Place planId={planId} itemId={itemId} />}
     >
       {/* The paper, inert, under the line: the editor never opens over an unread drawing. */}
       <div inert className="absolute inset-0">
@@ -176,12 +168,51 @@ export function PlanDrawingPage({ planId, itemId }: { planId: string; itemId: st
   )
 }
 
-/** The page: G15's bar on top, the canvas filling the rest. */
-function PageFrame({ bar, children }: { bar: ReactNode; children: ReactNode }) {
+type Back = { href: string; label: string; name: string }
+
+/**
+ * The page (variant C): the canvas fills all of it, with no top bar. G15's chrome floats in a solid
+ * island at the top left (Back to the plan, the brand, the title over its save status and place),
+ * the account's places in another at the top right, and the editor's tools between them. Below
+ * `xl` there's no room between, so `--editor-top` drops the tools, style panel and zoom below the
+ * islands. Only the islands take presses: the canvas between them stays the canvas.
+ */
+function PageFrame({ back, title, line, children }: { back: Back; title?: ReactNode; line?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex h-full w-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-layout px-2 md:px-3">{bar}</div>
-      <div className="relative min-h-0 flex-1">{children}</div>
+    <div className="relative h-full w-full [--editor-top:3.5rem] xl:[--editor-top:0px]">
+      {children}
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex items-start justify-between gap-2">
+        <div
+          data-island="drawing"
+          className={cn(chip, 'pointer-events-auto flex h-12 min-w-0 max-w-[calc(100%-10.5rem)] items-center gap-1 px-1 xl:max-w-[calc(50%-12rem)]')}
+        >
+          <Link href={back.href} aria-label={back.label} title={back.label} className={backLink}>
+            <ArrowLeft aria-hidden strokeWidth={1.5} className="h-4 w-4 shrink-0" />
+            {/* Below sm the arrow alone; the link's name still says where it goes. */}
+            <span className="hidden truncate sm:block">{back.name}</span>
+          </Link>
+          <span aria-hidden className="h-6 w-px shrink-0 bg-border" />
+          {/* Brand only, as in the top bar: not a link (FS-3YT0H R2). The word from xl, where it fits. */}
+          <div className="flex shrink-0 items-center gap-1.5 px-1.5 text-base font-bold">
+            <Logo />
+            <span className="sr-only xl:not-sr-only">Fireplace</span>
+          </div>
+          {title && (
+            <>
+              <span aria-hidden className="h-6 w-px shrink-0 bg-border" />
+              <div className="flex min-w-0 flex-col justify-center overflow-hidden leading-tight">
+                {title}
+                {line && (
+                  <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-1 text-[0.6875rem] text-muted-foreground [&>:not(:empty)+*]:before:mr-1.5 [&>:not(:empty)+*]:before:content-['·']">
+                    {line}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+        <AccountIsland className={cn(chip, 'pointer-events-auto h-12 shrink-0 px-1.5')} />
+      </div>
     </div>
   )
 }
@@ -198,7 +229,7 @@ function DrawingSession({
   itemId: string
   opened: StoredDrawing
   title: string
-  back: { href: string; label: string }
+  back: Back
 }) {
   const router = useRouter()
   // Handed to the editor for its per-account records, the finish hint's and the paper's (FS-KP5R3
@@ -258,15 +289,12 @@ function DrawingSession({
 
   return (
     <PageFrame
-      bar={
+      back={back}
+      title={<Title planId={planId} itemId={itemId} initial={title} />}
+      line={
         <>
-          <Link href={back.href} className={quietLink}>
-            {back.label}
-          </Link>
-          <Title planId={planId} itemId={itemId} initial={title} />
-          <Place planId={planId} itemId={itemId} />
           {!deleted && (
-            <span role="status" className="ml-auto shrink-0 px-1 text-xs text-muted-foreground">
+            <span role="status" className="shrink-0 empty:hidden">
               {autosave.status === 'failed' ? (
                 <>
                   Couldn&apos;t save ·{' '}
@@ -279,6 +307,7 @@ function DrawingSession({
               )}
             </span>
           )}
+          <Place planId={planId} itemId={itemId} />
         </>
       }
     >

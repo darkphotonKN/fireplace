@@ -53,7 +53,8 @@ export default function LayoutContent({ children }: LayoutContentProps) {
   // sidebar: its main has no gutters and no centred column (FS-KP5R3 R19).
   const isBoardPage = pathname === "/board";
   // A plan drawing is full screen too, and covers the sidebar as well: no
-  // dock, no rail, no offset for them (FS-KP5R3 R51). The top bar stays.
+  // dock, no rail, no offset for them (FS-KP5R3 R51). It covers the top bar
+  // too: the page carries the account's places itself.
   const isPlanDrawingPage = isPlanDrawingPath(pathname);
   const isFullBleed = isBoardPage || isPlanDrawingPage;
 
@@ -147,6 +148,9 @@ export default function LayoutContent({ children }: LayoutContentProps) {
           is z-10, the Day plan z-[5], the sidebar z-20), which scroll under
           the bar and would otherwise hide "Sign Out" (FS-49CQ2 R22); it stays
           under the z-50 menus, dialogs and toasts. */}
+      {/* A plan drawing has no top bar: its page floats Back, the brand and the account's places
+          over the canvas instead (variant C), so the drawing starts at the very top. */}
+      {!isPlanDrawingPage && (
       <header
         onClick={drawer.closeOnLinkTap}
         className={cn(
@@ -180,6 +184,7 @@ export default function LayoutContent({ children }: LayoutContentProps) {
           </div>
         </div>
       </header>
+      )}
 
       {/* Main content. Its offset follows the docked sidebar's width (open or
           the rail) through `<html data-sidebar>` in globals.css, so it is right
@@ -195,7 +200,7 @@ export default function LayoutContent({ children }: LayoutContentProps) {
             (FS-Y3QMN R32); a member gets none. On a full-bleed page it
             takes a strip off the top and the page fills the rest. */}
         {isFullBleed ? (
-          <main className="flex h-dvh flex-col pt-16">
+          <main className={cn("flex h-dvh flex-col", !isPlanDrawingPage && "pt-16")}>
             <GuestBanner className="shrink-0 border-b border-border" />
             <div className="min-h-0 flex-1">{children}</div>
           </main>

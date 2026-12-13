@@ -201,12 +201,14 @@ describe('LayoutContent — the Drawing board keeps the chrome (FS-KP5R3 R19)', 
 });
 
 describe('LayoutContent — a plan drawing covers the sidebar (FS-KP5R3 R51)', () => {
-  it('should render it under the top bar, edge to edge, with no sidebar and no offset for one', () => {
+  it('should render it edge to edge from the very top, with no top bar, no sidebar and no offset for one', () => {
     pathname = '/plan/abc/d/item-1';
 
-    const { getByRole, queryByTestId, getByText } = render(<LayoutContent>the drawing</LayoutContent>);
+    const { queryByRole, queryByTestId, getByText } = render(<LayoutContent>the drawing</LayoutContent>);
 
-    expect(getByRole('banner')).toBeTruthy();
+    // The page draws its own islands over the canvas instead (variant C).
+    expect(queryByRole('banner')).toBeNull();
+    expect(getByText('the drawing').closest('main')?.className).not.toMatch(/\bpt-16\b/);
     expect(queryByTestId('sidebar')).toBeNull();
     expect(getByText('the drawing').closest('.max-w-7xl')).toBeNull();
     expect(getByText('the drawing').closest('.fp-sidebar-offset')).toBeNull();

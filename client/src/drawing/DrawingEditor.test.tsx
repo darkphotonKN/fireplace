@@ -272,6 +272,30 @@ describe('DrawingEditor', () => {
   })
 
   describe('shortcuts', () => {
+    it('should take focus on opening, so the first key is the editor’s without a click first', () => {
+      const { canvas, last } = renderEditor([box])
+
+      expect(document.activeElement).toBe(canvas)
+      fireEvent.keyDown(canvas, { key: 'a', ctrlKey: true })
+      fireEvent.keyDown(canvas, { key: 'Delete' })
+
+      expect(last()).toEqual([])
+    })
+
+    it('should leave focus where it is when the page already put it somewhere on opening', () => {
+      const onChange = vi.fn<(next: Drawing) => void>()
+      render(
+        <>
+          <input aria-label="Outer" autoFocus />
+          <div style={{ position: 'relative', width: 800, height: 600 }}>
+            <DrawingEditor initial={[box]} onChange={onChange} />
+          </div>
+        </>,
+      )
+
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Outer' }))
+    })
+
     it('should act while the canvas has focus', () => {
       const { canvas, last } = renderEditor([box])
 

@@ -166,6 +166,14 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
   // Space held makes a primary drag on the canvas pan the view (R80, R81).
   const panKeyHeld = useSpaceKey(state, focused)
 
+  // The editor opens with the canvas focused, so the first key on a fresh load or arrival is its own
+  // without a click first. Only from nowhere: focus the page already put somewhere stays there. No
+  // ring: nothing was reached by keyboard.
+  useEffect(() => {
+    if (document.activeElement !== null && document.activeElement !== document.body) return
+    rootRef.current?.querySelector('canvas')?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+  }, [])
+
   // A text or Label edit that closes with focus nowhere (its textarea gone, as at Enter or Escape)
   // hands focus back to the canvas, so the keys go on working. One closed by focus moving
   // elsewhere leaves it there.
@@ -353,8 +361,9 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
         />
       )}
       {/* The toolbar centred along the top, the style panel down the left edge below it, as sketch
-          lays them out; both fit a 375px screen. */}
-      <div className="absolute left-1/2 top-2 max-w-[calc(100%-1rem)] -translate-x-1/2">
+          lays them out; both fit a 375px screen. A host with its own islands along the top sets
+          `--editor-top` to drop all three below them. */}
+      <div className="absolute left-1/2 top-[calc(var(--editor-top,0px)+0.5rem)] max-w-[calc(100%-1rem)] -translate-x-1/2">
         <Toolbar
           tool={tool}
           onChoose={chooseTool}
@@ -364,7 +373,7 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
           onRedo={redo}
         />
       </div>
-      <div className="absolute left-2 top-16">
+      <div className="absolute left-2 top-[calc(var(--editor-top,0px)+4rem)]">
         <StylePanel
           style={panel.style}
           onPick={pickStyle}
@@ -378,7 +387,7 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
       </div>
       {/* The zoom control in the top-right corner, opposite the style panel (R82), and the paper
           picker in its own tile directly below it (R161). */}
-      <div className="absolute right-2 top-16 flex flex-col items-end gap-2">
+      <div className="absolute right-2 top-[calc(var(--editor-top,0px)+4rem)] flex flex-col items-end gap-2">
         <ZoomControl zoom={view.zoom} onZoom={zoomTo} onFit={fit} />
         <PaperPicker papers={papers} current={paper} onPick={pickPaper} />
       </div>
