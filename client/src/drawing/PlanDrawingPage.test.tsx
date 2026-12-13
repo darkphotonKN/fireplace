@@ -107,7 +107,7 @@ beforeEach(() => {
     .mockImplementation(async (_plan: string, _item: string, { description }: { description: string }) => ({ id: 'item-1', description }))
   api.listPlans.mockReset().mockResolvedValue([{ id: 'plan-1', name: 'Ship the thing' }])
   api.makeThumbnail.mockReset().mockResolvedValue({ base64: 'UklGRg==', type: 'image/webp', bytes: 6 })
-  // The plan's items: the drawing sits beside the milestone before it (R74, G25).
+  // The plan's items: the page never reads them for its chrome (R74).
   api.listChecklists.mockReset().mockResolvedValue([
     { id: 'm-1', description: 'Goroutines', type: 'task', scope: 'longterm' },
     { id: 'item-1', description: 'Flow sketch', type: 'drawing', scope: 'longterm' },
@@ -360,45 +360,32 @@ describe('PlanDrawingPage — the title (R53)', () => {
   })
 })
 
-describe('PlanDrawingPage — its place in the plan and its clip (R74)', () => {
-  it('should say what it is beside, the neighbour linking to the plan at this drawing', async () => {
-    await open()
-
-    expect(screen.getByText(/in the margin beside/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Goroutines' }).getAttribute('href')).toBe('/plan/plan-1#drawing-item-1')
-    expect(api.listChecklists).toHaveBeenCalledWith('plan-1', 'longterm')
-    expect(screen.queryByText(/Clipped from your board/)).toBeNull()
-  })
-
-  it("should say a lead-row drawing is at the top of the margin", async () => {
-    api.listChecklists.mockResolvedValue([{ id: 'item-1', description: 'Flow sketch', type: 'drawing', scope: 'longterm' }])
-    await open()
-
-    expect(screen.getByRole('link', { name: 'at the top of the margin' }).getAttribute('href')).toBe(
-      '/plan/plan-1#drawing-item-1'
-    )
-  })
-
-  it("should clip the viewer's own linked copy back to the board, from the link-only read (R75)", async () => {
+describe('PlanDrawingPage — its clip (R74)', () => {
+  it("should say the viewer's own linked copy was clipped from the board, from the link-only read (R75)", async () => {
     api.getBoardLink.mockResolvedValue({ planId: 'plan-1', itemId: 'item-1', copyVersion: 7, boardVersion: 3 })
     await open()
 
-    expect(screen.getByRole('link', { name: /Clipped from your board · Open board/ }).getAttribute('href')).toBe('/board')
+    expect(screen.getByText('Clipped from your board')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Open board/ })).toBeNull()
     expect(api.getBoard).not.toHaveBeenCalled()
   })
 
-  it('should leave the line out while the items read is pending or has failed, and only the clip when the link read fails', async () => {
-    api.listChecklists.mockRejectedValue(problem('SERVICE_UNAVAILABLE', 503))
-    api.getBoardLink.mockResolvedValue({ planId: 'plan-1', itemId: 'item-1', copyVersion: 7, boardVersion: 3 })
+  it('should not say where in the margin it sits, nor read the plan\'s items for it', async () => {
     await open()
+
     expect(screen.queryByText(/in the margin/)).toBeNull()
+    expect(screen.queryByText(/Clipped from your board/)).toBeNull()
+    expect(api.listChecklists).not.toHaveBeenCalled()
+  })
+
+  it('should leave the clip out when the link read fails or names another drawing', async () => {
+    api.getBoardLink.mockRejectedValue(problem('SERVICE_UNAVAILABLE', 503))
+    await open()
     expect(screen.queryByText(/Clipped from your board/)).toBeNull()
     cleanup()
 
-    api.listChecklists.mockResolvedValue([{ id: 'item-1', description: 'Flow sketch', type: 'drawing', scope: 'longterm' }])
-    api.getBoardLink.mockRejectedValue(problem('SERVICE_UNAVAILABLE', 503))
+    api.getBoardLink.mockResolvedValue({ planId: 'plan-1', itemId: 'item-2', copyVersion: 7, boardVersion: 3 })
     await open()
-    expect(screen.getByText(/at the top of the margin/)).toBeTruthy()
     expect(screen.queryByText(/Clipped from your board/)).toBeNull()
   })
 })

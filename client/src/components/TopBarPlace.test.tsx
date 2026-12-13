@@ -58,4 +58,26 @@ describe('TopBarPlace', () => {
     expect(home).not.toHaveAttribute('aria-current');
     expect(dots(home)).toHaveLength(0);
   });
+
+  it('should say where it goes in a hint on hover and focus, named by its label alone and described by the hint', () => {
+    pathname = '/plan/p/d/i';
+    render(<TopBarPlace href="/board" label="Drawing board" icon={Shapes} iconOnly hint="Your own board" />);
+
+    const link = screen.getByRole('link', { name: 'Drawing board' });
+    const hint = screen.getByRole('tooltip', { hidden: true });
+    expect(link).toHaveAccessibleDescription(/Your own board/);
+    expect(link).not.toHaveAttribute('title');
+    expect(hint).toHaveClass('hidden', 'group-hover:block', 'group-focus-visible:block');
+    expect(link).toHaveClass('group');
+  });
+
+  it('should keep the native title and no description without a hint', () => {
+    pathname = '/';
+    render(<TopBarPlace href="/board" label="Drawing board" icon={Shapes} />);
+
+    const link = screen.getByRole('link', { name: 'Drawing board' });
+    expect(link).toHaveAttribute('title', 'Drawing board');
+    expect(link).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull();
+  });
 });

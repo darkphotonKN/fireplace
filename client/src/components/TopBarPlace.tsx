@@ -1,5 +1,6 @@
 'use client';
 
+import { useId } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { LucideIcon } from 'lucide-react';
@@ -19,6 +20,12 @@ interface TopBarPlaceProps {
   wordAloneFromSm?: boolean;
   /** The icon at every width, the word read but never shown: the plan drawing's account island. */
   iconOnly?: boolean;
+  /**
+   * A line that says where the link goes, shown on hover and keyboard focus under the item (in
+   * place of the native title) and read as its description. The plan drawing uses it to tell
+   * the account's board apart from the drawing it is on.
+   */
+  hint?: string;
 }
 
 /**
@@ -30,15 +37,20 @@ interface TopBarPlaceProps {
  * at a 1.5 stroke, plain, in the item's own colour (R27, R36). Marked with
  * `aria-current` when the path is exactly `href`.
  */
-export default function TopBarPlace({ href, label, icon: Icon, wordAloneFromSm, iconOnly }: TopBarPlaceProps) {
+export default function TopBarPlace({ href, label, icon: Icon, wordAloneFromSm, iconOnly, hint }: TopBarPlaceProps) {
   const isCurrent = usePathname() === href;
+  const hintId = useId();
 
   return (
     <Link
       href={href}
       aria-current={isCurrent ? 'page' : undefined}
-      title={label}
+      title={hint ? undefined : label}
+      // The hint sits inside the link, so the name is pinned to the label alone.
+      aria-label={hint ? label : undefined}
+      aria-describedby={hint ? hintId : undefined}
       className={cn(
+        hint && 'group',
         // A 40px tap target below md, the compact desktop height from md (FS-49CQ2 R17).
         'relative flex h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-control px-2 text-sm transition-colors md:h-8',
         iconOnly && 'w-10 px-0 md:w-8 md:min-w-8',
@@ -58,6 +70,16 @@ export default function TopBarPlace({ href, label, icon: Icon, wordAloneFromSm, 
         {isCurrent && !iconOnly && <span aria-hidden className={cn(DOT, 'top-full mt-1.5')} />}
       </span>
       {isCurrent && <span aria-hidden className={cn(DOT, 'bottom-0.5', !iconOnly && 'sm:hidden')} />}
+      {hint && (
+        <span
+          role="tooltip"
+          id={hintId}
+          className="pointer-events-none absolute right-0 top-full z-20 mt-2 hidden w-max max-w-[15rem] rounded-md border border-border bg-popover px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-popover-foreground shadow-tile group-hover:block group-focus-visible:block"
+        >
+          <span className="block font-medium">{label}</span>
+          <span className="block text-muted-foreground">{hint}</span>
+        </span>
+      )}
     </Link>
   );
 }
