@@ -17,6 +17,8 @@ interface TopBarPlaceProps {
   icon: LucideIcon;
   /** From `sm` the word stands alone and the icon goes (Home, R28). */
   wordAloneFromSm?: boolean;
+  /** The icon at every width, the word read but never shown: the plan drawing's account island. */
+  iconOnly?: boolean;
 }
 
 /**
@@ -28,7 +30,7 @@ interface TopBarPlaceProps {
  * at a 1.5 stroke, plain, in the item's own colour (R27, R36). Marked with
  * `aria-current` when the path is exactly `href`.
  */
-export default function TopBarPlace({ href, label, icon: Icon, wordAloneFromSm }: TopBarPlaceProps) {
+export default function TopBarPlace({ href, label, icon: Icon, wordAloneFromSm, iconOnly }: TopBarPlaceProps) {
   const isCurrent = usePathname() === href;
 
   return (
@@ -39,6 +41,7 @@ export default function TopBarPlace({ href, label, icon: Icon, wordAloneFromSm }
       className={cn(
         // A 40px tap target below md, the compact desktop height from md (FS-49CQ2 R17).
         'relative flex h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-control px-2 text-sm transition-colors md:h-8',
+        iconOnly && 'w-10 px-0 md:w-8 md:min-w-8',
         FOCUS_RING,
         isCurrent ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground',
       )}
@@ -46,15 +49,15 @@ export default function TopBarPlace({ href, label, icon: Icon, wordAloneFromSm }
       <Icon
         aria-hidden
         strokeWidth={1.5}
-        className={cn('h-4 w-4 shrink-0', wordAloneFromSm && 'sm:hidden')}
+        className={cn('h-4 w-4 shrink-0', wordAloneFromSm && !iconOnly && 'sm:hidden')}
       />
       {/* The dot sits under the word where the word shows, and under the icon
           where it doesn't. */}
-      <span className="sr-only sm:not-sr-only sm:relative">
+      <span className={iconOnly ? 'sr-only' : 'sr-only sm:not-sr-only sm:relative'}>
         {label}
-        {isCurrent && <span aria-hidden className={cn(DOT, 'top-full mt-1.5')} />}
+        {isCurrent && !iconOnly && <span aria-hidden className={cn(DOT, 'top-full mt-1.5')} />}
       </span>
-      {isCurrent && <span aria-hidden className={cn(DOT, 'bottom-0.5 sm:hidden')} />}
+      {isCurrent && <span aria-hidden className={cn(DOT, 'bottom-0.5', !iconOnly && 'sm:hidden')} />}
     </Link>
   );
 }

@@ -58,6 +58,12 @@ vi.mock('./DrawingEditor', () => ({
     ),
 }))
 
+/** The account's places, stood in for: their own tests are the top bar's. */
+vi.mock('@/components/AccountIsland', () => ({
+  default: ({ className }: { className?: string }) => <div data-testid="account-island" className={className} />,
+}))
+vi.mock('@/components/Logo', () => ({ default: () => null }))
+
 import { PlanDrawingPage } from './PlanDrawingPage'
 
 const box = (id: string): BoxShape => ({ id, type: 'rectangle', x: 0, y: 0, width: 10, height: 10, ...DEFAULT_STYLE })
@@ -138,6 +144,29 @@ describe('PlanDrawingPage — opening (R51, R53)', () => {
 
     expect(screen.getByText('Loading the drawing…')).toBeTruthy()
     expect(screen.getByTestId('paper').dataset.userId).toBe('u1')
+  })
+
+  it('should float Back, the brand, the title and the save status in one island, and the account in another (variant C)', async () => {
+    await open()
+    await draw()
+
+    const back = screen.getByRole('link', { name: 'Back to Ship the thing' })
+    const island = back.closest('[data-island="drawing"]') as HTMLElement
+    expect(island).toBeTruthy()
+    expect(island.textContent).toContain('Ship the thing')
+    expect(island.textContent).toContain('Fireplace')
+    expect(island.contains(screen.getByRole('button', { name: 'Flow sketch' }))).toBe(true)
+    expect(island.contains(screen.getByRole('status'))).toBe(true)
+    expect(screen.getByTestId('account-island')).toBeTruthy()
+  })
+
+  it('should keep both islands while the drawing loads, so Back and the account are there from the start', async () => {
+    api.getPlanDrawing.mockReturnValue(new Promise(() => {}))
+    render(<PlanDrawingPage planId="plan-1" itemId="item-1" />)
+    await settle()
+
+    expect(screen.getByRole('link', { name: 'Back to Ship the thing' }).closest('[data-island="drawing"]')).toBeTruthy()
+    expect(screen.getByTestId('account-island')).toBeTruthy()
   })
 
   it('should say Back to plan when the plan is not in the plans list or the list fails', async () => {
