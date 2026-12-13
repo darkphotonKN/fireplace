@@ -1,6 +1,6 @@
 # FS-KP5R3: Drawing board and drawings in plans
 
-> Status: shipped · SPECIFICATION.md: client `## Drawings` "Personal drawing board", "Save a drawing from the board into a plan", "Drawings among a plan's items"; plan-service `### Nested Items + Notes` "Drawing items and their documents"; api-gateway `## Drawings` "Drawing board stored per account", "Plan drawings and saving the board into a plan" → this FS · Also changes, with no line of its own: insights-service "Plan-context read path over gRPC" (FS-none) gains a type rule (R62) · Related FS: FS-PGG2N (a non-task item type with its own page, the closest precedent), FS-7VZMC (a gateway-local document with a version check: the scratchpad), FS-12ZMF (owner-or-member plan access), FS-FSFEC / FS-043WP (milestones, which drawings never join), FS-S6WVY (the sidebar), FS-0009 (item order), FS-3YT0H (navigation: the board's entry and `/board`'s chrome, D15) · Amended 2026-12-11 by write-a-spec for charter D15: R19, R25, D13's row, one acceptance line, one edge row and Out of Scope · Amended 2026-12-11 by write-a-spec for charter D16 (the owner's pick for D14, variant C "Margin sketches"): Summary, D5/D14 rows and a D16 row, G19, G25–G33, R26, R29, R32, R33, R35, R57, R59, R64–R74, User Stories 35–40, the held acceptance rows, edge rows and Out of Scope. Behaviour D4–D6 is unchanged · Amended 2026-12-11 for charter D17 (references only): D13/D15 rows, R19, R25, R73 and Out of Scope now name FS-3YT0H's board item and its R4/R27; no requirement changes · Amended 2026-12-11 by write-a-spec for charter D18 and D19 (the owner's defaults for the open questions): D18/D19 rows, the in-flight Background bullet, G26, G28, G31, R38, R46 (removed), R69, a new R75 (the link-only read), the matching acceptance and edge rows and the API surface · Amended 2026-12-11 by write-a-spec for charter D21 (R33's own signal): a D21 row, G33, R33, R63, a new R76 (the problem's `copy` member), R64, the save-to-plan acceptance rows, the save-to-plan and clip-note edge rows, and the API surface (createBoardCopy and updateBoardCopy errors, the problem's `copy` member, the new code). Additive · Related ADRs: docs/adr/0022-drawing-documents-are-opaque-and-stored-apart.md (governing), docs/adr/0019-generation-is-explicit-and-bounded.md, docs/adr/0021-client-only-preferences-live-in-the-gateway.md, docs/adr/0015-plan-access-is-a-relation.md, docs/adr/0010-three-databases-one-postgres-instance.md, docs/adr/0009-consolidate-to-gateway-plan-insights.md, docs/adr/0007-user-edits-win.md, docs/adr/0005-request-validation-and-contract-design.md, docs/adr/0004-error-representation-rfc9457.md, docs/adr/0001-grpc-identity-via-metadata-rs256.md
+> Status: shipped · SPECIFICATION.md: client `## Drawings` "Personal drawing board", "Save a drawing from the board into a plan", "Drawings among a plan's items"; plan-service `### Nested Items + Notes` "Drawing items and their documents"; api-gateway `## Drawings` "Drawing board stored per account", "Plan drawings and saving the board into a plan" → this FS · Also changes, with no line of its own: insights-service "Plan-context read path over gRPC" (FS-none) gains a type rule (R62) · Related FS: FS-PGG2N (a non-task item type with its own page, the closest precedent), FS-7VZMC (a gateway-local document with a version check: the scratchpad), FS-12ZMF (owner-or-member plan access), FS-FSFEC / FS-043WP (milestones, which drawings never join), FS-S6WVY (the sidebar), FS-0009 (item order), FS-3YT0H (navigation: the board's entry and `/board`'s chrome, D15) · Amended 2026-12-11 by write-a-spec for charter D15: R19, R25, D13's row, one acceptance line, one edge row and Out of Scope · Amended 2026-12-11 by write-a-spec for charter D16 (the owner's pick for D14, variant C "Margin sketches"): Summary, D5/D14 rows and a D16 row, G19, G25–G33, R26, R29, R32, R33, R35, R57, R59, R64–R74, User Stories 35–40, the held acceptance rows, edge rows and Out of Scope. Behaviour D4–D6 is unchanged · Amended 2026-12-11 for charter D17 (references only): D13/D15 rows, R19, R25, R73 and Out of Scope now name FS-3YT0H's board item and its R4/R27; no requirement changes · Amended 2026-12-11 by write-a-spec for charter D18 and D19 (the owner's defaults for the open questions): D18/D19 rows, the in-flight Background bullet, G26, G28, G31, R38, R46 (removed), R69, a new R75 (the link-only read), the matching acceptance and edge rows and the API surface · Amended 2026-12-11 by write-a-spec for charter D21 (R33's own signal): a D21 row, G33, R33, R63, a new R76 (the problem's `copy` member), R64, the save-to-plan acceptance rows, the save-to-plan and clip-note edge rows, and the API surface (createBoardCopy and updateBoardCopy errors, the problem's `copy` member, the new code). Additive · Amended 2026-12-14 by the owner: R74 and its acceptance line drop the drawing page's margin place and "Open board ↗", keeping "Clipped from your board"; R25 gains the board item's hint on the plan drawing page · Related ADRs: docs/adr/0022-drawing-documents-are-opaque-and-stored-apart.md (governing), docs/adr/0019-generation-is-explicit-and-bounded.md, docs/adr/0021-client-only-preferences-live-in-the-gateway.md, docs/adr/0015-plan-access-is-a-relation.md, docs/adr/0010-three-databases-one-postgres-instance.md, docs/adr/0009-consolidate-to-gateway-plan-insights.md, docs/adr/0007-user-edits-win.md, docs/adr/0005-request-validation-and-contract-design.md, docs/adr/0004-error-representation-rfc9457.md, docs/adr/0001-grpc-identity-via-metadata-rs256.md
 
 ## Summary
 
@@ -247,8 +247,11 @@ default Gn)*). The variant shows one sample plan, so these are the cases it does
   to a plan it starts at once. *(charter default D1)*
 - **R24.** Leaving follows G22. *(gap default G22)*
 - **R25.** The way to `/board` from every page is the board item in the top bar, specified by
-  FS-3YT0H (R4, R27), not a sidebar entry. This FS builds none of it. *(owner pick D15,
-  amended 2026-12-11: was "the sidebar entry waits for the owner's pick", D13)*
+  FS-3YT0H (R4, R27), not a sidebar entry. This FS builds none of it. On the plan drawing page,
+  where the canvas under it is a drawing too, the board item keeps its name and adds a hint on
+  hover and keyboard focus, read as its description: "Your own board: a separate canvas from
+  this plan drawing". *(owner pick D15, amended 2026-12-11: was "the sidebar entry waits for the
+  owner's pick", D13; the hint added 2026-12-14 by the owner)*
 
 ### Save to plan: the linked copy
 
@@ -508,11 +511,11 @@ dialog with its mini-map (R65, R66) and the confirmation (R32). *(owner pick D16
 - **R73.** **The plan's way to the board** is "Board ↗" on the margin header, linking `/board`.
   Where there is no margin header (G26, R72), the top bar's board item (FS-3YT0H) is the way.
   *(owner pick D16)*
-- **R74.** **The drawing page's place and clip.** R53's bar gains, after the title, "in the margin
-  beside ‹neighbour›" (G25), with the neighbour linking to the plan at this drawing (G32). When the
-  drawing is the viewer's own linked copy (G31), it also shows "Clipped from your board · Open
-  board ↗", linking `/board`. The neighbour comes from the plan's items (the existing items
-  list). While that read is pending or has failed, the line is left out. *(owner pick D16)*
+- **R74.** **The drawing page's clip.** When the drawing is the viewer's own linked copy (G31),
+  R53's bar shows "Clipped from your board" under the title, as plain words. It doesn't say
+  where in the margin the drawing sits and doesn't link the board: the top bar's board item
+  (FS-3YT0H) is the way there. The page doesn't read the plan's items for its chrome. *(owner
+  pick D16, amended 2026-12-14 by the owner: the margin place and "Open board ↗" dropped)*
 
 ### Drawings and AI (insights-service)
 
@@ -760,9 +763,9 @@ dialog with its mini-map (R65, R66) and the confirmation (R32). *(owner pick D16
       (G31). A failed link read shows no clip and no error.
 - [ ] *(charter default D19)* The plan page and the plan drawing page read the viewer's link from
       `GET /api/board/link` and never call `GET /api/board` (R75).
-- [ ] *(owner pick D16)* The drawing page's bar shows "in the margin beside ‹neighbour›" and, for
-      the viewer's linked copy, "Clipped from your board · Open board ↗" (R74). The margin header
-      links `/board` (R73).
+- [ ] *(owner pick D16)* The drawing page's bar shows "Clipped from your board" for the viewer's
+      linked copy, with no margin place and no board link (R74). The margin header links
+      `/board` (R73).
 - [ ] *(owner pick D16)* `/plan/<planId>#drawing-<itemId>` opens the page holding that drawing,
       scrolled to it and briefly highlighted (G32).
 

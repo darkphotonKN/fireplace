@@ -3,12 +3,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ArrowUpRight } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { errorCode } from '@/api/client'
 import { getPlanDrawing, savePlanDrawing, type PlanDrawing } from '@/api/drawings'
-import { getChecklist, listChecklists, updateChecklistItem } from '@/api/checklists'
-import { drawingSpotHref, neighbourOf, type Neighbour } from '@/lib/margin'
-import { itemName } from '@/lib/noteText'
+import { getChecklist, updateChecklistItem } from '@/api/checklists'
 import { clippedItemIn, useBoardLink } from '@/lib/useBoardLink'
 import { listPlans } from '@/api/plans'
 import { useAuth } from '@/context/AuthContext'
@@ -55,7 +53,7 @@ const textButton = cn(
   FOCUS_RING,
 )
 const backLink = cn(
-  'flex shrink-0 items-center sm:max-w-[9rem] gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+  'flex shrink-0 items-center gap-1.5 sm:max-w-[16rem] rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
   FOCUS_RING,
 )
 
@@ -136,7 +134,7 @@ export function PlanDrawingPage({ planId, itemId }: { planId: string; itemId: st
     <PageFrame
       back={back}
       title={load.phase === 'unreadable' && <Title planId={planId} itemId={itemId} initial={load.title} />}
-      line={load.phase === 'unreadable' && <Place planId={planId} itemId={itemId} />}
+      line={load.phase === 'unreadable' && <Clip planId={planId} itemId={itemId} />}
     >
       {/* The paper, inert, under the line: the editor never opens over an unread drawing. */}
       <div inert className="absolute inset-0">
@@ -172,7 +170,7 @@ type Back = { href: string; label: string; name: string }
 
 /**
  * The page (variant C): the canvas fills all of it, with no top bar. G15's chrome floats in a solid
- * island at the top left (Back to the plan, the brand, the title over its save status and place),
+ * island at the top left (Back to the plan, the brand, the title over its save status and clip),
  * the account's places in another at the top right, and the editor's tools between them. Below
  * `xl` there's no room between, so `--editor-top` drops the tools, style panel and zoom below the
  * islands. Only the islands take presses: the canvas between them stays the canvas.
@@ -307,7 +305,7 @@ function DrawingSession({
               )}
             </span>
           )}
-          <Place planId={planId} itemId={itemId} />
+          <Clip planId={planId} itemId={itemId} />
         </>
       }
     >
@@ -438,60 +436,11 @@ function Title({ planId, itemId, initial }: { planId: string; itemId: string; in
 }
 
 /**
- * Where the drawing sits in its plan, read from the plan's items (G25): null while the read is
- * pending, when it fails, or when the drawing isn't among the plan's live drawings.
+ * The clip (R74): "Clipped from your board" when this drawing is the viewer's own linked copy,
+ * from the link-only read, never the whole board (R75). Nothing while that read is pending or
+ * when it fails. Plain words: the board is one press away on the account island.
  */
-function useNeighbour(planId: string, itemId: string): Neighbour | null {
-  const [neighbour, setNeighbour] = useState<Neighbour | null>(null)
-  useEffect(() => {
-    let cancelled = false
-    setNeighbour(null)
-    listChecklists(planId, 'longterm').then(
-      (items) => {
-        if (!cancelled) setNeighbour(neighbourOf(items, itemId) ?? null)
-      },
-      () => {},
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [planId, itemId])
-  return neighbour
-}
-
-/**
- * The drawing's place and clip (R74): "in the margin beside ‹neighbour›", the neighbour a way to
- * the plan at this drawing (G32), and for the viewer's own linked copy "Clipped from your board ·
- * Open board ↗". The link comes from the link-only read, never the whole board (R75). No line
- * while the items read is pending or has failed; a failed link read drops only the clip.
- */
-function Place({ planId, itemId }: { planId: string; itemId: string }) {
-  const neighbour = useNeighbour(planId, itemId)
+function Clip({ planId, itemId }: { planId: string; itemId: string }) {
   const clipped = clippedItemIn(useBoardLink(), planId) === itemId
-  if (!neighbour) return null
-  const spot = cn('rounded-sm text-foreground/80 underline-offset-2 hover:text-primary hover:underline', FOCUS_RING)
-  return (
-    <span className="flex min-w-0 shrink-[4] items-center gap-1.5 text-xs text-muted-foreground">
-      <span className="min-w-0 truncate">
-        {neighbour.kind === 'lead' ? (
-          <Link href={drawingSpotHref(planId, itemId)} className={spot}>
-            at the top of the margin
-          </Link>
-        ) : (
-          <>
-            in the margin beside{' '}
-            <Link href={drawingSpotHref(planId, itemId)} className={spot}>
-              {itemName(neighbour.item)}
-            </Link>
-          </>
-        )}
-      </span>
-      {clipped && (
-        <Link href="/board" className={cn('shrink-0', spot)}>
-          Clipped from your board · Open board
-          <ArrowUpRight aria-hidden className="ml-0.5 inline h-3.5 w-3.5 align-text-bottom" />
-        </Link>
-      )}
-    </span>
-  )
+  return clipped ? <span className="shrink-0">Clipped from your board</span> : null
 }
