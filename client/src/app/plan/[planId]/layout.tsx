@@ -220,19 +220,21 @@ function PlanBlocks({ children }: { children: ReactNode }) {
             the "i"'s note and the cog's panel, which open downward, are painted
             under the Day plan whatever their own z-index. Keep it above the
             Day plan card's z-[5]. */}
-        <div className="group/title relative z-10 flex items-start gap-4 rounded-2xl bg-card p-5 shadow-tile backdrop-blur-sm dark:bg-gray-900/10 dark:shadow-lg md:px-7 md:py-6">
+        <div className="group/title relative z-10 flex items-start gap-4 rounded-tile bg-card p-5 shadow-tile backdrop-blur-sm md:px-7 md:py-6">
           {/* Title and focus share a wrapping row: the focus sits beside the
               title while it has room for a readable line, and drops below it
               otherwise. It wraps on the card's own width, not the viewport's,
-              so the plans panel being open or shut doesn't squeeze it. */}
+              so the plans panel being open or shut doesn't squeeze it. The
+              title keeps the foreground colour; the card's coral is the FOCUS
+              label alone, the same small-caps label as the Day plan's NOW. */}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3">
-            <h1 className="min-w-0 max-w-full text-3xl font-bold break-words">
+            <h1 className="min-w-0 max-w-full text-3xl font-bold text-foreground break-words">
               {isLoading ? "Loading..." : plan?.name || "Plan Details"}
             </h1>
 
             {plan?.focus && (
               <div className="min-w-[14rem] flex-1 border-l border-border pl-3 md:pl-6">
-                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">
                   Focus
                 </p>
                 <p className="text-sm break-words">{plan.focus}</p>

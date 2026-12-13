@@ -55,7 +55,7 @@ export default function EditBar({
   }, [hidden]);
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-card p-4 shadow-tile dark:bg-gray-900/10 dark:shadow-lg">
+    <div className="flex flex-wrap items-center gap-3 rounded-tile bg-card p-4 shadow-tile">
       <p className="text-base font-semibold">Customize layout</p>
       <p role="status" className={`text-sm ${failed ? 'text-destructive' : 'text-muted-foreground'}`}>
         {SAVE_MESSAGES[state]}

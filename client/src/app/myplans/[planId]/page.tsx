@@ -14,18 +14,20 @@ const FIELD =
   "w-full rounded-md border border-input bg-background px-4 py-2 text-base placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
 
 /**
- * A plan's details, reached from its card on My Plans: the focus and the
- * description, which the plan page's title card no longer carries in full
+ * A plan's details, reached from its card on My Plans: the name, the focus
+ * and the description, which the plan page's title card no longer carries in full
  * (the description not at all). Editing is the owner's alone, as the gateway
  * answers a member's PATCH with 403; a member sees the same fields, read-only.
  *
  * Only changed fields are sent, so a save never rewrites one the user didn't
- * touch. The focus can't be emptied: it's what FireIntelligence plans around.
+ * touch. Neither the name nor the focus can be emptied: a plan needs a name
+ * to be found by, and the focus is what FireIntelligence plans around.
  */
 export default function PlanDetailsPage() {
   const { planId } = useParams<{ planId: string }>();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [load, setLoad] = useState<LoadState>("loading");
+  const [name, setName] = useState("");
   const [focus, setFocus] = useState("");
   const [description, setDescription] = useState("");
   const [save, setSave] = useState<SaveState>("idle");
@@ -37,6 +39,7 @@ export default function PlanDetailsPage() {
       .then((loaded) => {
         if (cancelled) return;
         setPlan(loaded);
+        setName(loaded.name);
         setFocus(loaded.focus ?? "");
         setDescription(loaded.description ?? "");
         setLoad("ready");
@@ -72,10 +75,13 @@ export default function PlanDetailsPage() {
 
   const isOwner = plan.relation === "owner";
   const changes: UpdatePlanRequest = {};
+  if (name.trim() !== plan.name) changes.name = name.trim();
   if (focus.trim() !== (plan.focus ?? "")) changes.focus = focus.trim();
   if (description.trim() !== (plan.description ?? "")) changes.description = description.trim();
   const dirty = Object.keys(changes).length > 0;
+  const nameEmpty = name.trim() === "";
   const focusEmpty = focus.trim() === "";
+  const blocked = !dirty || nameEmpty || focusEmpty || save === "saving";
 
   const edit = (set: (v: string) => void) => (v: string) => {
     set(v);
@@ -84,11 +90,12 @@ export default function PlanDetailsPage() {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!dirty || focusEmpty || save === "saving") return;
+    if (blocked) return;
     setSave("saving");
     try {
       const updated = await updatePlan(planId, changes);
       setPlan(updated);
+      setName(updated.name);
       setFocus(updated.focus ?? "");
       setDescription(updated.description ?? "");
       setSave("saved");
@@ -100,12 +107,38 @@ export default function PlanDetailsPage() {
 
   return (
     <Shell>
+      {/* The page's one touch of coral is the eyebrow, as on the plan page's
+          FOCUS label; the name itself stays in the foreground colour. */}
       <div>
-        <h1 className="text-3xl font-bold break-words">{plan.name}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Plan details</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">
+          Plan details
+        </p>
+        <h1 className="mt-1 text-3xl font-bold text-foreground break-words">{plan.name}</h1>
       </div>
 
       <form onSubmit={onSubmit} className="space-y-6">
+        <div className="space-y-2">
+          <label htmlFor="plan-name" className="block text-base font-medium">
+            Name
+          </label>
+          <input
+            id="plan-name"
+            type="text"
+            value={name}
+            onChange={(e) => edit(setName)(e.target.value)}
+            disabled={!isOwner}
+            required
+            aria-describedby={isOwner && nameEmpty ? "plan-name-help" : undefined}
+            aria-invalid={isOwner && nameEmpty}
+            className={FIELD}
+          />
+          {isOwner && nameEmpty && (
+            <p id="plan-name-help" className="text-sm text-muted-foreground">
+              A plan needs a name.
+            </p>
+          )}
+        </div>
+
         <div className="space-y-2">
           <label htmlFor="plan-focus" className="block text-base font-medium">
             Focus
@@ -156,7 +189,7 @@ export default function PlanDetailsPage() {
           {isOwner ? (
             <button
               type="submit"
-              disabled={!dirty || focusEmpty || save === "saving"}
+              disabled={blocked}
               className="rounded-full bg-action px-5 py-2 text-base font-medium text-action-foreground transition-colors hover:bg-action/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-40"
             >
               {save === "saving" ? "Saving…" : "Save"}
@@ -193,7 +226,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         >
           ← My plans
         </Link>
-        <div className="space-y-6 rounded-2xl bg-card p-6 shadow-tile dark:shadow-lg">
+        <div className="space-y-6 rounded-tile bg-card p-6 shadow-tile">
           {children}
         </div>
       </div>

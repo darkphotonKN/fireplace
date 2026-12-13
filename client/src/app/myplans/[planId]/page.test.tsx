@@ -4,8 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { ApiError } from '@/api/client';
 
 /**
- * A plan's details page: the owner edits its focus and description, a member
- * reads them. Only changed fields are sent, and the focus can't be emptied.
+ * A plan's details page: the owner edits its name, focus and description, a
+ * member reads them. Only changed fields are sent, and neither the name nor
+ * the focus can be emptied.
  */
 
 const getPlan = vi.fn();
@@ -35,10 +36,11 @@ describe('Plan details', () => {
     );
   });
 
-  it("should show the plan's focus and description", async () => {
+  it("should show the plan's name, focus and description", async () => {
     render(<PlanDetailsPage />);
 
     expect(await screen.findByRole('heading', { name: 'Interview Roundoff' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('Interview Roundoff');
     expect(screen.getByLabelText('Focus')).toHaveValue('Get interview-ready');
     expect(screen.getByLabelText('Description')).toHaveValue('Go and systems prep');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -55,6 +57,32 @@ describe('Plan details', () => {
 
     expect(updatePlan).toHaveBeenCalledWith('plan-1', { focus: 'Land a senior Go role' });
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('should rename the plan and show the new name in the heading once saved', async () => {
+    const user = userEvent.setup();
+    render(<PlanDetailsPage />);
+    const name = await screen.findByLabelText('Name');
+
+    await user.clear(name);
+    await user.type(name, ' Go Interview Prep ');
+    expect(screen.getByRole('heading', { name: 'Interview Roundoff' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(updatePlan).toHaveBeenCalledWith('plan-1', { name: 'Go Interview Prep' });
+    expect(await screen.findByRole('heading', { name: 'Go Interview Prep' })).toBeInTheDocument();
+  });
+
+  it('should not save an empty name', async () => {
+    const user = userEvent.setup();
+    render(<PlanDetailsPage />);
+    const name = await screen.findByLabelText('Name');
+
+    await user.clear(name);
+
+    expect(screen.getByText('A plan needs a name.')).toBeInTheDocument();
+    expect(name).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
@@ -86,7 +114,8 @@ describe('Plan details', () => {
     getPlan.mockResolvedValue({ ...owned, relation: 'member' });
     render(<PlanDetailsPage />);
 
-    expect(await screen.findByLabelText('Focus')).toBeDisabled();
+    expect(await screen.findByLabelText('Name')).toBeDisabled();
+    expect(screen.getByLabelText('Focus')).toBeDisabled();
     expect(screen.getByLabelText('Description')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.getByText("Only the plan's owner can change these.")).toBeInTheDocument();
