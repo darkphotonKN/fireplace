@@ -737,3 +737,48 @@ The owner dropped the ™ mark: the UI shows the AI's name as plain **FireIntell
 word and still rendered by the one shared component. **What this supersedes.** The ™ clauses of
 D1, A5, R23, R26, R27 and the matching acceptance line; FS-BQ6GA's and FS-XCTMG's quoted copy
 ("Ordered by FireIntelligence™", the MY DAY mock's raised ™) reads without the mark too.
+
+## Change: Nothing to plan from
+Status: shipped
+Date: 2026-12-14
+
+On a plan with no items, the card still offered Cook up my day and Build it myself. Neither could
+do anything: Plan my day finds no candidate, makes no model call, spends no refresh and stores an
+empty planned plan (FS-02JBZ's `hasCandidates`), so the press led to "Start a milestone in your
+plan…" under a plan switch and a Plan again bar; Build it myself opened an empty picker. The card
+now says what it needs instead. Client only.
+
+**What this supersedes.** R25 and the Edge States row "Fresh day, nothing planned" hold only while
+the plan has a task. FS-02JBZ's "Start a milestone in your plan…" line no longer shows on a plan
+with no task (it still reads "Nothing to plan for today." when there are tasks and nothing was
+drawn). Everything else stands.
+
+### Requirements
+
+- **R49.** **Nothing to plan from:** the plan has no task item, open or done (archived items,
+  notes and drawings don't count), and My day has no entry on screen. The card's body is one quiet
+  line, "FireIntelligence plans your day from your milestones and their steps. Add one and it can
+  start.", with the name through the shared component (R23). There is no Cook up my day, no Build
+  it myself, no hours ask and no picker. This holds whatever the stored plans say, so a stored
+  empty FireIntelligence plan shows the same line, with no plan switch and no Plan again. The cog
+  and Hide stay.
+- **R50.** A plan whose tasks are all done is not R49: Cook up my day stays, because a learning
+  plan's finished topics can have revisions due, which only the server sees. **(spec default)**
+- **R51.** The line gives way as soon as a task exists: adding the first milestone from the Items
+  card shows R25's card without a reload. The Items card announces a new task through the page's
+  "plan items changed" signal, and the Day plan card reads the items again on it.
+
+### Acceptance Criteria
+
+- [x] A plan with no task shows R49's line, and no Cook up my day, Build it myself or hours ask.
+- [x] A plan with only notes or archived tasks shows the same line.
+- [x] A stored empty planned plan on such a plan shows the line, with no Plan again and no plan
+  switch.
+- [x] A plan whose tasks are all done still offers Cook up my day.
+- [x] Adding the first milestone from the Items card brings back Cook up my day at once.
+
+### Out of Scope
+
+- Any insights-service change: Plan my day still stores an empty plan if called on such a plan.
+- Reading a deleted task's leftover My day entries; they are hidden as before (§Change: My day
+  keeps its own state).

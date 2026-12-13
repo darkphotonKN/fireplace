@@ -20,6 +20,7 @@ import { FocusStyleSettings } from '@/components/FocusStyleSettings';
 import { DayProgress, EntryRow, GROUP_CARD } from '@/components/DayPlanRows';
 import DayPlanPicker from '@/components/DayPlanPicker';
 import { FireIntelligence } from '@/components/FireIntelligence';
+import { InfoTooltip } from '@/components/InfoTooltip';
 import FocusView from '@/components/FocusView';
 import MyDay from '@/components/MyDay';
 import OrderMyDay, { AllowanceLine } from '@/components/OrderMyDay';
@@ -68,6 +69,11 @@ import { usePlanSwitch } from '@/components/usePlanSwitch';
  * left under Cook up my day, Plan again and Order my day; at zero those are
  * disabled with the sign-up line, and the stored plan, Build it myself,
  * ticks, skips and settings carry on. A role with none sees nothing new.
+ *
+ * A plan with no task at all, open or done, has nothing to plan from
+ * (FS-QVWTD §Change: Nothing to plan from): the body is one quiet line, in
+ * place of Cook up my day and Build it myself or of a stored empty plan, and
+ * the plan switch is gone. The cog and Hide stay.
  */
 
 /** The key Today's moves used, so a hidden section stays hidden (R72). */
@@ -165,6 +171,10 @@ export default function DayPlanSection({ planId }: { planId: string }) {
       ? plans.myDayEntries.length > 0
       : view === 'fireIntelligence' && isPlanned && drawn.length > 0;
   const inFocus = hasEntries && focusMode.mode === 'focus';
+  // Nothing to plan from (§Change: Nothing to plan from): no task, and no My
+  // day entry still on screen. Waits for a read, as the items come with it.
+  const nothingToPlan =
+    loaded && !plans.hasTasks && plans.myDayEntries.length === 0;
 
   // Cook up my day (FS-QVWTD R27): Plan my day, after the hours ask on a plan
   // never asked (S4).
@@ -260,7 +270,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
             toggle that is always there never moves when it comes and goes. */}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {/* Once either plan exists (FS-QVWTD R26). */}
-          {extras && view && (isPlanned || hasMyDay) && (
+          {extras && view && (isPlanned || hasMyDay) && !nothingToPlan && (
             <PillSwitch
               label="Plan"
               options={PLAN_OPTIONS}
@@ -344,6 +354,8 @@ export default function DayPlanSection({ planId }: { planId: string }) {
                 Try again
               </button>
             </p>
+          ) : nothingToPlan ? (
+            <NothingToPlan />
           ) : view === null ? (
             // Neither plan yet (FS-QVWTD R25).
             notPlanned(dayPlan, build)
@@ -467,59 +479,45 @@ const MODE_OPTIONS = [
 ] as const;
 
 /**
- * The "i" tooltip (R63, D11): "your daily progression". Same markup as the
- * plan-focus tooltip in the plan layout. It opens downward over the section,
- * so the layout lifts this card above the middle card (see its comment).
- * Centred under the icon so its 16rem fits a 375px screen (FS-49CQ2 R22).
+ * The "i" tooltip (R63, D11): "your daily progression". The shared dark note
+ * (`InfoTooltip`). It opens downward over the section, so the layout lifts
+ * this card above the middle card (see its comment). Centred under the icon
+ * so its 16rem fits a 375px screen (FS-49CQ2 R22).
  */
 function DayPlanInfo({ settings }: { settings?: DayPlanSettings }) {
   return (
-    <div className="relative group">
-      <button
-        type="button"
-        className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
-        aria-label="Information about the day plan"
-        aria-describedby="day-plan-info"
-      >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 20 20"
-          fill="currentColor"
-          className="w-4 h-4"
-        >
-          <path
-            fillRule="evenodd"
-            d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a.75.75 0 000 1.5h.253a.25.25 0 01.244.304l-.459 2.066A1.75 1.75 0 0010.747 15H11a.75.75 0 000-1.5h-.253a.25.25 0 01-.244-.304l.459-2.066A1.75 1.75 0 009.253 9H9z"
-            clipRule="evenodd"
-          />
-        </svg>
-      </button>
-      <div
-        id="day-plan-info"
-        role="tooltip"
-        className="absolute left-1/2 -translate-x-1/2 top-full mt-2 w-64 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-50"
-      >
-        <div className="bg-gray-900 border border-gray-700 rounded-lg p-3 shadow-xl">
-          <p className="text-xs text-white mb-1">Your daily progression</p>
-          <p className="text-xs text-gray-400">
-            Plan your day, then tick what you did today. What&apos;s left, and
-            anything due for revision, comes back on its own.
-          </p>
-          {/* What the day is sized for, so the cog is remembered (R114). Read
-              from state, so a save shows here at once. The same quiet text as
-              the line above: this box is shared markup with the plan-focus
-              tooltip, and keeps its colours. */}
-          {settings && (
-            <p className="mt-2 text-xs text-gray-400">
-              {settings.dailyMinutes
-                ? `Sized for ${hoursInWords(settings.dailyMinutes)} a day. Change it with the cog.`
-                : 'Sized for a typical day. Set your hours with the cog.'}
-            </p>
-          )}
-        </div>
-        <div className="absolute left-1/2 -translate-x-1/2 -top-1 w-2 h-2 bg-gray-900 border-l border-t border-gray-700 transform rotate-45"></div>
-      </div>
-    </div>
+    <InfoTooltip
+      label="Information about the day plan"
+      title="Your daily progression"
+    >
+      <p>
+        Plan your day, then tick what you did today. What&apos;s left, and
+        anything due for revision, comes back on its own.
+      </p>
+      {/* What the day is sized for, so the cog is remembered (R114). Read
+          from state, so a save shows here at once. */}
+      {settings && (
+        <p className="mt-2">
+          {settings.dailyMinutes
+            ? `Sized for ${hoursInWords(settings.dailyMinutes)} a day. Change it with the cog.`
+            : 'Sized for a typical day. Set your hours with the cog.'}
+        </p>
+      )}
+    </InfoTooltip>
+  );
+}
+
+/**
+ * A plan with nothing to plan from (FS-QVWTD §Change: Nothing to plan from):
+ * no task items at all, so Plan my day would store an empty plan and Build it
+ * myself would open an empty picker. One quiet line says what to add instead.
+ */
+function NothingToPlan() {
+  return (
+    <p className={cn(QUIET_CARD, 'text-sm text-foreground/50')}>
+      <FireIntelligence /> plans your day from your milestones and their steps.
+      Add one and it can start.
+    </p>
   );
 }
 

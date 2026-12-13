@@ -30,7 +30,7 @@ import {
   type DayPlanEntry,
   type DayPlanSettings,
 } from '@/api/insights';
-import { readMilestones } from '@/lib/milestones';
+import { isTask, readMilestones } from '@/lib/milestones';
 import {
   adoptOrdered,
   mergeAddedEntries,
@@ -45,7 +45,10 @@ import {
   type ResetDay,
   type ResolvedEntry,
 } from '@/lib/dayPlan';
-import { announcePlanItemsChanged } from '@/lib/planItemsChanged';
+import {
+  announcePlanItemsChanged,
+  onPlanItemsChanged,
+} from '@/lib/planItemsChanged';
 import { dayTally, tickedKeys } from '@/lib/dayTally';
 import {
   saveHours,
@@ -688,6 +691,44 @@ export function useDayPlans(
     () => readMilestones(items).total > 0,
     [items]
   );
+  // Anything to plan from at all (FS-QVWTD §Change: Nothing to plan from): a
+  // task, open or done. With none, Plan my day stores an empty plan and the
+  // picker is empty. Done ones count: a learning plan's finished topics can
+  // still have revisions due, which only the server sees.
+  const hasTasks = useMemo(
+    () => items.some((i) => isTask(i) && !i.archived),
+    [items]
+  );
+
+  // The middle card added a task: read the items again, quietly, so "nothing
+  // to plan from" gives way at once. Under the same guards as any read: a
+  // newer read or a new day drops it. The section's own announcements are
+  // skipped (the dispatch is synchronous); it already holds what it wrote.
+  const announcingRef = useRef(false);
+  const announce = () => {
+    announcingRef.current = true;
+    try {
+      announcePlanItemsChanged(planId);
+    } finally {
+      announcingRef.current = false;
+    }
+  };
+  useEffect(
+    () =>
+      onPlanItemsChanged(planId, () => {
+        if (announcingRef.current) return;
+        const read = readRef.current;
+        const day = dayRef.current;
+        fetchChecklist(planId, 'longterm')
+          .then((nextItems) => {
+            if (read === readRef.current && day === dayRef.current) {
+              setItems(nextItems);
+            }
+          })
+          .catch((err) => console.error('Failed to re-read the items:', err));
+      }),
+    [planId]
+  );
   // Items already in My day: the picker shows them as Added (R35).
   const myDayItemIds = useMemo(
     () =>
@@ -733,7 +774,7 @@ export function useDayPlans(
       });
       setItems((prev) => [...prev, created]);
       setAdded((prev) => new Map(prev).set(entry.id, created.id));
-      announcePlanItemsChanged(planId);
+      announce();
       return created.id;
     } catch (err) {
       console.error('Failed to add day plan step:', err);
@@ -1154,7 +1195,7 @@ export function useDayPlans(
     try {
       const updated = await updateChecklistItem(itemId, { done: true }, planId);
       setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
-      announcePlanItemsChanged(planId);
+      announce();
     } catch (err) {
       setDone(false);
       console.error('Failed to mark the item done:', err);
@@ -1338,6 +1379,8 @@ export function useDayPlans(
     /** FireIntelligence's groups, resolved, without dismissed entries. */
     groups,
     hasMilestones,
+    /** The plan has a task, open or done: something to plan from. */
+    hasTasks,
     myDayEntries,
     myDayItemIds,
     planning,

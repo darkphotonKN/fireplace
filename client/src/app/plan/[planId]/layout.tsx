@@ -217,7 +217,7 @@ function PlanBlocks({ children }: { children: ReactNode }) {
             plan's details page, not here. `relative z-10` lifts this card's
             stacking context (backdrop-blur creates one) above the later-in-DOM
             Day plan card, which is its own stacking context too; without it
-            the panels that open downward from the "i" and the cog are painted
+            the "i"'s note and the cog's panel, which open downward, are painted
             under the Day plan whatever their own z-index. Keep it above the
             Day plan card's z-[5]. */}
         <div className="group/title relative z-10 flex items-start gap-4 rounded-2xl bg-card p-5 shadow-tile backdrop-blur-sm dark:bg-gray-900/10 dark:shadow-lg md:px-7 md:py-6">

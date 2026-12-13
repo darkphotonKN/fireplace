@@ -179,6 +179,10 @@ beforeEach(() => {
 
 describe('PlanLayout', () => {
   it('should never plan the day on load (R63, D7)', async () => {
+    // A plan with a task: one with none has nothing to plan from, and no Cook up.
+    fetchChecklist.mockResolvedValue([
+      { id: 'M1', description: 'A milestone', done: false, archived: false, scope: 'longterm', type: 'task', planId: 'plan-1' },
+    ]);
     render(
       <PlanLayout>
         <div data-testid="slot" />
@@ -452,20 +456,32 @@ describe('PlanLayout title card', () => {
     expect(screen.queryByText('Focus')).toBeNull();
   });
 
-  it('should open what FireIntelligence looks at from the "i", and close it on Escape', async () => {
-    const user = userEvent.setup();
+  it('should say what FireIntelligence looks at in the "i"\'s tooltip, described by it', async () => {
     render(<PlanLayout><div /></PlanLayout>);
     await screen.findByRole('heading', { level: 1, name: 'Ship the thing' });
 
     const info = screen.getByRole('button', { name: 'What FireIntelligence looks at' });
-    await user.click(info);
-    const panel = screen.getByRole('dialog', { name: /What FireIntelligence/ });
-    expect(panel).toHaveTextContent('Your focus');
-    expect(panel).toHaveTextContent("name, description, drawings and other plans stay out of it");
-
-    await user.keyboard('{Escape}');
+    // The Day plan card has its own "i": find this one's by what it describes.
+    const tip = document.getElementById(info.getAttribute('aria-describedby')!)!;
+    expect(tip).toHaveAttribute('role', 'tooltip');
+    expect(tip).toHaveTextContent('What FireIntelligence looks at');
+    expect(tip).toHaveTextContent('Your focus, and what kind of plan this is');
+    expect(tip).toHaveTextContent('Only when you ask');
+    expect(tip).toHaveTextContent("The plan's name, description and drawings, and your other plans, stay out of it.");
+    // A hover note now, not a click dialog.
     expect(screen.queryByRole('dialog', { name: /What FireIntelligence/ })).toBeNull();
-    expect(info).toHaveFocus();
+  });
+
+  it('should show the "i" as the cog is: on the title card\'s hover, on focus, and always without hover', async () => {
+    render(<PlanLayout><div /></PlanLayout>);
+    await screen.findByRole('heading', { level: 1, name: 'Ship the thing' });
+
+    const wrapper = screen.getByRole('button', { name: 'What FireIntelligence looks at' }).parentElement!;
+    expect(wrapper.className).toContain('opacity-0');
+    expect(wrapper.className).toContain('group-hover/title:opacity-100');
+    expect(wrapper.className).toContain('focus-within:opacity-100');
+    expect(wrapper.className).toContain('[@media(hover:none)]:opacity-100');
+    expect(wrapper.closest('.group\\/title')).not.toBeNull();
   });
 });
 

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import { cn } from '@/lib/utils';
+import { InfoTooltip } from '@/components/InfoTooltip';
 
 /**
  * The item area's width, in px, at which the margin reading starts (FS-KP5R3 R67, G26). Under
@@ -70,6 +71,24 @@ function MarginCell({ tiles, dropId }: { tiles: ReactNode[]; dropId?: string }) 
 }
 
 /**
+ * The margin's "i", beside its header: what the column is for. The shared dark note
+ * (`InfoTooltip`), shown while the header or any row's margin is hovered, or the "i" has focus,
+ * and always on a device with no hover. `group-has` reads the hover off the margin cells, which
+ * are a column only to the eye: each sits in its own row.
+ */
+function MarginInfo() {
+  return (
+    <InfoTooltip
+      label="What the margin is for"
+      title="Drawings that go with each row sit beside it here."
+      className="ml-1.5 self-center opacity-0 transition-opacity focus-within:opacity-100 group-has-[[data-margin-cell]:hover]/margin:opacity-100 group-has-[[data-margin-head]:hover]/margin:opacity-100 [@media(hover:none)]:opacity-100"
+    >
+      <p>Drop a drawing into a row&apos;s margin to link it. Open Board to draw one.</p>
+    </InfoTooltip>
+  );
+}
+
+/**
  * The margin reading (FS-KP5R3 R67, R73): the plan as a notebook page. Each row is a card in the
  * wide plan column and, beside it in a narrow margin behind a dashed rule, the drawings that
  * follow it; a short dashed tether joins a row to its margin. A header names both columns and
@@ -77,11 +96,12 @@ function MarginCell({ tiles, dropId }: { tiles: ReactNode[]; dropId?: string }) 
  */
 export function PlanMargin({ rows }: { rows: MarginRowView[] }) {
   return (
-    <div data-plan-margin>
+    <div data-plan-margin className="group/margin">
       <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_230px] gap-[18px] text-xs uppercase tracking-[0.06em] text-muted-foreground">
         <span>Plan</span>
-        <span className="flex items-baseline">
+        <span data-margin-head className="flex items-baseline">
           Margin
+          <MarginInfo />
           <Link
             href="/board"
             className="ml-2 rounded-sm text-sm normal-case tracking-normal text-foreground/70 outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/60"

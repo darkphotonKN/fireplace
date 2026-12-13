@@ -15,7 +15,10 @@ import {
   reorderChecklistItems,
   ChecklistResponse,
 } from '@/services/api';
-import { onPlanItemsChanged } from '@/lib/planItemsChanged';
+import {
+  announcePlanItemsChanged,
+  onPlanItemsChanged,
+} from '@/lib/planItemsChanged';
 import {
   applyOrder,
   moveOneStep,
@@ -400,10 +403,12 @@ export default function Todo({
   // Another part of the page wrote this plan's items (the Day plan section's
   // "Also mark done" or Add, FS-02JBZ R77): re-read quietly, no loading
   // state, so the progress strip moves. A failed re-read keeps what is shown.
+  const announcingRef = useRef(false);
   useEffect(() => {
     if (taskType === 'archived') return;
     let cancelled = false;
     const off = onPlanItemsChanged(planId, () => {
+      if (announcingRef.current) return;
       fetchChecklist(planId, 'longterm')
         .then((items) => {
           if (!cancelled) setTodos(items);
@@ -672,6 +677,18 @@ export default function Todo({
     setQuery('');
     setPendingJumpId(created.id);
     markArriving(created.id);
+    // The Day plan card shows "nothing to plan from" until a plan has a task
+    // (FS-QVWTD §Change: Nothing to plan from), so tell it one landed. The
+    // dispatch is synchronous: the flag keeps this list from re-reading
+    // its own add.
+    if (type === 'task') {
+      announcingRef.current = true;
+      try {
+        announcePlanItemsChanged(planId);
+      } finally {
+        announcingRef.current = false;
+      }
+    }
     return created;
   };
 
