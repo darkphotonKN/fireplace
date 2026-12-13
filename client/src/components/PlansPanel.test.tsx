@@ -156,12 +156,14 @@ describe('PlansPanel — New plan for a role without plan_create (FS-Y3QMN R33)'
     expect(screen.queryByText(/Members only/)).toBeNull();
   });
 
-  it('should show "Members only · sign up free" in its place, and no way to /create-plan', async () => {
+  it('should keep New plan in place, not clickable, with the members-only popup and no way to /create-plan', async () => {
     features = {};
     renderPanel();
 
     await screen.findByRole('link', { name: 'My garden' });
     expect(screen.queryByRole('link', { name: /New plan/ })).toBeNull();
-    expect(screen.getByText(/Members only ·/)).toHaveTextContent('Members only · sign up free');
+    const button = screen.getByRole('button', { name: /New plan/ });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAccessibleDescription('Members only · sign up free');
   });
 });
