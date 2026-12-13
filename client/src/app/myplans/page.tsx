@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { listPlans, searchPlans, deletePlan as apiDeletePlan } from "@/api/plans";
 import { useTheme } from "@/context/ThemeContext";
 import SharedMark from "@/components/SharedMark";
-import MembersOnly, { MembersOnlyLine } from "@/components/MembersOnly";
+import { MembersOnlyHover, MembersOnlyLine } from "@/components/MembersOnly";
 import { useEntitlements } from "@/context/EntitlementsContext";
 import { readLastOpenedPlan } from "@/lib/lastOpenedPlan";
 
@@ -196,24 +196,39 @@ export default function MyPlans() {
               Customize layout
             </Link>
           )}
-          {/* A role without plan_create sees the members-only line in
-              its place (FS-Y3QMN R33, D13). */}
-          <MembersOnly feature="plan_create">
-            <Link
-              href="/create-plan"
-              className="relative inline-block py-2 px-4 rounded-md text-base font-medium text-center transition-all duration-300 hover:shadow-lg hover:shadow-amber-900/20 group overflow-hidden whitespace-nowrap"
-              style={{
+          {/* A role without plan_create sees the button, not clickable,
+              with "Members only" popping up on hover or focus. */}
+          <MembersOnlyHover feature="plan_create" align="end">
+            {(allowed, hintId) => {
+              const style = {
                 border: "1px solid rgb(247, 111, 83)",
                 color: "rgb(247, 111, 83)",
                 backgroundColor: isDarkMode
                   ? "rgba(247, 111, 83, 0.05)"
                   : "rgba(247, 111, 83, 0.02)",
-              }}
-            >
-              <span className="absolute inset-0 bg-gradient-to-r from-amber-600/10 via-orange-600/10 to-amber-600/10 translate-x-full group-hover:translate-x-0 transition-transform duration-500" />
-              <span className="relative z-10">+ New Plan</span>
-            </Link>
-          </MembersOnly>
+              };
+              return allowed ? (
+                <Link
+                  href="/create-plan"
+                  className="relative inline-block py-2 px-4 rounded-md text-base font-medium text-center transition-all duration-300 hover:shadow-lg hover:shadow-amber-900/20 group overflow-hidden whitespace-nowrap"
+                  style={style}
+                >
+                  <span className="absolute inset-0 bg-gradient-to-r from-amber-600/10 via-orange-600/10 to-amber-600/10 translate-x-full group-hover:translate-x-0 transition-transform duration-500" />
+                  <span className="relative z-10">+ New Plan</span>
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  aria-disabled="true"
+                  aria-describedby={hintId}
+                  className="inline-block py-2 px-4 rounded-md text-base font-medium text-center whitespace-nowrap opacity-50 cursor-not-allowed"
+                  style={style}
+                >
+                  + New Plan
+                </button>
+              );
+            }}
+          </MembersOnlyHover>
         </div>
 
         {/* Plans Section */}
@@ -250,15 +265,29 @@ export default function MyPlans() {
                 <p className="text-muted-foreground">
                   No plans found. Create your first plan!
                 </p>
-                <MembersOnly feature="plan_create" className="mt-4">
-                  <Link
-                    href="/create-plan"
-                    className="inline-block mt-4 px-6 py-2 rounded-md text-white font-medium transition-colors"
-                    style={{ backgroundColor: "rgb(247, 111, 83)" }}
-                  >
-                    Create New Plan
-                  </Link>
-                </MembersOnly>
+                <MembersOnlyHover feature="plan_create" className="mt-4">
+                  {(allowed, hintId) =>
+                    allowed ? (
+                      <Link
+                        href="/create-plan"
+                        className="inline-block px-6 py-2 rounded-md text-white font-medium transition-colors"
+                        style={{ backgroundColor: "rgb(247, 111, 83)" }}
+                      >
+                        Create New Plan
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-disabled="true"
+                        aria-describedby={hintId}
+                        className="inline-block px-6 py-2 rounded-md text-white font-medium opacity-50 cursor-not-allowed"
+                        style={{ backgroundColor: "rgb(247, 111, 83)" }}
+                      >
+                        Create New Plan
+                      </button>
+                    )
+                  }
+                </MembersOnlyHover>
               </div>
             )
           ) : (

@@ -152,7 +152,8 @@ describe('My Plans: Customize layout', () => {
 
 /**
  * FS-Y3QMN R33: without plan_create, both ways to /create-plan (the button
- * by the search and the empty state's) give way to the members-only line.
+ * by the search and the empty state's) stay in place, aren't clickable, and
+ * are described by the "Members only · sign up free" popup.
  */
 describe('My Plans: New plan for a role without plan_create', () => {
   beforeEach(() => {
@@ -160,15 +161,20 @@ describe('My Plans: New plan for a role without plan_create', () => {
   });
 
   it.each([
-    ['with plans', [{ id: 'mine', name: 'My garden', planType: 'project', relation: 'owner' }]],
-    ['with none', []],
-  ])('should show the members-only line and no link to /create-plan, %s', async (_, list) => {
+    ['with plans', [{ id: 'mine', name: 'My garden', planType: 'project', relation: 'owner' }], ['+ New Plan']],
+    ['with none', [], ['+ New Plan', 'Create New Plan']],
+  ])('should show the buttons, not clickable, with the members-only popup and no link to /create-plan, %s', async (_, list, names) => {
     listPlans.mockReset().mockResolvedValue(list);
     const { container } = render(<MyPlans />);
 
     await waitFor(() => expect(screen.queryByText('Loading plans...')).toBeNull());
     expect(container.querySelector('a[href="/create-plan"]')).toBeNull();
-    expect(screen.getAllByText(/Members only ·/)[0]).toHaveTextContent('Members only · sign up free');
+    for (const name of names) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription('Members only · sign up free');
+      expect(button).not.toHaveAttribute('href');
+    }
   });
 });
 

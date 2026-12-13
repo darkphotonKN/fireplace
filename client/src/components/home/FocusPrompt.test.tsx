@@ -40,17 +40,17 @@ describe('FocusPrompt — Start this plan', () => {
     expect(screen.queryByText(/Members only/)).toBeNull();
   });
 
-  it('should be disabled with the members-only line, and go nowhere, without plan_create', async () => {
+  it('should show Start this plan, not clickable, with the members-only popup, and go nowhere, without plan_create', async () => {
     features = {};
     const user = userEvent.setup();
     render(<FocusPrompt onSkip={() => {}} />);
 
     await fillIn(user);
     const start = screen.getByRole('button', { name: 'Start this plan' });
-    expect(start).toBeDisabled();
+    expect(start).toHaveAttribute('aria-disabled', 'true');
+    expect(start).toHaveAccessibleDescription('Members only · sign up free');
     await user.click(start);
 
     expect(push).not.toHaveBeenCalled();
-    expect(screen.getByText(/Members only ·/)).toHaveTextContent('Members only · sign up free');
   });
 });

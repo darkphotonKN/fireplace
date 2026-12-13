@@ -6,7 +6,7 @@ vi.mock('@/context/EntitlementsContext', () => ({
   useEntitlements: () => ({ can: (feature: string) => features[feature] === true }),
 }));
 
-import MembersOnly, { MembersOnlyLine } from './MembersOnly';
+import MembersOnly, { MembersOnlyHover, MembersOnlyLine } from './MembersOnly';
 
 /**
  * The members-only line (FS-Y3QMN R33, D13): what a control off for the
@@ -53,6 +53,36 @@ describe('MembersOnly', () => {
 describe('MembersOnlyLine', () => {
   it('should say Members only and link sign up free to the sign-up tab', () => {
     render(<MembersOnlyLine />);
+    expectTheLine();
+  });
+});
+
+describe('MembersOnlyHover', () => {
+  const control = (allowed: boolean, hintId?: string) =>
+    allowed ? (
+      <a href="/create-plan">New plan</a>
+    ) : (
+      <button type="button" aria-disabled="true" aria-describedby={hintId}>
+        New plan
+      </button>
+    );
+
+  it('should render the allowed control alone when the role has the feature', () => {
+    features = { plan_create: true };
+    render(<MembersOnlyHover feature="plan_create">{control}</MembersOnlyHover>);
+
+    expect(screen.getByRole('link', { name: 'New plan' })).toHaveAttribute('href', '/create-plan');
+    expect(screen.queryByText(/Members only/)).toBeNull();
+  });
+
+  it('should keep the control in place, not clickable, described by the members-only popup', () => {
+    features = {};
+    render(<MembersOnlyHover feature="plan_create">{control}</MembersOnlyHover>);
+
+    const button = screen.getByRole('button', { name: 'New plan' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('link', { name: 'New plan' })).toBeNull();
+    expect(button).toHaveAccessibleDescription('Members only · sign up free');
     expectTheLine();
   });
 });

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { useEntitlements } from '@/context/EntitlementsContext';
 import { SIGN_UP_HREF } from '@/components/landing/CtaLink';
 import { cn } from '@/lib/utils';
@@ -58,4 +58,57 @@ export default function MembersOnly({
     );
   }
   return allowed ? <>{children}</> : <MembersOnlyLine className={className} />;
+}
+
+/**
+ * Gates a control that stays in place for a role without `feature`: it shows,
+ * isn't clickable, and "Members only · sign up free" pops up on hover or focus.
+ *
+ * The child is told `allowed` and, when not allowed, the id of the popup. It
+ * draws the control with `aria-disabled` (not `disabled`, so it keeps focus and
+ * the popup opens from the keyboard too), `aria-describedby` set to that id,
+ * and never calls its operation. The popup sits flush against the control, so
+ * the pointer can travel into it and reach the sign-up link.
+ */
+export function MembersOnlyHover({
+  feature,
+  children,
+  side = 'bottom',
+  align = 'center',
+  className,
+}: {
+  feature: string;
+  children: (allowed: boolean, hintId?: string) => ReactNode;
+  /** Where the popup opens: below the control, or above it near a screen's bottom edge. */
+  side?: 'top' | 'bottom';
+  align?: 'start' | 'center' | 'end';
+  /** For the wrapper, in place of the control's own layout classes. */
+  className?: string;
+}) {
+  const allowed = useEntitlements().can(feature);
+  const hintId = useId();
+
+  if (allowed) return <>{children(true)}</>;
+
+  return (
+    <span className={cn('group/members relative inline-flex', className)}>
+      {children(false, hintId)}
+      <span
+        id={hintId}
+        className={cn(
+          'invisible absolute z-50 opacity-0 transition-opacity duration-150',
+          'group-hover/members:visible group-hover/members:opacity-100',
+          'group-focus-within/members:visible group-focus-within/members:opacity-100',
+          side === 'bottom' ? 'top-full pt-2' : 'bottom-full pb-2',
+          align === 'start' && 'left-0',
+          align === 'end' && 'right-0',
+          align === 'center' && 'left-1/2 -translate-x-1/2',
+        )}
+      >
+        <span className="block whitespace-nowrap rounded-control border border-border bg-popover px-3 py-2 text-popover-foreground shadow-lg">
+          <MembersOnlyLine />
+        </span>
+      </span>
+    </span>
+  );
 }
