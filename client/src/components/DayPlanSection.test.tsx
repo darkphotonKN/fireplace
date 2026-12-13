@@ -7,6 +7,7 @@ import { toDateOnly } from '@/lib/itemDates';
 import { ApiError } from '@/api/client';
 import { deferred, settle } from '@/test/async';
 import { EntitlementsProvider } from '@/context/EntitlementsContext';
+import { announcePlanItemsChanged } from '@/lib/planItemsChanged';
 
 /**
  * The Day plan section on the plan page (FS-02JBZ R62–R74). It reads the day
@@ -1317,6 +1318,65 @@ describe('DayPlanSection', () => {
       expect(planMyDay).toHaveBeenCalledWith('plan-1', today());
       expect(await screen.findByText('Write the release notes')).toBeTruthy();
       expect(screen.queryByRole('button', { name: COOK })).toBeNull();
+    });
+  });
+
+  describe('nothing to plan from (FS-QVWTD §Change: Nothing to plan from)', () => {
+    const NOTHING = /plans your day from your milestones and their steps/;
+    const NOTE = item('N1', { type: 'note', description: 'A note' });
+
+    it('should show one quiet line, and no Cook up my day or Build it myself, on a plan with no task', async () => {
+      getDayPlan.mockResolvedValue(notPlanned({ settings: { asked: false, resetEnabled: true, resetHour: 0, resetKeepTodos: false } }));
+      // A note and an archived task are not something to plan from.
+      fetchChecklist.mockResolvedValue([NOTE, item('X1', { archived: true })]);
+      mount();
+
+      const line = await screen.findByText(NOTHING);
+      expect(line.textContent).toBe(
+        'FireIntelligence plans your day from your milestones and their steps. Add one and it can start.'
+      );
+      expect(screen.queryByRole('button', { name: COOK })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Build it myself' })).toBeNull();
+      expect(screen.queryByText(QUESTION)).toBeNull();
+      // The cog and Hide stay.
+      expect(cog()).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Hide' })).toBeTruthy();
+      expect(planMyDay).not.toHaveBeenCalled();
+    });
+
+    it('should read a stored empty plan the same way, with no Plan again and no plan switch', async () => {
+      getDayPlan.mockResolvedValue(planned([]));
+      fetchChecklist.mockResolvedValue([]);
+      mount();
+
+      expect(await screen.findByText(NOTHING)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /^(Plan again|Planning)/ })).toBeNull();
+      expect(screen.queryByRole('group', { name: 'Plan' })).toBeNull();
+      expect(screen.queryByText(/Start a milestone/)).toBeNull();
+    });
+
+    it('should keep Cook up my day when every task is done: revisions may still be due', async () => {
+      getDayPlan.mockResolvedValue(notPlanned());
+      fetchChecklist.mockResolvedValue(ITEMS.map((i) => ({ ...i, done: true })));
+      mount();
+
+      expect(await cookUp()).toBeTruthy();
+      expect(screen.queryByText(NOTHING)).toBeNull();
+    });
+
+    it('should give way to Cook up my day once the middle card announces a new task', async () => {
+      getDayPlan.mockResolvedValue(notPlanned());
+      fetchChecklist.mockResolvedValue([]);
+      mount();
+      await screen.findByText(NOTHING);
+
+      fetchChecklist.mockResolvedValue([item('M1')]);
+      await act(async () => {
+        announcePlanItemsChanged('plan-1');
+      });
+
+      expect(await cookUp()).toBeTruthy();
+      expect(screen.queryByText(NOTHING)).toBeNull();
     });
   });
 
