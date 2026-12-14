@@ -63,7 +63,8 @@ type DrawingThumbnail struct {
 	Version     int64
 }
 
-// NewDrawing is a drawing to create in a plan (the board's copy, R27).
+// NewDrawing is a drawing to create in a plan: the board's copy (R27), or a
+// drawing made from a card (R224).
 type NewDrawing struct {
 	Title         string
 	Document      []byte
@@ -83,6 +84,7 @@ type PlanDrawingsClient interface {
 	GetDrawing(ctx context.Context, planID, itemID, userID uuid.UUID) (*PlanDrawing, error)
 	SaveDrawing(ctx context.Context, planID, itemID, userID uuid.UUID, in DrawingSave) (*SavedDrawing, error)
 	GetDrawingThumbnail(ctx context.Context, planID, itemID, userID uuid.UUID) (*DrawingThumbnail, error)
+	CreateDrawing(ctx context.Context, planID, userID uuid.UUID, in NewDrawing) (*CreatedDrawing, error)
 }
 
 // PlanDrawingResp is a drawing's document as getPlanDrawing answers it.
@@ -136,6 +138,32 @@ type PlanDrawingSavedResp struct {
 	UpdatedAt time.Time `json:"updatedAt" doc:"When the drawing was last edited"`
 }
 
+// CreatePlanDrawingReq is createPlanDrawing's body: the writable fields only;
+// the plan is the path's and the caller the token's. The title's 1–200
+// characters after trimming and the thumbnail's type and size are
+// plan-service's rules (G8, R42), so the schema bounds neither. The document
+// is opaque (R9).
+type CreatePlanDrawingReq struct {
+	Title     string          `json:"title" doc:"The drawing's name, 1 to 200 characters after trimming, else 400 VALIDATION_FAILED"`
+	Document  json.RawMessage `json:"document" doc:"The whole drawing, a JSON object owned by the client, stored and returned as sent"`
+	Thumbnail []byte          `json:"thumbnail" doc:"The drawing's preview, base64: a WebP or PNG image of at most 100 KiB decoded, else 400 VALIDATION_FAILED"`
+}
+
+// TransformSchema publishes document as a required object and thumbnail as
+// format byte, as PutPlanDrawingReq does.
+func (CreatePlanDrawingReq) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Properties["document"] = drawingDocumentSchema(s.Properties["document"])
+	s.Properties["thumbnail"].Format = "byte"
+	return s
+}
+
+// PlanDrawingCreatedResp is a create's answer: the new drawing item and the
+// version its first save starts from.
+type PlanDrawingCreatedResp struct {
+	Item    ChecklistResp `json:"item" doc:"The new drawing, an item of type drawing, placed last in the plan"`
+	Version int64         `json:"version" minimum:"1" doc:"The drawing's version, 1: send it with the first save"`
+}
+
 // PlanDrawingInput addresses one drawing under its plan.
 type PlanDrawingInput struct {
 	PlanID uuid.UUID `path:"id" doc:"Plan id"`
@@ -151,6 +179,13 @@ type PutPlanDrawingInput struct {
 }
 
 type PlanDrawingSavedOutput struct{ Body PlanDrawingSavedResp }
+
+type CreatePlanDrawingInput struct {
+	PlanID uuid.UUID `path:"id" doc:"Plan id"`
+	Body   CreatePlanDrawingReq
+}
+
+type PlanDrawingCreatedOutput struct{ Body PlanDrawingCreatedResp }
 
 // PlanDrawingThumbnailInput addresses a drawing's thumbnail, with the ETag the
 // caller already holds.
@@ -171,8 +206,8 @@ type PlanDrawingThumbnailOutput struct {
 
 const thumbnailCacheControl = "private, no-cache"
 
-// RegisterDrawingOperations registers getPlanDrawing, putPlanDrawing and
-// getPlanDrawingThumbnail.
+// RegisterDrawingOperations registers createPlanDrawing, getPlanDrawing,
+// putPlanDrawing and getPlanDrawingThumbnail.
 func RegisterDrawingOperations(api huma.API, c PlanDrawingsClient, access *Access,
 	protect func(huma.Context, func(huma.Context)), secured []map[string][]string,
 ) {
@@ -190,6 +225,41 @@ func RegisterDrawingOperations(api huma.API, c PlanDrawingsClient, access *Acces
 		}
 		return userID, nil
 	}
+
+	huma.Register(api, apierr.LimitBody(huma.Operation{
+		OperationID: "createPlanDrawing", Method: http.MethodPost,
+		Path:        "/api/plans/{id}/drawings",
+		Middlewares: mw, Security: secured,
+		DefaultStatus: http.StatusCreated,
+		Summary:       "Create a plan drawing",
+		Description: "Creates a drawing in the plan from the title, the document and the thumbnail, placed last " +
+			"in the plan's order at version 1, and returns the new item and its version. Open to the plan's " +
+			"owner and members, else 404. The title must be 1 to 200 characters after trimming and the " +
+			"thumbnail a WebP or PNG image of at most 100 KiB, else 400 VALIDATION_FAILED. A body over " +
+			"2 MiB (2,097,152 bytes), thumbnail included, is refused with 413 DRAWING_TOO_LARGE. Not " +
+			"idempotent: a repeated request creates a second drawing. The Drawing board and its link are " +
+			"never read or changed.",
+		Errors: []int{
+			http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound,
+			http.StatusUnprocessableEntity, http.StatusServiceUnavailable,
+		},
+	}, DrawingMaxBodyBytes, errcode.DrawingTooLarge), func(ctx context.Context, in *CreatePlanDrawingInput) (*PlanDrawingCreatedOutput, error) {
+		const op = "create plan drawing"
+		userID, err := authorize(ctx, op, in.PlanID)
+		if err != nil {
+			return nil, err
+		}
+		created, err := c.CreateDrawing(ctx, in.PlanID, userID, NewDrawing{
+			Title:         in.Body.Title,
+			Document:      in.Body.Document,
+			Thumbnail:     in.Body.Thumbnail,
+			ThumbnailType: ThumbnailType(in.Body.Thumbnail),
+		})
+		if err != nil {
+			return nil, apierr.ProblemFor(op, err)
+		}
+		return &PlanDrawingCreatedOutput{Body: PlanDrawingCreatedResp{Item: *created.Item, Version: created.Version}}, nil
+	})
 
 	huma.Register(api, huma.Operation{
 		OperationID: "getPlanDrawing", Method: http.MethodGet,

@@ -31,13 +31,14 @@ import {
   moveDrawingStep,
   moveRowOnto,
   moveRowStep,
-  placeAfterRow,
+  placeAtSlot,
+  placeLastInRow,
   planRows,
 } from '@/lib/marginOrder';
-import { besidePhrase, marginRows } from '@/lib/margin';
+import { besidePhrase, clipToastWords, marginRows, reclipWords } from '@/lib/margin';
 import { clippedItemIn, useBoardLink } from '@/lib/useBoardLink';
 import { DrawingRowText, drawingSpotId, FROM_YOUR_BOARD } from '@/components/DrawingTile';
-import { MARGIN_DROP_PREFIX, useWideEnough } from '@/components/PlanMargin';
+import { useWideEnough } from '@/components/PlanMargin';
 import {
   DndContext,
   KeyboardSensor,
@@ -49,14 +50,20 @@ import {
 } from '@dnd-kit/core';
 import {
   SortableContext,
-  sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import SortableItem from '@/components/SortableItem';
-import { closestInSameSet } from '@/lib/sortableCollision';
+import {
+  marginCollision,
+  marginKeyboardCoordinates,
+  marginLandingOf,
+} from '@/lib/marginCollision';
 import { getChecklistSuggestion } from '@/api/insights';
 import { useEntitlements } from '@/context/EntitlementsContext';
 import { duplicateChecklistItem } from '@/api/checklists';
+import { createPlanDrawing } from '@/api/drawings';
+import { drawingDocument } from '@/drawing/document/drawingDocument';
+import { makeThumbnail } from '@/drawing/thumbnail';
 import { errorCode, NOTE_HAS_COMMENTS_MESSAGE } from '@/api/client';
 import { insertDuplicate } from '@/lib/duplicate';
 import {
@@ -98,6 +105,7 @@ import { ItemSearchBox } from '@/components/ItemSearchBox';
 import ItemDateChip from '@/components/ItemDateChip';
 import DeleteConfirm from '@/components/DeleteConfirm';
 import { loadCollapsedIds, saveCollapsedIds } from '@/lib/collapsedGroups';
+import { loadMarginHidden, saveMarginHidden } from '@/lib/marginVisibility';
 import { format } from 'date-fns';
 import {
   CalendarIcon,
@@ -116,6 +124,8 @@ import {
   FileText,
   ChevronsDownUp,
   ChevronsUpDown,
+  PanelRight,
+  PanelRightDashed,
   LayoutGrid,
   List,
   Shapes,
@@ -183,6 +193,16 @@ interface TodoProps {
 type ListTypeFilter = 'all' | 'note' | 'task' | 'drawing';
 
 const isDrawing = (item: { type?: string | null }) => item.type === 'drawing';
+
+/**
+ * A drawing made from a card is "Drawing for ‹card›" (a note by its first line), cut to the 200
+ * characters plan-service allows, counted as it counts them, in code points, with trailing
+ * whitespace trimmed (FS-KP5R3 R223, G8).
+ */
+const cardDrawingTitle = (card: ChecklistItem) =>
+  Array.from(`Drawing for ${itemName(card)}`).slice(0, 200).join('').trimEnd();
+
+const CREATE_DRAWING_FAILED = "Couldn't create the drawing. Please try again.";
 
 /** The 1-based page holding an item, heading a group or inside one, or null. */
 function pageHolding(pages: readonly ChecklistGroup[][], id: string): number | null {
@@ -272,6 +292,18 @@ export default function Todo({
     } catch {
       // As above: not remembered this time.
     }
+  };
+
+  // Whether the plan's drawings are left out of the All reading (FS-KP5R3
+  // R217–R219): one choice for every plan on this device. Read after mount,
+  // as the view is, so the first paint shows the margin.
+  const [marginHidden, setMarginHidden] = useState(false);
+  useEffect(() => {
+    setMarginHidden(loadMarginHidden());
+  }, []);
+  const chooseMarginHidden = (hidden: boolean) => {
+    setMarginHidden(hidden);
+    saveMarginHidden(hidden);
   };
 
   // An item just created, still to be caught up with: the view follows it to
@@ -849,10 +881,21 @@ export default function Todo({
   // so the add bar becomes the way there instead of a milestone composer.
   const drawingsOnly =
     enableTypeFilter && taskType === 'longterm' && listTypeFilter === 'drawing';
+  const drawingCount = useMemo(() => (todos ?? []).filter(isDrawing).length, [todos]);
+  // The margin's toggle is offered only in the long-term list under All while
+  // the plan has a drawing (R217), and a stored "hidden" applies only where it
+  // is offered, so nowhere is left with drawings gone and no way back.
+  const offersMarginToggle =
+    enableTypeFilter && taskType === 'longterm' && isAll && drawingCount > 0;
+  // A hidden margin leaves the drawings out of All in every reading (R218):
+  // they stay in `todos`, so a row's move still carries them (R57) and the
+  // Drawings filter and its count still have them (R70).
+  const hidesDrawings = offersMarginToggle && marginHidden;
   const filteredTodos = useMemo(() => {
+    if (hidesDrawings) return (todos ?? []).filter((t) => !isDrawing(t));
     if (isAll) return todos ?? [];
     return (todos ?? []).filter((t) => (t.type ?? 'task') === listTypeFilter);
-  }, [todos, isAll, listTypeFilter]);
+  }, [todos, isAll, hidesDrawings, listTypeFilter]);
 
   // The viewer's own clipped copy, if it is in this plan: the only drawing
   // that wears the clip (FS-KP5R3 G31, R75).
@@ -868,7 +911,6 @@ export default function Todo({
     }
     return out;
   }, [todos]);
-  const drawingCount = useMemo(() => (todos ?? []).filter(isDrawing).length, [todos]);
 
   // What the type filter is letting through. A move steps between these, so
   // "one place" means one place as the user sees it — stepping through the
@@ -898,7 +940,7 @@ export default function Todo({
     useSensor(TouchSensor, {
       activationConstraint: { delay: 250, tolerance: 6 },
     }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+    useSensor(KeyboardSensor, { coordinateGetter: marginKeyboardCoordinates })
   );
 
   // Top-level rows, each with its visible children. Children whose parent
@@ -1126,13 +1168,21 @@ export default function Todo({
   }, []);
   useEffect(() => {
     if (!spotId || loading) return;
+    const known = todos.some((t) => t.id === spotId && isDrawing(t));
+    // A hidden margin is shown, and remembered, first (R220); the arrival
+    // runs on the redraw that has the drawing on a page again.
+    if (known && hidesDrawings) {
+      setMarginHidden(false);
+      saveMarginHidden(false);
+      return;
+    }
     setSpotId(null);
-    if (!todos.some((t) => t.id === spotId && isDrawing(t))) return;
+    if (!known) return;
     if (pageHolding(pages, spotId) === null) return;
     setScrolledId(null);
     setPendingJumpId(spotId);
     setArrivedId(spotId);
-  }, [spotId, loading, todos, pages]);
+  }, [spotId, loading, todos, pages, hidesDrawings]);
   // Scrolled once it is drawn, which may be a page change later.
   useEffect(() => {
     if (!arrivedId || scrolledId === arrivedId) return;
@@ -1148,6 +1198,17 @@ export default function Todo({
     const fade = setTimeout(() => setArrivedId(null), ARRIVAL_HIGHLIGHT_MS);
     return () => clearTimeout(fade);
   }, [arrivedId, scrolledId]);
+  // A drawing just clipped to a new card takes the arrival's highlight in its
+  // new place, for as long, with no scroll: it is already where the user put
+  // it (FS-KP5R3 R215). A fresh object per move, so a second re-clip of the
+  // same drawing starts its own 2 s.
+  const [reclipped, setReclipped] = useState<{ id: string } | null>(null);
+  useEffect(() => {
+    if (!reclipped) return;
+    const fade = setTimeout(() => setReclipped(null), ARRIVAL_HIGHLIGHT_MS);
+    return () => clearTimeout(fade);
+  }, [reclipped]);
+  const highlightedId = arrivedId ?? reclipped?.id ?? null;
 
   // What the list draws: this page's rows minus the children of collapsed
   // parents. Everything else — counts, the rail, collapse — stays over the
@@ -1317,12 +1378,16 @@ export default function Todo({
     // whole set: a sibling the type filter hides is not a place anyone can
     // hear counted (FS-KP5R3 R57). A row is counted among the rows, its
     // drawings riding with it; a drawing among everything shown (G28).
+    // A drawing clipped to a new card is read out in the toast's words
+    // instead (FS-KP5R3 R213, R215).
     const counted = movesAsRow(id) ? visibleRowIds : visibleIds;
     const shown = ids.filter((s) => counted.has(s));
+    const reclip = reclipWords(todos, applyOrder(todos, ids), id);
     setMoveAnnouncement(
-      `${item?.description ?? 'Item'} moved to position ${
-        shown.indexOf(id) + 1
-      } of ${shown.length}`
+      reclip ??
+        `${item?.description ?? 'Item'} moved to position ${
+          shown.indexOf(id) + 1
+        } of ${shown.length}`
     );
 
     try {
@@ -1331,6 +1396,12 @@ export default function Todo({
         parentId: item?.parentId ?? null,
         ids,
       });
+      // Said only once it is saved: a refused move is put back with no clip
+      // toast (R216).
+      if (reclip) {
+        toast({ title: reclip });
+        setReclipped({ id });
+      }
     } catch (err) {
       console.error('Error reordering items:', err);
       // Re-seat the set only, rather than restoring the whole array: anything
@@ -1384,15 +1455,17 @@ export default function Todo({
    * abandoned drag (Escape, R3.5) never reaches here at all: dnd-kit cancels
    * it, and since the view only changes on drop there is nothing to restore.
    */
-  const dropItem = ({ active, over }: DragEndEvent) => {
+  const dropItem = ({ active, over, collisions }: DragEndEvent) => {
     if (!over) return;
     const id = String(active.id);
     const overId = String(over.id);
-    // A drawing dropped into a margin with no drawing yet goes first in it,
-    // right after that row's item; a row dropped anywhere in a row lands in
-    // its place, drawings and all (FS-KP5R3 G28).
-    const ids = overId.startsWith(MARGIN_DROP_PREFIX)
-      ? placeAfterRow(todos, id, overId.slice(MARGIN_DROP_PREFIX.length))
+    // A drawing let go over a row of the margin reading lands where its open
+    // slot showed: last over the card, at the slot over the margin (FS-KP5R3
+    // R211). A row dropped anywhere in a row lands in its place, drawings and
+    // all (G28).
+    const landing = marginLandingOf(collisions);
+    const ids = landing
+      ? placeAtSlot(todos, id, landing.head, landing.slot)
       : movesAsRow(id)
         ? moveRowOnto(todos, id, overId, visibleIds)
         : movesAlone(id)
@@ -1536,6 +1609,87 @@ export default function Todo({
     } catch (err) {
       console.error('Error duplicating item:', err);
       setError('Failed to duplicate item. Please try again.');
+    }
+  };
+
+  // Create drawing (FS-KP5R3 R221–R229): a blank drawing made in the plan,
+  // clipped last beside the card, then opened. One at a time per plan page
+  // (R228); a choice while one is in flight is dropped.
+  const creatingDrawing = useRef(false);
+  // The list as it is when the create answers, not as it was when it was
+  // chosen: the placement is a permutation of the whole top-level set.
+  const latestTodos = useRef(todos);
+  useEffect(() => {
+    latestTodos.current = todos;
+  }, [todos]);
+
+  const createDrawingFor = async (cardId: string) => {
+    const card = todos.find((t) => t.id === cardId);
+    if (!card || creatingDrawing.current) return;
+    creatingDrawing.current = true;
+    try {
+      let thumbnail: string;
+      try {
+        thumbnail = (await makeThumbnail([])).base64;
+      } catch (err) {
+        // Nothing is sent without a thumbnail (R223, R49).
+        console.error('Error making a blank thumbnail:', err);
+        toast({ title: CREATE_DRAWING_FAILED });
+        return;
+      }
+      let created: ChecklistItem;
+      try {
+        ({ item: created } = await createPlanDrawing(planId, {
+          title: cardDrawingTitle(card),
+          document: drawingDocument([]),
+          thumbnail,
+        }));
+      } catch (err) {
+        // On the code, never the detail (ADR-0004). The 403 also refreshes
+        // the entitlements, in the API client (FS-Y3QMN R31).
+        console.error('Error creating a drawing:', err);
+        toast({
+          title:
+            errorCode(err) === 'FEATURE_NOT_IN_ROLE'
+              ? (err as Error).message
+              : CREATE_DRAWING_FAILED,
+        });
+        return;
+      }
+      const placed = await placeBesideCard(created, card.id);
+      router.push(`/plan/${planId}/d/${created.id}`);
+      toast({
+        title: placed
+          ? clipToastWords(created, { kind: 'item', item: card })
+          : `Created ${created.description}, but couldn't put it beside ${itemName(card)}. It's at the end of the plan.`,
+      });
+    } finally {
+      creatingDrawing.current = false;
+    }
+  };
+
+  /**
+   * Adds a new drawing where plan-service put it, last, then moves it to the
+   * end of card `cardId`'s margin with one reorder of the whole top-level set
+   * (R226, R211, G28). Nothing is sent when the card's row is already the
+   * last. False when the reorder failed, the order put back, or when the card
+   * no longer heads a top-level row (archived, deleted or nested while the
+   * create was in flight): either way the drawing is last in the plan.
+   */
+  const placeBesideCard = async (drawing: ChecklistItem, cardId: string) => {
+    const added = [...latestTodos.current, drawing];
+    setTodos((prev) => [...prev, drawing]);
+    const ids = placeLastInRow(added, drawing.id, cardId);
+    if (!ids) return marginRows(added).some((row) => row.item?.id === cardId);
+    const before = siblingsOf(added, drawing.id).map((s) => s.id);
+    setTodos((prev) => applyOrder(prev, ids));
+    try {
+      await reorderChecklistItems(planId, { scope: 'longterm', parentId: null, ids });
+      return true;
+    } catch (err) {
+      console.error('Error placing the new drawing:', err);
+      setTodos((prev) => applyOrder(prev, before));
+      return false;
     }
   };
 
@@ -1749,6 +1903,24 @@ export default function Todo({
                   <ChevronsDownUp aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5" />
                 )}
                 <span className="sr-only">{anyCollapsed ? 'Expand all' : 'Collapse all'}</span>
+              </button>
+            )}
+            {/* The margin's toggle (FS-KP5R3 R217), in collapse-all's look:
+                offered under All while the plan has a drawing to hide. */}
+            {offersMarginToggle && (
+              <button
+                type="button"
+                onClick={() => chooseMarginHidden(!marginHidden)}
+                aria-pressed={!marginHidden}
+                aria-label="Margin"
+                title={marginHidden ? 'Show the margin' : 'Hide the margin'}
+                className="-ml-1.5 grid h-7 w-7 place-items-center rounded-full text-foreground/40 outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                {marginHidden ? (
+                  <PanelRightDashed aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelRight aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5" />
+                )}
               </button>
             )}
             <button
@@ -1982,7 +2154,7 @@ export default function Todo({
               nothing (FS-MKX8V R12). */}
           <DndContext
             sensors={sensors}
-            collisionDetection={closestInSameSet}
+            collisionDetection={marginCollision}
             onDragEnd={dropItem}
           >
           {isGrid ? (
@@ -2010,6 +2182,7 @@ export default function Todo({
                 noteHref={(id) => notePageHref(planId, id)}
                 onEditNote={(id) => router.push(notePageHref(planId, id, true))}
                 onDuplicate={duplicateTodo}
+                onCreateDrawing={createDrawingFor}
                 matchedIds={matchedIds}
                 searching={isSearching}
                 drawings={{
@@ -2019,7 +2192,7 @@ export default function Todo({
                     listTypeFilter === 'drawing' && !isAll
                       ? (id) => besideOf.get(id) ?? null
                       : undefined,
-                  highlightedId: arrivedId,
+                  highlightedId,
                 }}
                 margin={showsMargin ? pagedRows : undefined}
               />
@@ -2063,13 +2236,13 @@ export default function Todo({
                   // display only (FS-KP5R3 R71), and is `#drawing-<id>`'s
                   // target (G32).
                   id={isDrawing(todo) ? drawingSpotId(todo.id) : undefined}
-                  className={`relative flex items-center justify-between group group/row transition-all duration-200 outline-none focus-visible:ring-1 focus-visible:ring-primary/30 rounded pt-4 first:pt-0 ${
+                  className={`relative flex items-center justify-between group group/row transition-all duration-200 motion-reduce:transition-none outline-none focus-visible:ring-1 focus-visible:ring-primary/30 rounded pt-4 first:pt-0 ${
                     guideRail.get(todo.id) === 'child' ||
                     (isDrawing(todo) && isAll)
                       ? 'ml-6'
                       : ''
                   } ${
-                    arrivedId === todo.id ? 'ring-2 ring-primary/60' : ''
+                    highlightedId === todo.id ? 'ring-2 ring-primary/60' : ''
                   } ${
                     todo.parentId && revealedIds.current.has(todo.parentId)
                       ? 'animate-groupReveal'
@@ -2321,6 +2494,11 @@ export default function Todo({
                                       todo.archived
                                         ? undefined
                                         : () => duplicateTodo(todo.id)
+                                    }
+                                    onCreateDrawing={
+                                      todo.archived || todo.parentId
+                                        ? undefined
+                                        : () => createDrawingFor(todo.id)
                                     }
                                     {...moveProps(todo.id)}
                                   />

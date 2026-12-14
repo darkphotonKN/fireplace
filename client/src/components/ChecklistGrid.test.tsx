@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import type { ChecklistItem } from '@/services/api';
 import { clampClass, NOTE_ROW_LINES } from '@/lib/noteText';
@@ -296,6 +296,11 @@ describe('ChecklistGrid match wash (FS-MKX8V R11)', () => {
 
 describe('ChecklistGrid the way into a milestone (FS-043WP R5–R7)', () => {
   const href = (id: string) => `/plan/plan-1/m/${id}`;
+  // A click on the title is a click on a real <a>; jsdom cannot navigate and
+  // says so later, under whichever test runs next. Stop it before it starts.
+  const noNavigation = (e: MouseEvent) => e.preventDefault();
+  beforeEach(() => document.addEventListener('click', noNavigation, true));
+  afterEach(() => document.removeEventListener('click', noNavigation, true));
 
   it('should give every milestone card a real link to its page, named for it', () => {
     renderGrid({ milestoneHref: href });
@@ -324,12 +329,155 @@ describe('ChecklistGrid the way into a milestone (FS-043WP R5–R7)', () => {
     expect(onOpenMilestone).toHaveBeenCalledWith('p1');
   });
 
-  it("should still rename when a card's title is clicked", () => {
-    const onOpenMilestone = vi.fn();
-    const { onRename } = renderGrid({ milestoneHref: href, onOpenMilestone });
-    renameInline('Learn Go', 'Learn Go well');
+  // Revised 2026-12-14 (R7, H2, H3): the title is the way in, never a rename.
+  it("should open from the card's title and never rename on a click or double-click", () => {
+    const { onRename } = renderGrid({ milestoneHref: href });
+    const title = screen.getByText('Learn Go');
+    expect(title.closest('a')).toHaveAttribute('aria-label', 'Open Learn Go');
+    fireEvent.click(title);
+    fireEvent.doubleClick(title);
+    expect(screen.queryByRole('textbox', { name: 'Rename Learn Go' })).toBeNull();
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it("should rename a milestone card inline from its menu, the input in the title's place (G21)", () => {
+    const { onRename } = renderGrid({ milestoneHref: href });
+    chooseAction('Learn Go', 'Rename');
+    const input = within(card('p1')).getByRole('textbox', { name: 'Rename Learn Go' });
+    expect(within(card('p1')).queryByRole('link', { name: 'Open Learn Go' })).toBeNull();
+    fireEvent.change(input, { target: { value: 'Learn Go well' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(onRename).toHaveBeenCalledWith('p1', 'Learn Go well');
-    expect(onOpenMilestone).not.toHaveBeenCalled();
+  });
+
+  it('should carry a decorative ↗ inside the title link, not a tab stop of its own (R42)', () => {
+    renderGrid({ milestoneHref: href });
+    const link = within(card('p1')).getByRole('link', { name: 'Open Learn Go' });
+    const arrow = link.querySelector('svg');
+    expect(arrow).toHaveAttribute('aria-hidden');
+    expect(arrow).not.toHaveAttribute('tabindex');
+  });
+
+  // R42: the link keeps the done title's look. Its own classes must not
+  // merge away the strike-through (tailwind-merge groups line-through with
+  // no-underline and keeps the last).
+  it("should keep a done milestone's strike-through and fade on its title link (R42)", () => {
+    renderGrid({
+      milestoneHref: href,
+      groups: [{ item: mk('p1', 'Learn Go', { done: true }), children: [] }],
+    });
+    const link = within(card('p1')).getByRole('link', { name: 'Open Learn Go' });
+    expect(link).toHaveClass('line-through', 'text-foreground/50');
+  });
+
+  // R47, H6: no page to open, so the click keeps its old job.
+  it('should keep click-to-rename where there is no page: steps, archived cards, no address', () => {
+    const { onRename, unmount } = renderGrid({ milestoneHref: href });
+    renameInline('channels', 'channels, buffered');
+    expect(onRename).toHaveBeenCalledWith('c2', 'channels, buffered');
+    unmount();
+
+    const noAddress = renderGrid();
+    expect(within(card('p1')).queryByRole('link')).toBeNull();
+    renameInline('Learn Go', 'Learn Go well');
+    expect(noAddress.onRename).toHaveBeenCalledWith('p1', 'Learn Go well');
+    noAddress.unmount();
+
+    const archived = renderGrid({
+      milestoneHref: href,
+      groups: [{ item: mk('p1', 'Learn Go', { archived: true }), children: [] }],
+    });
+    expect(within(card('p1')).queryByRole('link')).toBeNull();
+    renameInline('Learn Go', 'Learn Go well');
+    expect(archived.onRename).toHaveBeenCalledWith('p1', 'Learn Go well');
+  });
+});
+
+/**
+ * The card head (FS-043WP R41–R46): checkbox, title, ✦, grip, then "..." last;
+ * the collapse toggle moved off the head into the meter row.
+ */
+describe('ChecklistGrid card head (FS-043WP R41–R46)', () => {
+  const href = (id: string) => `/plan/plan-1/m/${id}`;
+  const head = (id: string) => card(id).firstElementChild as HTMLElement;
+  const rowToggle = (id: string, name: RegExp) =>
+    within(card(id)).queryByRole('button', { name });
+
+  it('should end the head with the item menu, and carry no open icon or chevron there', () => {
+    renderGrid({ milestoneHref: href, tracedId: 'p1' });
+    const controls = [...head('p1').querySelectorAll('a, button, input')].map((el) =>
+      el.getAttribute('aria-label')
+    );
+    expect(controls).toEqual([
+      'Mark Learn Go done',
+      'Open Learn Go',
+      'Reorder Learn Go',
+      'Actions for Learn Go',
+    ]);
+    // ✦ sits after the title, before the grip.
+    const mark = head('p1').querySelector('[data-traced-mark]')!;
+    const grip = within(head('p1')).getByRole('button', { name: 'Reorder Learn Go' });
+    expect(mark.compareDocumentPosition(grip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('should fold and unfold a card with steps from its meter row', () => {
+    const { onToggleCollapsed, onToggleDone, onRename, redraw } = renderGrid({
+      milestoneHref: href,
+    });
+    const row = rowToggle('p1', /^Collapse Learn Go$/)!;
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(within(row).getByText('1/2')).toBeInTheDocument();
+    expect(row.querySelector('svg')).toHaveAttribute('aria-hidden');
+    fireEvent.click(row);
+    expect(onToggleCollapsed).toHaveBeenCalledWith('p1');
+    expect(onToggleDone).not.toHaveBeenCalled();
+    expect(onRename).not.toHaveBeenCalled();
+
+    redraw({ collapsedIds: new Set(['p1']) });
+    expect(rowToggle('p1', /^Expand Learn Go$/)).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  // G19 names the row for its action, so the progress and the date it shows
+  // are read out as its description instead of being lost under the name.
+  it("should describe the meter row with its progress, and its date when there is one", () => {
+    const year = new Date().getFullYear();
+    renderGrid({
+      milestoneHref: href,
+      groups: [
+        {
+          item: mk('p1', 'Learn Go', { dueDate: `${year}-03-09` }),
+          children: GROUPS[0].children,
+        },
+        GROUPS[2],
+      ],
+    });
+    const row = rowToggle('p1', /^Collapse Learn Go$/)!;
+    expect(row).toHaveAccessibleDescription('1/2 Mar 9');
+    expect(rowToggle('p3', /^Collapse Reading list$/)).toHaveAccessibleDescription('2 notes');
+  });
+
+  it('should give a card with no steps no toggle, and no toggle at all while searching', () => {
+    const { unmount } = renderGrid({ milestoneHref: href });
+    expect(rowToggle('p2', /^(Collapse|Expand) /)).toBeNull();
+    unmount();
+    renderGrid({ milestoneHref: href, searching: true });
+    expect(rowToggle('p1', /^(Collapse|Expand) /)).toBeNull();
+    expect(within(card('p1')).getByText('1/2')).toBeInTheDocument();
+  });
+
+  it("should toggle a note card's row above its stretched link, the link unchanged (R46)", () => {
+    const { onToggleCollapsed } = renderGrid({
+      milestoneHref: href,
+      noteHref: (id) => `/plan/plan-1/n/${id}`,
+    });
+    const row = rowToggle('p3', /^Collapse Reading list$/)!;
+    expect(row.closest('a')).toBeNull();
+    expect(row).toHaveClass('relative', 'z-10');
+    fireEvent.click(row);
+    expect(onToggleCollapsed).toHaveBeenCalledWith('p3');
+    expect(
+      within(card('p3')).getByRole('link', { name: 'Open note: Reading list' })
+    ).toHaveAttribute('href', '/plan/plan-1/n/p3');
   });
 });
 
@@ -356,6 +504,23 @@ describe('ChecklistGrid duplicate (FS-F6AEE R14, R16)', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     openMenu('goroutines');
     expect(screen.queryByRole('menuitem', { name: 'Duplicate' })).toBeNull();
+  });
+});
+
+describe('ChecklistGrid create drawing (FS-KP5R3 R221)', () => {
+  it('should hand a milestone card and a note card to the caller, and offer it on no step or archived card', () => {
+    const onCreateDrawing = vi.fn();
+    const { unmount } = renderGrid({ onCreateDrawing });
+    chooseAction('Learn Go', 'Create drawing');
+    chooseAction('Reading list', 'Create drawing');
+    expect(onCreateDrawing.mock.calls).toEqual([['p1'], ['p3']]);
+    openMenu('goroutines');
+    expect(screen.queryByRole('menuitem', { name: 'Create drawing' })).toBeNull();
+    unmount();
+
+    renderGrid({ onCreateDrawing, groups: [{ item: mk('p1', 'Learn Go', { archived: true }), children: [] }] });
+    openMenu('Learn Go');
+    expect(screen.queryByRole('menuitem', { name: 'Create drawing' })).toBeNull();
   });
 });
 

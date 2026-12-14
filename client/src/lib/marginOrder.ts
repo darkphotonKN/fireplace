@@ -99,20 +99,44 @@ export function moveRowOnto(
 }
 
 /**
- * The whole top-level order with drawing `drawingId` first in row `headId`'s margin, right after
- * its item (a drop into a margin with no drawing to land on), or null when it is already there.
+ * The whole top-level order with drawing `drawingId` at `slot` among row `headId`'s other drawings
+ * (`null` for the lead row), counted from the top of its margin; a slot past the last is last.
+ * Every other id keeps its place, so every other drawing keeps its neighbour (G28, R211). Null when
+ * the order would not change, or the row or the drawing isn't among the top-level rows.
  */
-export function placeAfterRow(
+export function placeAtSlot(
   items: readonly ChecklistItem[],
   drawingId: string,
-  headId: string
+  headId: string | null,
+  slot: number
 ): string[] | null {
-  const top = items.filter((i) => !i.parentId).map((i) => i.id);
-  const at = top.indexOf(headId);
-  if (at === -1 || !top.includes(drawingId) || top[at + 1] === drawingId) return null;
-  const rest = top.filter((i) => i !== drawingId);
-  rest.splice(rest.indexOf(headId) + 1, 0, drawingId);
-  return rest;
+  const rows = rowsOf(items);
+  const row = rows?.find((r) => r.head === headId);
+  const isDrawing = rows?.some((r) => r.head !== drawingId && r.ids.includes(drawingId));
+  if (!rows || !row || !isDrawing) return null;
+  const beside = row.ids.filter((id) => id !== headId && id !== drawingId);
+  const at = Math.max(0, Math.min(slot, beside.length));
+  const next = rows.flatMap((r) => {
+    const ids = r.ids.filter((id) => id !== drawingId);
+    if (r !== row) return ids;
+    const lead = headId === null ? 0 : 1;
+    ids.splice(lead + at, 0, drawingId);
+    return ids;
+  });
+  const before = rows.flatMap((r) => r.ids);
+  return next.every((id, i) => id === before[i]) ? null : next;
+}
+
+/**
+ * The whole top-level order with drawing `drawingId` last in row `headId`'s margin, after its last
+ * drawing (a drop on the row's card, R211), or null when it is already there.
+ */
+export function placeLastInRow(
+  items: readonly ChecklistItem[],
+  drawingId: string,
+  headId: string | null
+): string[] | null {
+  return placeAtSlot(items, drawingId, headId, Number.POSITIVE_INFINITY);
 }
 
 /**

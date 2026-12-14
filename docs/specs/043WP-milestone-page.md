@@ -1,6 +1,6 @@
 # FS-043WP: Milestone page
 
-> Status: work-order · SPECIFICATION.md: client `## Checklists` "Milestone page" → this FS · Related FS: FS-FSFEC (milestones, progress, completion nudge), FS-12ZMF (plan sharing: who can reach a plan, and so its milestones) · Related ADRs: docs/adr/0014-milestones-are-a-client-reading-of-items.md, docs/adr/0002-contract-planes-code-first-openapi.md, docs/adr/0005-request-validation-and-contract-design.md
+> Status: work-order · SPECIFICATION.md: client `## Checklists` "Milestone page" → this FS · Amended 2026-12-14 by write-a-spec for the card-drawings charter, item C (the card head): decision C2 and gap default G5 revised, H1–H6 added, R5–R7 revised, R41–R48 (new), stories 4–5 revised and 32–38 (new), Acceptance Criteria, Edge States and Out of Scope extended. Requirement and story numbers are kept · On cards only, moves FS-0007's collapse chevron (R5.1–R5.3) from the card head to the meter row (R44); FS-0007 (work-order) is not amended there, and its list rows keep their chevron as written · On note cards with steps, adds the meter row to FS-PGG2N R12's "except on its menu and drag handle" (R46); FS-PGG2N is shipped and not edited, and R12–R14 otherwise hold · Related FS: FS-FSFEC (milestones, progress, completion nudge, the bounded card's done chip), FS-12ZMF (plan sharing: who can reach a plan, and so its milestones), FS-0007 (collapse and expand), FS-PGG2N (note cards and their stretched link), FS-MKX8V (no chevron while searching) · Related ADRs: docs/adr/0014-milestones-are-a-client-reading-of-items.md, docs/adr/0002-contract-planes-code-first-openapi.md, docs/adr/0005-request-validation-and-contract-design.md
 
 ## Summary
 
@@ -63,7 +63,7 @@ marked *(charter default)*.
 | # | Question | Default | Reason |
 | --- | --- | --- | --- |
 | C1 | Address | `/plan/<planId>/m/<milestoneId>`, under a shared plan layout | A path reads better shared and bookmarked than `?milestone=`; a separate full page loses the shift-the-middle feel |
-| C2 | Way in | An explicit open button in the card header, plus "Open" in the card's item menu; clicking the title still renames | Keeps today's inline rename |
+| C2 | Way in | Clicking a milestone card's title opens its page (a real link); "Open" stays first in the card's item menu. Rename is the menu's Rename and the page *(revised 2026-12-14, H2: was "an explicit open button in the card header, plus Open in the item menu; clicking the title still renames")* | The owner: the head was too full, "maybe we just make clicking the name go to the detail page" |
 | C3 | Where the way in appears | Grid only in v1; the URL works however it is reached | Smaller v1 |
 | C4 | What the page holds | Title (editable), why it matters, next step, start/due dates (editable, existing editor and chip), progress (same measure as the card), every step (check, add, rename; notes shown as notes, not counted) | Option B |
 | C5 | Why it matters | Nullable item field `intention`, ≤ 280 chars, trimmed, empty clears to null, set through the existing item PATCH, edited only on the page, never on the card or at create; column on all items, exposed only for milestones; a quiet "Why does this matter?" prompt when empty | One schema; ADR-0014 |
@@ -87,7 +87,7 @@ sensible v1. Marked *(gap default)* in the requirements.
 | G2 | How the page loads | From the plan's long-term item list, the same list the grid reads, so progress and completeness agree with the card and the strip by construction. No new read endpoint |
 | G3 | A load that fails for a reason other than "not found / no access" | A retryable error state, never "not here" |
 | G4 | A milestone id that belongs to a different plan than the URL | "Not here" |
-| G5 | The open control | A real link (opens in a new tab, can be copied), always visible in a muted tone on milestone cards; never on note cards or steps |
+| G5 | The open control | The milestone card's title is the real link (opens in a new tab, can be copied); no separate control in the head; never on note cards or steps *(revised 2026-12-14, H2 and H4: was "a real link, always visible in a muted tone on milestone cards")* |
 | G6 | The page's item menu | Rename, Dates, Archive, Delete. No note/task flip, no move, no indent: each would turn the page's subject into something else |
 | G7 | Archiving from the page | Returns to the plan, like delete: an archived milestone is out of the plan |
 | G8 | What steps can do on the page | Check, add, rename only. Steps' other actions (dates, flip, archive, remove, move, drag) stay on the grid |
@@ -98,6 +98,36 @@ sensible v1. Marked *(gap default)* in the requirements.
 | G13 | Back's destination | Always the plan URL, not history-back: a bookmarked or shared link has no history to go back to |
 | G14 | Browser tab title | The milestone's title, so a bookmark names the milestone |
 | G15 | Page position on return | Not restored; the plan opens as on a fresh visit (view choice is already remembered per device) |
+
+### Charter defaults: the card head (2026-12-14)
+
+The owner, on the shipped card: "Top right shouldnt be the hide show arrow btw, it should be the
+..., shift everything over and think of a cleaner way to hide show cuz its too filled up there
+now, same with the exapdn button that goes into the detail page, maybe we just make clicking the
+name go to the detail page, double click to edit (or edit in the detail page), and put the expand
+icon somewhere else too." The card-drawings charter (approved 2026-12-14, no overrides) settled
+the rest as defaults. H1–H6 are that charter's C1–C6, renamed here so they don't collide with
+C1–C13 above. Each is folded into the requirements, marked *(charter default Hn)*.
+
+| # | Question | Default | Reason |
+| --- | --- | --- | --- |
+| H1 | Head order | Left to right: checkbox · title · ✦ (traced) · grip (on hover) · "..." at the far right | The owner: "it should be the ..." top right; "shift everything over" |
+| H2 | Way in | Clicking the title of a card that has a page opens it: a real link, so cmd-click opens a new tab. Rename is the menu's Rename and the milestone page. Overrides C2 | The owner: "make clicking the name go to the detail page" |
+| H3 | Double-click | No double-click rename | The first click has already navigated, so a double-click can't reach the card; the owner offered "(or edit in the detail page)" |
+| H4 | The open icon | Leaves the head. "Open" stays first in "..."; a small ↗ fades in after the title on hover | The owner: "put the expand icon somewhere else too"; the ↗ says the title goes somewhere |
+| H5 | Hide/show | The chevron moves from the head to the right end of the meter row, and the whole row toggles | The owner: "a cleaner way to hide show"; the meter row exists exactly when there are steps to hide, and a whole row is a bigger target than a 24px icon |
+| H6 | No page | Step rows, and cards with no page, keep click-to-rename | Nothing to open, so the click keeps its old job |
+
+### Gap defaults: the card head (2026-12-14)
+
+| # | Question | Default |
+| --- | --- | --- |
+| G16 | The title link's name for assistive tech | "Open ‹title›", as the icon link was, so the title is still announced and the action is said |
+| G17 | When the ↗ shows | On hover of the card or keyboard focus of the title link. It sits inside the link, decorative, not a tab stop of its own. Without hover (`(hover: none)`) it stays hidden: the title itself is the target |
+| G18 | The title link's look | The title's look as today (size, weight, wrapping, struck through and faded when closed); hover and focus tint it primary; keyboard focus shows a ring. No underline |
+| G19 | The row toggle's name and look | One button with `aria-expanded` and the chevron's label ("Collapse ‹title›" / "Expand ‹title›"). The chevron keeps today's look (muted, always visible, pointing right when collapsed and down when open), now at the row's right end |
+| G20 | Searching | No row toggle and no chevron while searching, as the head had none (FS-MKX8V R13): the row reads as today |
+| G21 | Rename from the menu on a milestone card | Inline on the card, as today: the input takes the title link's place until Enter, blur or Esc |
 
 ## Requirements
 
@@ -117,15 +147,64 @@ sensible v1. Marked *(gap default)* in the requirements.
 
 ### Way in
 
-- **R5.** Every milestone card in the grid carries an **open** control in its header: a link to
-  that milestone's page, named "Open ‹title›" for assistive tech, always visible in a muted tone
-  and brighter on hover or focus. Being a link, it can be opened in a new tab or copied.
-  *(charter default C2, gap default G5)*
-- **R6.** A milestone card's item menu gains an **Open** entry that navigates to the page. Steps,
-  note cards and list rows get neither the control nor the entry. *(charter default C2, C3)*
-- **R7.** Clicking a card's title still renames it inline. *(charter default C2)*
+- **R5.** *(revised 2026-12-14)* Every milestone card in the grid opens its page from its
+  **title**: the title is a link to that milestone's page, named "Open ‹title›" for assistive
+  tech. Being a link, it can be opened in a new tab (cmd- or ctrl-click, middle-click) or copied.
+  The head carries no separate open control (R42). *(charter default H2, H4; gap defaults G5,
+  G16)*
+- **R6.** *(revised 2026-12-14)* A milestone card's item menu has an **Open** entry, first in
+  the menu, that navigates to the page. Steps, note cards and list rows get neither the title
+  link nor the entry; a note card keeps its own way in (FS-PGG2N R12). *(charter default C2, C3,
+  H4)*
+- **R7.** *(revised 2026-12-14: was "clicking a card's title still renames it inline")* Clicking
+  a milestone card's title opens its page and never renames. A milestone is renamed from its
+  item menu's **Rename**, inline on the card (the input takes the title link's place; Enter or
+  blur saves, Esc cancels, empty keeps the old title), or on its page (R15). There is no
+  double-click rename. *(charter default H2, H3; gap default G21)*
 - **R8.** The list view gets no open affordance in v1; a milestone URL reached any other way
   (typed, bookmarked, shared) works. *(charter default C3)*
+
+### The card head (2026-12-14)
+
+These hold for milestone cards and note cards in the grid: every card `renderCard` draws.
+
+- **R41.** A card's head reads, left to right: the **checkbox** (milestone cards only; a note
+  card has none), the **title**, the traced mark **✦** when the card is traced (FS-FSFEC R33),
+  the drag **grip** (shown on hover, as today), and the item menu **"..."** at the far right.
+  Nothing sits after "...". *(charter default H1)*
+- **R42.** The head carries no open icon and no collapse chevron. When a milestone card is
+  hovered, or its title link has keyboard focus, a small **↗** fades in right after the title
+  text. It is part of the title link, decorative (hidden from assistive tech) and not a tab stop
+  of its own. Without hover (`(hover: none)`) it stays hidden. *(charter default H4; gap default
+  G17)*
+- **R43.** The title link keeps the title's look: its size and weight, wrapping, and struck
+  through and faded when closed. Hover and focus tint it primary; keyboard focus shows a focus
+  ring; it is never underlined. A drag still starts only on the grip, so pressing the title
+  never drags. *(gap default G18)*
+- **R44.** The collapse toggle (FS-0007 R5.3) lives in the **meter row**: the row under the head
+  that holds the progress meter, or "N notes" when the steps are all notes, and the date chip.
+  Its chevron sits at the row's right end, and the **whole row** is one toggle button: click,
+  tap, Enter or Space shows or hides the card's steps. It is named "Collapse ‹title›" or "Expand
+  ‹title›", carries `aria-expanded`, and its chevron points right when collapsed and down when
+  open, muted and always visible as today. It reads and writes the same collapse state as
+  before, so the per-device memory (FS-0007 R6) and Collapse all / Expand all (FS-0007 R7) are
+  unchanged. Toggling never ticks, renames or opens anything. *(charter default H5; gap default
+  G19)*
+- **R45.** The meter row is a toggle only when the card has steps and the grid is not searching.
+  While searching it has no chevron and toggles nothing, as the head had none (FS-MKX8V R13). A
+  card with no steps has no meter row and no toggle; its date chip shows as today. *(charter
+  default H5; gap default G20)*
+- **R46.** On a note card with steps, the meter row sits above the card's stretched link, so a
+  click on the row toggles instead of opening the note. Everywhere else on a note card, FS-PGG2N
+  R12 holds: a click opens the note page, except on its menu and grip. The note card's text,
+  link name ("Open note: ‹first line›") and menu are unchanged (FS-PGG2N R12, R14). *(charter
+  default H5, applied to note cards)*
+- **R47.** Where there is no page to open, a click on the text keeps renaming inline: task step
+  rows in a card, and a task card with no milestone page (an archived milestone card, or a grid
+  given no milestone address). Note rows keep their link (FS-PGG2N R13). The milestone page's
+  own title keeps renaming on click (R15). *(charter default H6)*
+- **R48.** The bounded card's done chip and its Show / Hide toggle (FS-FSFEC R69, R71) are
+  unchanged: they hide and show done steps, which is not the collapse R44 moves.
 
 ### The page
 
@@ -267,10 +346,11 @@ sensible v1. Marked *(gap default)* in the requirements.
 2. As a planner, I want that page to have a URL, so that I can bookmark it and come back to it.
 3. As a planner sharing a plan, I want to send a milestone's link to a plan member, so that we
    look at the same thing.
-4. As a planner, I want to open a milestone from its card with one obvious control, so that I
-   don't have to hunt for the way in.
-5. As a planner, I want clicking a card's title to keep renaming it, so that what I already know
-   still works.
+4. As a planner, I want to open a milestone by clicking its name on the card, so that the way in
+   is the thing I'm already looking at. *(revised 2026-12-14)*
+5. As a planner, I want to rename a milestone from its menu or on its page, so that naming stays
+   easy now that a click on the name opens it. *(revised 2026-12-14: was "clicking a card's title
+   to keep renaming it")*
 6. As a planner, I want to open a milestone in a new tab, so that I can keep the plan in view.
 7. As a planner, I want the page to replace only the middle of the plan, so that my daily list
    and the plan's title stay where they are.
@@ -316,6 +396,21 @@ sensible v1. Marked *(gap default)* in the requirements.
     client reading of items (ADR-0014).
 31. As a developer, I want the page to read the same item list the grid does, so that progress
     and completeness are computed once.
+32. As a planner, I want the "..." menu in a card's top right corner, so that the card's actions
+    are where I expect them.
+33. As a planner, I want a card's head to hold only its checkbox, its name and its menu, so that
+    a page of cards reads as names and not as a row of buttons.
+34. As a planner, I want to fold a card's steps by clicking its progress row, so that hiding and
+    showing has a big, obvious target that isn't crowding the head.
+35. As a planner, I want a small arrow to appear by a card's name when I point at it, so that I
+    can tell the name takes me somewhere.
+36. As a planner, I want cmd-click on a card's name to open its page in a new tab, so that I can
+    keep the plan in view.
+37. As a keyboard and screen-reader user, I want the card's name announced as "Open ‹title›" and
+    the progress row as "Collapse ‹title›" or "Expand ‹title›" with its state, so that both work
+    without seeing them.
+38. As a planner, I want note cards to have the same tidy head and the same progress-row fold,
+    so that milestones and notes behave alike in the grid.
 
 ## Acceptance Criteria
 
@@ -324,10 +419,26 @@ sensible v1. Marked *(gap default)* in the requirements.
 - [ ] Navigating plan → milestone → plan refetches neither the plan, the Daily list, the Calendar
       nor the video suggestions.
 - [ ] The plan route behaves as before: settings shift, archived view, toggle, paging, composer.
-- [ ] Every milestone card in the grid shows an open link named "Open ‹title›"; note cards,
-      steps and list rows show none.
-- [ ] A milestone card's item menu has Open; steps' and note cards' menus do not.
-- [ ] Clicking a card's title still renames it.
+- [ ] Every milestone card's title is a link to its page named "Open ‹title›"; note cards,
+      steps and list rows have no milestone link. *(revised 2026-12-14)*
+- [ ] A milestone card's item menu has Open, first; steps' and note cards' menus do not.
+- [ ] Clicking a milestone card's title opens its page and does not rename; Rename in its menu
+      renames inline on the card; a double-click does not rename. *(revised 2026-12-14)*
+- [ ] A card's head reads checkbox (milestones only), title, ✦ when traced, grip, then "..." as
+      its last control; it has no open icon and no chevron.
+- [ ] On hover of a milestone card, or focus of its title link, a ↗ shows after the title inside
+      the link; it is hidden from assistive tech and is not a tab stop.
+- [ ] A card with steps has its chevron at the right end of the meter row; clicking anywhere on
+      the row, or Enter or Space on it, hides and shows the steps, with `aria-expanded` and the
+      "Collapse ‹title›" / "Expand ‹title›" name; the state is the same one the list and
+      Collapse all use.
+- [ ] Toggling the row does not tick, rename or open the card.
+- [ ] While searching, the meter row has no chevron and toggles nothing.
+- [ ] On a note card with steps, clicking the meter row toggles and does not open the note;
+      clicking elsewhere on the card still opens it.
+- [ ] Task steps, archived milestone cards and cards in a grid with no milestone address still
+      rename on a click of their text.
+- [ ] The done chip and its Show / Hide toggle behave as before.
 - [ ] Back to plan navigates to `/plan/<planId>`; browser back returns to the previous page.
 - [ ] The tab title is the milestone's title on its page.
 - [ ] The page shows title + checkbox + menu, dates (or "Add dates"), progress, why it matters,
@@ -400,6 +511,18 @@ sensible v1. Marked *(gap default)* in the requirements.
 | Milestone URL opened by a plan member (FS-12ZMF) | Same page, same edit rights as the plan's routes give them (R36). |
 | Two levels of steps | Cannot exist (one nesting level, FS-0007); nothing to render. |
 | Item with `intention` set, later turned into a step or note | Value kept on the item, not shown anywhere (R25, R37). |
+| Cmd-, ctrl- or middle-click on a milestone card's title | The page opens in a new tab; the plan stays (R5). |
+| Rename chosen from a milestone card's menu | The title becomes an input in place; Enter or blur saves, Esc cancels, empty keeps the old title; then the title is a link again (R7). |
+| Double-click on a milestone card's title | The first click has navigated; nothing renames (R7). |
+| Archived milestone card, or a grid with no milestone address | No page: the title renames on click and shows no ↗ (R47). |
+| Card with no steps | No meter row, so no toggle; date chip as today (R45). |
+| Card collapsed | The meter row still shows, chevron pointing right; clicking it shows the steps (R44). |
+| Collapse all / Expand all | Folds and unfolds cards as before; each row's chevron follows (R44). |
+| Searching | The meter row reads as today with no chevron; every card draws open (R45, FS-MKX8V R13). |
+| Note card with steps, click on the meter row | Toggles; does not open the note (R46). |
+| Note card, click on its text or blank paper | Opens the note page, as FS-PGG2N R12 (R46). |
+| Touch device | No ↗; tapping the title opens the page; tapping the meter row toggles (R42, R44). |
+| Traced milestone card | ✦ sits after the title, before the grip (R41). |
 
 ## API surface
 
@@ -439,3 +562,11 @@ slice lands). Down drops the constraint and the column.
 - **AI help** to formulate a milestone's steps or its why (fireplace-ai, `feat/ai`).
 - **Making `intention` settable at create**, or using it in insights, search or events.
 - **Renaming code identifiers** from `grid` to `milestone`.
+- **Double-click to rename** a card's title (the owner's other option; H3).
+- **The list view's chevrons and rows.** FS-0007 holds there as written; only the card's toggle
+  moves (R44).
+- **The done chip's Show / Hide** (FS-FSFEC R69, R71): a different hide/show, unchanged (R48).
+- **A note card's way in.** It stays the stretched link of FS-PGG2N R12; the note card gains no
+  title link and no ↗.
+- **Opening a milestone from the meter row, the steps or the date chip.** The title, the menu's
+  Open and the done chip are the ways in.

@@ -816,6 +816,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plans/{id}/drawings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a plan drawing
+         * @description Creates a drawing in the plan from the title, the document and the thumbnail, placed last in the plan's order at version 1, and returns the new item and its version. Open to the plan's owner and members, else 404. The title must be 1 to 200 characters after trimming and the thumbnail a WebP or PNG image of at most 100 KiB, else 400 VALIDATION_FAILED. A body over 2 MiB (2,097,152 bytes), thumbnail included, is refused with 413 DRAWING_TOO_LARGE. Not idempotent: a repeated request creates a second drawing. The Drawing board and its link are never read or changed.
+         */
+        post: operations["createPlanDrawing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans/{id}/drawings/{itemId}": {
         parameters: {
             query?: never;
@@ -1348,6 +1368,19 @@ export interface components {
             /** @description user | ai | warning | insight | suggestion */
             type?: string;
         };
+        CreatePlanDrawingReq: {
+            /** @description The whole drawing, a JSON object owned by the client, stored and returned as sent */
+            document: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: byte
+             * @description The drawing's preview, base64: a WebP or PNG image of at most 100 KiB decoded, else 400 VALIDATION_FAILED
+             */
+            thumbnail: string;
+            /** @description The drawing's name, 1 to 200 characters after trimming, else 400 VALIDATION_FAILED */
+            title: string;
+        };
         CreatePlanReq: {
             description?: string;
             focus: string;
@@ -1702,6 +1735,15 @@ export interface components {
             outcome: "ordered" | "kept";
             /** @description The custom day plan as the key now serves it */
             plan: components["schemas"]["CustomDayPlanResponse"];
+        };
+        PlanDrawingCreatedResp: {
+            /** @description The new drawing, an item of type drawing, placed last in the plan */
+            item: components["schemas"]["ChecklistResp"];
+            /**
+             * Format: int64
+             * @description The drawing's version, 1: send it with the first save
+             */
+            version: number;
         };
         PlanDrawingResp: {
             /** @description The stored document, the same JSON value that was saved */
@@ -6250,6 +6292,105 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createPlanDrawing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Plan id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePlanDrawingReq"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDrawingCreatedResp"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

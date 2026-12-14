@@ -67,6 +67,9 @@ func (s *drawingStore) GetDrawingThumbnail(_ context.Context, req *pb.GetDrawing
 
 func (s *drawingStore) CreateDrawing(_ context.Context, req *pb.CreateDrawingRequest) (*pb.CreateDrawingResponse, error) {
 	s.create = req
+	if s.err != nil {
+		return nil, s.err
+	}
 	return &pb.CreateDrawingResponse{
 		Item:    &pb.ChecklistItem{Id: uuid.NewString(), PlanId: req.GetPlanId(), Description: req.GetTitle(), Type: "drawing", Sequence: "9"},
 		Version: 1,
@@ -74,7 +77,9 @@ func (s *drawingStore) CreateDrawing(_ context.Context, req *pb.CreateDrawingReq
 }
 
 // reached says whether any drawing request got to plan-service.
-func (s *drawingStore) reached() bool { return s.get != nil || s.save != nil || s.thumbReq != nil }
+func (s *drawingStore) reached() bool {
+	return s.get != nil || s.save != nil || s.thumbReq != nil || s.create != nil
+}
 
 var drawingUpdated = time.Date(2026, 12, 11, 9, 30, 0, 0, time.UTC)
 
@@ -438,5 +443,146 @@ func TestClientCreateDrawing_SendsTheCallerAndMapsTheItem(t *testing.T) {
 	}
 	if got.Version != 1 || got.Item.Type != "drawing" || got.Item.PlanID != planID || got.Item.Description != "Flow" {
 		t.Fatalf("created = %+v %+v", got, got.Item)
+	}
+}
+
+func drawingsURL(planID uuid.UUID) string { return "/api/plans/" + planID.String() + "/drawings" }
+
+// R224, R38, §API surface: the owner and a member create a drawing in the
+// plan as the caller, with the title, the document as sent and the thumbnail
+// with the type its leading bytes name; the answer is 201 with the new
+// drawing item and version 1.
+func TestCreatePlanDrawing_OwnerOrMember_Creates(t *testing.T) {
+	for _, rel := range []Relation{RelationOwner, RelationMember} {
+		t.Run(string(rel), func(t *testing.T) {
+			store := &drawingStore{}
+			planID, caller := uuid.New(), uuid.New()
+			api := newDrawingsAPI(t, store, rel, caller)
+
+			resp := api.Post(drawingsURL(planID), map[string]any{
+				"title": "Drawing for Ship it", "document": map[string]any{"version": 3, "shapes": []any{}}, "thumbnail": webpThumb,
+			})
+
+			if resp.Code != http.StatusCreated {
+				t.Fatalf("status = %d, want 201: %s", resp.Code, resp.Body.String())
+			}
+			req := store.create
+			if req.GetPlanId() != planID.String() || req.GetUserId() != caller.String() || req.GetTitle() != "Drawing for Ship it" ||
+				string(req.GetDocument()) != `{"shapes":[],"version":3}` ||
+				string(req.GetThumbnail()) != string(webpThumb) || req.GetThumbnailType() != "image/webp" {
+				t.Fatalf("plan-service got %v", req)
+			}
+			var got struct {
+				Item struct {
+					PlanID      string `json:"planId"`
+					Type        string `json:"type"`
+					Description string `json:"description"`
+				} `json:"item"`
+				Version int64 `json:"version"`
+			}
+			if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Version != 1 || got.Item.Type != "drawing" || got.Item.PlanID != planID.String() || got.Item.Description != "Drawing for Ship it" {
+				t.Fatalf("created = %s", resp.Body.String())
+			}
+		})
+	}
+}
+
+// R224, R47, §API surface: a stranger (or a missing plan) is 404 before
+// plan-service is asked; plan-service's InvalidArgument (title, thumbnail) is
+// 400 VALIDATION_FAILED, its NotFound 404 and unreachable 503; a document that
+// isn't an object, a missing field, an unknown member or a bad uuid is a shape
+// failure, 422, that never reaches plan-service (its VALIDATION_FAILED code is
+// set by the gateway's error factory, not installed here).
+func TestCreatePlanDrawing_Refusals(t *testing.T) {
+	valid := func() map[string]any {
+		return map[string]any{"title": "Flow", "document": map[string]any{}, "thumbnail": pngThumb}
+	}
+	with := func(k string, v any) map[string]any { b := valid(); b[k] = v; return b }
+	without := func(k string) map[string]any { b := valid(); delete(b, k); return b }
+	cases := []struct {
+		name     string
+		rel      Relation
+		err      error
+		plan     string
+		body     map[string]any
+		want     int
+		wantCode errcode.Code
+		reaches  bool
+	}{
+		{"stranger", RelationNone, nil, "", valid(), http.StatusNotFound, errcode.NotFound, false},
+		{"bad title or thumbnail", RelationMember, status.Error(codes.InvalidArgument, "title is empty"), "", with("title", "  "),
+			http.StatusBadRequest, errcode.ValidationFailed, true},
+		{"plan gone meanwhile", RelationMember, status.Error(codes.NotFound, "no plan"), "", valid(), http.StatusNotFound, errcode.NotFound, true},
+		{"plan-service down", RelationOwner, status.Error(codes.Unavailable, "down"), "", valid(),
+			http.StatusServiceUnavailable, errcode.ServiceUnavailable, true},
+		{"document is an array", RelationOwner, nil, "", with("document", []any{}), http.StatusUnprocessableEntity, "", false},
+		{"no document", RelationOwner, nil, "", without("document"), http.StatusUnprocessableEntity, "", false},
+		{"no title", RelationOwner, nil, "", without("title"), http.StatusUnprocessableEntity, "", false},
+		{"no thumbnail", RelationOwner, nil, "", without("thumbnail"), http.StatusUnprocessableEntity, "", false},
+		{"unknown member", RelationOwner, nil, "", with("version", 1), http.StatusUnprocessableEntity, "", false},
+		{"bad plan uuid", RelationOwner, nil, "nope", valid(), http.StatusUnprocessableEntity, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &drawingStore{err: tc.err}
+			api := newDrawingsAPI(t, store, tc.rel, uuid.New())
+			url := drawingsURL(uuid.New())
+			if tc.plan != "" {
+				url = "/api/plans/" + tc.plan + "/drawings"
+			}
+
+			resp := api.Post(url, tc.body)
+
+			if resp.Code != tc.want {
+				t.Fatalf("status = %d, want %d: %s", resp.Code, tc.want, resp.Body.String())
+			}
+			if store.reached() != tc.reaches {
+				t.Fatalf("reached plan-service = %v, want %v", store.reached(), tc.reaches)
+			}
+			if tc.wantCode != "" {
+				var p struct{ Code errcode.Code }
+				_ = json.Unmarshal(resp.Body.Bytes(), &p)
+				if p.Code != tc.wantCode {
+					t.Fatalf("code = %q, want %s", p.Code, tc.wantCode)
+				}
+			}
+		})
+	}
+}
+
+// R10, R224: the create body has putPlanDrawing's 2 MiB cap, thumbnail
+// included: exactly 2 MiB is created, one byte more is 413 before
+// plan-service is asked (LimitBody names it DRAWING_TOO_LARGE through the
+// gateway's error factory, which apierr's tests pin).
+func TestCreatePlanDrawing_BodyCap(t *testing.T) {
+	bodyOf := func(n int) string {
+		head := `{"title":"Flow","thumbnail":"` + base64.StdEncoding.EncodeToString(fullThumb()) + `","document":{"pad":"`
+		const tail = `"}}`
+		return head + strings.Repeat("x", n-len(head)-len(tail)) + tail
+	}
+	for _, tc := range []struct {
+		name string
+		size int
+		want int
+	}{
+		{"at the cap", DrawingMaxBodyBytes, http.StatusCreated},
+		{"one byte over", DrawingMaxBodyBytes + 1, http.StatusRequestEntityTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &drawingStore{}
+			api := newDrawingsAPI(t, store, RelationOwner, uuid.New())
+
+			resp := api.Post(drawingsURL(uuid.New()), "Content-Type: application/json", strings.NewReader(bodyOf(tc.size)))
+
+			if resp.Code != tc.want {
+				t.Fatalf("status = %d, want %d: %.300s", resp.Code, tc.want, resp.Body.String())
+			}
+			if store.reached() != (tc.want == http.StatusCreated) {
+				t.Fatalf("reached plan-service = %v", store.reached())
+			}
+		})
 	}
 }

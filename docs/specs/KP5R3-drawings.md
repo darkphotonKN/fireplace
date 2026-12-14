@@ -3119,6 +3119,385 @@ shape types (adds `pen`, R190). R137, R8, R49 and R83 apply to Pen strokes uncha
 - Continuing a stroke past the point cap as a second stroke.
 - Any server-side reading of strokes (ADR-0022).
 
+## Change: Margin drags that land, and a margin toggle
+Status: work-order
+Date: 2026-12-14
+
+The owner: "fix the fact that dragging a drawing in the margin to another card doesnt work so
+smoothly, it doesnt snap or show on the UX clearly which one its going to clip too, and there no
+success that shows ok this drawing clipped to this milestone now etc. There should also be a
+toggle to hide the margin and clips." Written `--from-thread` from those words and the card-drawings
+charter's defaults A1–A6 (approved as written, 2026-12-14). *charter default An* marks those, with
+the reason; *gap default* marks a detail picked here, with its reason.
+
+Today (base 74dde70) the margin reading is `components/PlanMargin.tsx`, laid out from
+`ChecklistGrid.tsx`, inside `Todo.tsx`'s one `DndContext` with `closestInSameSet`
+(`lib/sortableCollision.ts`). Every tile on the page is one sortable in the `MARGIN_SET`
+`SortableContext` with `rectSortingStrategy`, as if all the margins were one grid, so a tile
+dragged towards another row displaces tiles in rows it isn't over. The dragged element is the tile
+itself, moved by a transform at 0.4 opacity, with no overlay. A tile's drag targets are only the
+other tiles and an empty margin (`margin:<itemId>`, `MARGIN_DROP_PREFIX`): never a card, so the
+big thing the user aims at doesn't take the drop, and `closestCenter` can choose a tile in a
+neighbouring row over the row under the pointer. Only an empty margin shows a hint (its rule turns
+`border-primary/60` while hovered). `dropItem` turns the drop into an order (`placeAfterRow`,
+`moveDrawingOnto` in `lib/marginOrder.ts`) and `commitOrder` writes it: on success nothing is said,
+on failure the order is put back with "Could not move that item". There is no way to hide the
+margin. Client only: no endpoint, proto or storage changes.
+
+**This amends** G26 (the margin reading also needs the margin shown, R218), G28 (a row's card is a
+drop target, a drop on it lands last in the row, and the slot rule of R211 says where "at the drop
+point" is), R67, R68 and R72 (none of it draws while the margin is hidden), R69 (moves follow G28
+as amended here) and R71 (the list's drawing rows hide with the margin). R70 is unchanged: the
+Drawings filter ignores the toggle. G27, G30 and R57 hold as written.
+
+### Requirements
+
+- **R210.** **Drop targets.** While a drawing tile is dragged in the margin reading, each row on
+  the page with an item is one drop target spanning its card **and** its margin; the lead row's
+  margin is a target too. The target is the row under the pointer; in the gap between two rows it
+  is the row nearer the pointer vertically, so crossing a gap never blanks the target; outside the
+  margin reading's box there is none. Targets are this page's rows (FS-0009 R8.1). A card's own
+  drag is unchanged: cards still move among cards, by `closestInSameSet`. The new targeting is the
+  margin set's alone (a collision rule applied only when the dragged item is in `MARGIN_SET`).
+  *(charter default A1: the owner aims at the card, which is the large target; the narrow margin
+  alone was the only place a drop could land. Nearest row in a gap and margin-set only are gap
+  defaults: a target that flickers off between rows is the "not smooth" the owner named, and card
+  drags aren't part of the complaint)*
+- **R211.** **Where it lands.** With the pointer over the target row's card (the plan column), the
+  drawing lands **last** in that row's margin, after its last drawing. With the pointer over the
+  row's margin, it lands at the **slot** among that row's tiles: before the first tile whose
+  vertical centre is below the pointer, else last. An empty margin has one slot. Nothing else
+  moves: every other drawing keeps its neighbour and its place. The order is written as today,
+  one whole top-level permutation through `commitOrder` (FS-0009); a drop that leaves the order as
+  it was (its own place, or last in its own row when it already is last) sends nothing.
+  *(charter default A2, G28 kept: a drop on a card is "put it with this one"; dropping among tiles
+  still places it precisely. The slot rule is a gap default: one rule for both the open slot and
+  the drop, so what is shown is where it lands)*
+- **R212.** **What the drag shows.** *(charter default A2: the owner asked for a snap and to see
+  which card it will clip to)*
+  - A copy of the tile (a drag overlay, `DragOverlay` from the `@dnd-kit/core` already installed)
+    rides under the pointer from pickup with no lag. The original stays in its place at 0.4
+    opacity until the drop.
+  - The target row lights: its margin's dashed rule turns primary over a faint primary wash, and
+    its card takes a faint primary outline.
+  - An **open slot**, a dashed outline a tile's height, shows in the target margin where the
+    drawing will land (R211); the tiles below it in that row slide down to make room. When the
+    landing place is the drawing's own place, no slot is drawn: the faded original marks it.
+  - No tile in any other row moves during the drag. *(gap default: the shared grid strategy that
+    shifts tiles in rows the pointer isn't over is the stutter the owner saw)*
+  - The overlay carries a one-line caption naming the target, "beside ‹card›", or "at the top of
+    the margin" for the lead row (`besidePhrase`, G25). *(gap default: the owner's "show which
+    one", in the same words a caption already uses)*
+  - On a drop the overlay settles into the slot. A cancel (Escape, or a release with no target)
+    returns it to the original's place and sends nothing.
+- **R213.** **Every input.** Mouse (after 6 px), touch (after a 250 ms press) and keyboard (Space
+  on the grip picks up, the arrow keys move the overlay, Space drops, Escape cancels) all use
+  R210–R212. With no pointer (the keyboard), the target is the row whose box is nearest the
+  overlay's centre and the slot is found from the overlay's centre. After a drop that changes the
+  drawing's neighbour, the screen-reader announcement reads R215's toast words in place of
+  "moved to position n of m". *(gap default: the sensors are today's; the keyboard needs a point
+  to stand for the pointer)*
+- **R214.** **Reduced motion.** Under `prefers-reduced-motion: reduce`, tiles don't slide to open
+  the slot and the overlay doesn't settle: they jump. The lit row, the slot and R215's highlight
+  still show, the highlight as a steady ring. *(gap default: the cues carry the meaning, the motion
+  doesn't)*
+- **R215.** **Success.** When the reorder write succeeds and the drawing's neighbour (G25) is not
+  the one it had before, a toast reads **"Clipped ‹drawing› to ‹card›"** (the drawing's title, the
+  card by `itemName`, a note by its first line), or **"Moved ‹drawing› to the top of the margin"**
+  when it now sits in the lead row, with no Undo. The drawing's tile (or its list row) in its new
+  place takes the brief highlight G32's arrival gives (`ring-2 ring-primary/60`, 2 s,
+  `ARRIVAL_HIGHLIGHT_MS`). This holds for every move of a drawing that changes its neighbour: a
+  drop in any reading, or Move up / Move down carrying it into the next row. A move that keeps its
+  neighbour (within its row) shows neither, and a row's move never does: its drawings keep their
+  neighbour. *(charter default A3: the owner asked to be told "this drawing clipped to this
+  milestone now"; no Undo because a move is one drag or Move up/down away. Every reading and the
+  menu moves are a gap default: the same re-clip, told the same way)*
+- **R216.** **Failure.** A refused or failed reorder is handled as every reorder is today: the
+  order is put back and the toast reads "Could not move that item" (FS-0009 R9.2). No clip toast,
+  no highlight. *(charter default A4: one failure path for every reorder)*
+- **R217.** **The Margin toggle.** A glyph button in the item toolbar straight after collapse-all
+  (before Archived), styled as collapse-all, with the accessible name **"Margin"**, `aria-pressed`
+  true while the margin shows, and the tooltip "Hide the margin" or "Show the margin". It is
+  offered in the long-term list under the All filter, in both readings and at any width, while the
+  plan has at least one live drawing; not in the archived view, and not under Notes, Checklist or
+  Drawings, where it would do nothing. *(charter default A5: the owner asked for a toggle, and it
+  sits with the other view control of the same list. Glyph-only and when it is offered are gap
+  defaults: collapse-all's look, and a toggle over nothing reads as broken)*
+- **R218.** **Margin hidden.** While hidden, the All filter draws no drawing in any reading: no
+  margin column or header (so the grid is today's card grid: G26 isn't met), no tethers, tiles or
+  clips, no woven tiles in the narrow fold, no indented drawing rows in the list. No thumbnail is
+  fetched. Search under All doesn't match drawings. The Drawings filter and its pill count, and
+  the Notes and Checklist filters, are unchanged. A row's move still carries its drawings (they
+  are hidden siblings kept in place, R57), so showing the margin again finds every drawing beside
+  the item it was beside. "Board ↗" goes with the header; the top bar's board item (FS-3YT0H) is
+  the way to the board (R73). *(charter default A5: off means the plan reads as it did before
+  drawings; the Drawings filter is an explicit ask to see them)*
+- **R219.** **Remembered on this device.** The choice is kept in `localStorage` under one key for
+  every plan, `planMargin`, holding `"hidden"` while hidden; absent or anything else is shown. It
+  is read after mount, so the first paint shows the margin, as the grid/list view's `VIEW_KEY` is.
+  Every storage touch is guarded as `lib/collapsedGroups.ts` guards it: blocked or full storage
+  means shown, and the toggle still works for the session. Open tabs don't sync; each mount reads
+  the key. *(charter default A6: view state, like FS-0007 R6's collapse and the grid/list view,
+  which already live in `localStorage`; an account preference would need gateway storage
+  (ADR-0021), which the charter's Bounds exclude. No tab sync is a gap default: the view toggle
+  doesn't sync either)*
+- **R220.** **Arriving at a drawing with the margin hidden.** Opening
+  `/plan/<planId>#drawing-<itemId>` for one of the plan's live drawings while the margin is hidden
+  shows the margin (and remembers it) before G32's arrival runs. *(gap default: the board's clip
+  note and toast send the user there to see that drawing in its spot)*
+
+### Acceptance Criteria
+
+- [ ] Dragging a tile over a row's card lights that row's margin and card and opens a slot last
+      in its margin; releasing lands the drawing there and sends one whole top-level order.
+- [ ] Dragging over another row's margin opens the slot before the first tile whose centre is
+      below the pointer; releasing lands it there. Over an empty margin the slot is its first.
+- [ ] Between two rows the nearer row stays lit; outside the margin reading nothing is lit and a
+      release sends nothing.
+- [ ] During a drag no tile in a row other than the target moves; an overlay copy follows the
+      pointer, the original stays at 0.4 opacity, and the overlay's caption names the target.
+- [ ] A release on its own place, or on its own row's card when it is already last there, sends
+      nothing.
+- [ ] Card drags behave as before: cards move among cards, carrying their drawings.
+- [ ] Keyboard: Space, arrows, Space moves a drawing to another row with the same lit row and slot;
+      Escape cancels and sends nothing.
+- [ ] After a move that changes its neighbour (drag in the margin, the fold or the list, or Move
+      up/down), "Clipped ‹drawing› to ‹card›" shows (lead row: "Moved ‹drawing› to the top of the
+      margin") and the drawing is highlighted 2 s in its new place; a move within its row shows
+      neither.
+- [ ] A failed reorder puts the order back with "Could not move that item" and no clip toast.
+- [ ] With reduced motion the slot and highlight show without sliding or settling.
+- [ ] The Margin toggle shows after collapse-all under All when the plan has a live drawing, with
+      `aria-pressed` and the tooltip; it is absent under the other filters, in the archived view
+      and on a plan with no drawings.
+- [ ] Hidden: no margin, header, tiles, clips, woven tiles or drawing rows under All in either
+      reading or width, no thumbnail requests, search under All skips drawings; the Drawings
+      filter still lists them with their count.
+- [ ] Hidden, then a row moved, then shown: the row's drawings are still beside it.
+- [ ] The choice survives a reload and applies to every plan on the device; with storage
+      throwing, the margin shows and the toggle still works.
+- [ ] `/plan/<planId>#drawing-<id>` with the margin hidden shows the margin and runs the arrival.
+- [ ] Tests in `lib/marginOrder.test.ts` (end-of-row and slot placement), a new test for the
+      margin collision rule, `components/ChecklistGrid.test.tsx`, `components/Todo.drag.test.tsx`
+      and `components/Todo.drawings.test.tsx` (targets, toast, highlight, failure, toggle,
+      arrival) and the new storage helper's test cover the above; `npm test`, `npm run lint` and
+      `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Drop on its own row's card while already last | Nothing sent, no toast (R211). |
+| Drop within its own row to a new place | Order written, no toast, no highlight (R215). |
+| Pointer in the gap between rows | The nearer row stays the target (R210). |
+| Pointer outside the margin reading | No target; a release sends nothing (R210, R212). |
+| Drop into the lead row | Lands at the slot; toast "Moved ‹drawing› to the top of the margin" (R215). |
+| Drag near the page's edge | dnd-kit's auto-scroll, as today. |
+| Target row on another page | Not a target: drags stay on their page (FS-0009 R8.1). |
+| Searching | No grips, as today (FS-MKX8V R19); the toggle still works. |
+| Reorder refused (stale set after another member's change) or network down | Order put back, "Could not move that item" (R216). |
+| Drawing archived or deleted by another member mid-drag | As today: the reorder is refused and put back. |
+| Reduced motion | No slide or settle; steady ring (R214). |
+| Margin hidden, plan has no drawings left | Toggle not offered; the stored choice stays for the next drawing (R217, R219). |
+| Margin hidden, user switches to Drawings | Drawings listed as R70 has them (R218). |
+| Margin hidden, a new board copy or card drawing lands | Not drawn under All until shown (R218). |
+| Hash arrival while hidden | Margin shown and remembered, then the arrival (R220). |
+| Storage blocked, private mode or full | Shown; toggle works for the session (R219). |
+| Two tabs, toggled in one | The other keeps its state until it remounts (R219). |
+| Narrow fold | Toast and highlight as R215; drag targets as today (Out of Scope). |
+
+### Out of Scope
+
+- Cards as drop targets, the overlay and the open slot in the narrow fold or the list reading:
+  their drags keep G28 as before this section. Only R215, R216 and R218 reach them.
+- Undo on the clip toast; a toast for a row's move.
+- Replacing dnd-kit, or changing card or step drags and their collision rule.
+- Storing the toggle on the account or per plan, syncing it across tabs, or a toggle per row.
+- Hiding drawings outside the plan page (the board's clip note, the save dialog's mini-map).
+- Any server, contract or storage change.
+
+## Change: Create a drawing from a card
+Status: work-order
+Date: 2026-12-14
+
+The owner: "we wanna be able to click the '...' on the milestone cards and choose 'Create Drawing
+For...' or something along those lines, and its clipped automatically vs having to create one on
+the empty board and clipping there (but that should still work)". Written `--from-thread` from
+those words and the card-drawings charter's defaults B1–B5 (approved as written, 2026-12-14).
+*charter default Bn* marks those, with the reason; *gap default* marks a detail picked here, with
+its reason.
+
+Today a plan drawing enters only as a copy of the board (R28, and Out of Scope's "Creating a
+drawing directly in a plan"). plan-service's `CreateDrawing` RPC (R38) already makes a drawing in a
+plan from a title, a document and a thumbnail, placed last at version 1, and is used only by
+`createBoardCopy` (`internal/drawingboard/copy.go`). The gateway's plan drawing operations
+(`internal/gateway/plan/typed_drawings.go`) read, save and thumbnail a drawing behind the
+owner-or-member check (R47), and the role catalog (`internal/entitlements/catalog.go`, FS-Y3QMN
+R9) gates `createBoardCopy` and `updateBoardCopy` on `drawing_save_to_plan`. The item menu
+(`components/ItemActions.tsx`) has no create action. One additive gateway operation over the
+existing RPC, and the client: no proto, plan-service or migration change.
+
+**This amends** Out of Scope's "Creating a drawing directly in a plan (not from the board). A plan
+drawing enters only as a copy": a drawing can now also be made from a card (R221–R230). The board,
+its copies and its link are unchanged (R230). R47's list of plan drawing operations gains
+`createPlanDrawing`.
+
+### Requirements
+
+- **R221.** **The menu item.** **"Create drawing"** (lucide `PenLine`) in the item menu of a
+  live, top-level, long-term milestone or note on the plan page: its grid card, its card in the
+  narrow fold, and its list row. These are the items that head a margin row (G25). It comes
+  straight after Duplicate, before Make a task / Make a note. It is offered wherever that menu
+  offers Rename, and never on a drawing (R58 holds), a step, a daily item, an archived item, or
+  the milestone or note page's menu. *(charter default B1: every row with a margin can get a
+  drawing; "Create drawing" is shorter than the owner's "Create Drawing For…", and the card it is
+  for is the one whose menu is open. Its place in the menu is a gap default: beside the other
+  "make something from this" action)*
+- **R222.** **Who may.** The item is gated on `drawing_save_to_plan`, as Save to plan is (FS-Y3QMN
+  R9). A role without it sees the item disabled (`aria-disabled`) with "Members only · sign up
+  free" (FS-Y3QMN R33), and it never calls. While entitlements are pending or failed it shows its
+  member state; a `403 · FEATURE_NOT_IN_ROLE` refreshes them (FS-Y3QMN R31) and toasts that code's
+  message. Plan access is R47's: the owner and members. *(charter default B1: the same role policy
+  as Save to plan, since both put a drawing into a plan)*
+- **R223.** **What it makes.** A blank drawing titled **"Drawing for ‹card›"** (the card by
+  `itemName`, a note by its first line), cut to its first 200 characters as plan-service counts
+  them (Unicode code points, G8) with trailing whitespace trimmed. Its document is the blank
+  version-3 document (`drawingDocument([])`, R4), and its thumbnail is made on the client from no
+  shapes (`makeThumbnail([])`: the blank light paper, R49, G21). If no thumbnail can be made
+  (`ThumbnailError`), nothing is sent and the toast reads "Couldn't create the drawing. Please try
+  again.". *(charter default B2: the title says what it is for; the client owns the document and
+  makes every thumbnail, ADR-0022, R49)*
+- **R224.** **`createPlanDrawing`.** `POST /api/plans/{id}/drawings`, a typed operation beside the
+  plan drawing operations. In order: the role check (FS-Y3QMN R12: `403 · FEATURE_NOT_IN_ROLE`
+  before the body is validated), the owner-or-member check (R47: no relation or no plan is `404 ·
+  NOT_FOUND`), then plan-service's existing `CreateDrawing`, unchanged, with the title, the
+  document, the thumbnail and its type from its leading bytes (`ThumbnailType`). It answers 201
+  with the item (`type: "drawing"`, placed last in the plan, R38) and version 1. plan-service's
+  `InvalidArgument` (title empty or over 200 after trimming, a bad thumbnail) is `400 ·
+  VALIDATION_FAILED` and its `NotFound` is `404 · NOT_FOUND`, as putPlanDrawing maps them; the
+  shape is checked at the boundary (`422 · VALIDATION_FAILED`, ADR-0005); the body is capped at
+  2 MiB, as putPlanDrawing's, with `413 · DRAWING_TOO_LARGE` (R10). No new code (ADR-0004). It
+  never reads or writes the Drawing board or its link. It isn't idempotent: a repeated request
+  makes a second drawing, and the client never repeats one on its own. *(charter Bounds: one
+  operation over the existing RPC. The 2 MiB cap and no idempotency are gap defaults: the cap
+  every plan drawing body has, and a create the user started once is sent once)*
+- **R225.** **Classified.** The role catalog's `drawing_save_to_plan` gains `createPlanDrawing`,
+  so FS-Y3QMN R11's every-operation-classified test covers it and its documented errors gain 403
+  from the catalog (FS-Y3QMN R15). FS-Y3QMN's shipped table isn't edited; this section records the
+  addition. *(charter default B1)*
+- **R226.** **Clipped beside the card.** On 201 the client adds the item to the plan's list where
+  plan-service put it (last), then moves it to the **end of that card's margin**, after the card's
+  last drawing, with one reorder: the whole top-level permutation through the same placement R211
+  uses for a drop on a card (FS-0009). When the card's row is already the plan's last row, it is
+  already there and nothing is sent. If the reorder fails, the drawing stays last in the plan (the
+  order is put back as R216 puts it back) and the toast reads **"Created ‹drawing›, but couldn't
+  put it beside ‹card›. It's at the end of the plan."** *(charter default B3: plan-service places
+  every new drawing last (R38) and stays unchanged, so the client places it as any move does, G28)*
+- **R227.** **Then it opens.** Once the reorder settles (or none was needed), the client navigates
+  to `/plan/<planId>/d/<itemId>` (a push, so Back returns to the plan), which opens the blank
+  drawing in the editor at version 1 (R51–R54). When it was placed beside the card, R215's toast
+  "Clipped ‹drawing› to ‹card›" shows over the drawing page (the app-wide toaster survives the
+  navigation). *(charter default B4: the user asked for a drawing, so they get the canvas. The
+  toast is a gap default: B4 counted on R74's bar naming the margin place, which the owner's
+  2026-12-14 amendment dropped, so the toast says where it went instead)*
+- **R228.** **One at a time.** The plan page runs one create at a time: a "Create drawing" chosen
+  while another is in flight is ignored. The menu closes on the click, as every menu action does.
+  *(gap default: a double click makes one drawing)*
+- **R229.** **Refused.** On any refusal nothing navigates and the plan's list is unchanged. `403 ·
+  FEATURE_NOT_IN_ROLE` toasts that code's message (R222). Every other failure (`400`, `404`,
+  `413`, `422`, `503`, network) toasts "Couldn't create the drawing. Please try again.". The client
+  switches on `code`, never `detail` (ADR-0004). *(gap default: none of these is the user's to
+  fix, apart from the role)*
+- **R230.** **The board is unchanged.** Save to plan, the save dialog, Update the clip, the clip
+  note and the board's link work as R26–R35 and R64–R66 have them. A drawing made from a card is
+  not the board's linked copy, so it wears no clip and no "from your board" (G31). After it is
+  made it is a plan drawing like any other: edited on its page, renamed, moved, archived and
+  deleted as R44 and R58 have it. *(charter default B5: the owner's "but that should still work")*
+
+### Acceptance Criteria
+
+- [ ] A milestone card, a note card, a narrow-fold card and a top-level list row each show
+      "Create drawing" after Duplicate; a drawing, a step, an archived item and the milestone and
+      note pages' menus don't.
+- [ ] For a guest the item is disabled with "Members only · sign up free" and no request is sent.
+- [ ] Choosing it sends one `POST /api/plans/{id}/drawings` with `title` "Drawing for ‹card›",
+      the blank version-3 document and a blank WebP (or PNG) thumbnail; a 250-character card
+      title sends a 200-character title.
+- [ ] On 201 the plan sends one reorder placing the drawing after the card's last drawing (none
+      when the card's row is the last), then opens `/plan/<planId>/d/<itemId>` with "Clipped
+      ‹drawing› to ‹card›"; Back shows the new tile at the end of the card's margin.
+- [ ] A failed reorder leaves the drawing last in the plan, toasts "Created ‹drawing›, but
+      couldn't put it beside ‹card›. It's at the end of the plan." and still opens the page.
+- [ ] A refused create opens nothing, leaves the list unchanged and toasts per R229; a 403 also
+      refreshes entitlements.
+- [ ] A second "Create drawing" while one is in flight sends nothing.
+- [ ] Gateway: an owner and a member get 201 with a `drawing` item at version 1, placed last; a
+      stranger and an unknown plan get 404 and nothing is created; a guest gets 403 before the
+      body is read; an empty or 201-character title and a bad thumbnail get 400; a non-object
+      document, a missing field, an unknown member or a bad uuid get 422; a body over 2 MiB gets
+      413 `DRAWING_TOO_LARGE`; plan-service down gets 503.
+- [ ] The catalog test passes with `createPlanDrawing` under `drawing_save_to_plan`.
+- [ ] `make openapi client` regenerates `services/api-gateway/openapi.yaml` and
+      `client/src/api/generated/`, committed with the handler; `make gates` passes and reports no
+      breaking change.
+- [ ] Save to plan, Update the clip and the clip note behave as before.
+- [ ] Gateway tests in `internal/gateway/plan/typed_drawings_test.go` and
+      `internal/entitlements/catalog_test.go`; client tests in `components/ItemActions.test.tsx`,
+      `components/Todo.drawings.test.tsx` and `api/drawings.test.ts` cover the above; `go test
+      ./...` in services/api-gateway, `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Card title over 188 characters | The title is cut to 200 characters (R223). |
+| Note with an empty first line | `itemName`'s fallback names it, as every caption does (R223). |
+| Card's row is the plan's last row | Already at the end of its margin; no reorder (R226). |
+| Reorder refused (another member changed the plan) | Stays last; R226's toast; the page still opens. |
+| Plan deleted or access removed meanwhile | `404 · NOT_FOUND`; "Couldn't create the drawing" (R229). |
+| Guest, or role without `drawing_save_to_plan` | Item disabled; the server answers 403 if called (R222, R224). |
+| Entitlements pending or failed | Member state shown; a 403 refreshes them (R222). |
+| Thumbnail can't be encoded | Nothing sent; "Couldn't create the drawing" (R223). |
+| Double click, or a second card's item while one is in flight | One drawing (R228). |
+| Response lost, user tries again | A second drawing; delete the extra as any item (R224). |
+| Margin hidden (Change: Margin drags that land) | Made and opened; hidden under All on return (R218). |
+| Searching | Offered; placement is over the whole plan, not the search (R226). |
+| The board is linked to another copy | Unchanged; the new drawing wears no clip (R230). |
+
+### API surface
+
+**`CreatePlanDrawingReq`** (writable fields only; the plan is the path's, the caller the token's)
+
+| Field | Type | Notes |
+|---|---|---|
+| `title` | string, required | 1–200 characters after trimming: plan-service's rule (G8), so no `maxLength` in the schema |
+| `document` | object, required | Opaque (R9, ADR-0022): the client's blank document |
+| `thumbnail` | string (`format: byte`, base64), required | WebP or PNG, ≤ 100 KiB decoded (R42, a domain rule) |
+
+**`PlanDrawingCreatedResp`**
+
+| Field | Type | Notes |
+|---|---|---|
+| `item` | `ChecklistItemResponse` | The new drawing, `type: "drawing"`, placed last (R38) |
+| `version` | integer (int64, ≥ 1) | 1: the version the first save starts from |
+
+| Op | Method + Path | Query/Params | Request body | Response | Errors |
+|---|---|---|---|---|---|
+| createPlanDrawing | POST `/api/plans/{id}/drawings` | `id` uuid | `CreatePlanDrawingReq` (body ≤ 2 MiB) | 201 `PlanDrawingCreatedResp` | `400 · VALIDATION_FAILED` (title empty or over 200 after trimming, bad thumbnail); `401 · UNAUTHENTICATED`; `403 · FEATURE_NOT_IN_ROLE` (role lacks `drawing_save_to_plan`, before the body is read); `404 · NOT_FOUND` (no relation, no plan); `413 · DRAWING_TOO_LARGE`; `422 · VALIDATION_FAILED` (document not an object, missing field, unknown member, bad uuid); `503 · SERVICE_UNAVAILABLE` (plan-service unreachable: nothing written) |
+
+Additive: one new operation, no change to an existing one, no new code. `make gates` reports no
+breaking change. gRPC: `CreateDrawing` is used as R38 has it, unchanged; no proto change.
+
+### Out of Scope
+
+- Creating a drawing from the milestone page, a note page, the Drawings filter's add bar, a step
+  or the day plan.
+- Naming the drawing before it is made, templates, or starting from the board's contents.
+- Linking a card-made drawing to the board, or copying it onto the board.
+- Placing it at a chosen spot in the margin; it goes last beside its card (R226).
+- A plan-service placement field, or any proto, plan-service or migration change.
+- Undoing a create other than by deleting the drawing.
+
 ## Change: Bigger Hand, a Code face
 
 Hand looked too small: Caveat's glyphs sit small in their em, so at the same px as the other faces

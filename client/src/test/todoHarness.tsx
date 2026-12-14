@@ -46,6 +46,8 @@ export const api = {
   // The plan page never reads a drawing's document or the whole board (R59, R75).
   getPlanDrawing: apiFn(),
   getBoard: apiFn(),
+  // A drawing made from a card (FS-KP5R3 R224); a test that chooses Create drawing sets the answer.
+  createPlanDrawing: apiFn(),
 };
 
 export const toast = vi.fn();
@@ -100,6 +102,7 @@ vi.mock('@/api/board', () => ({
 vi.mock('@/api/drawings', () => ({
   getPlanDrawingThumbnail: (...a: unknown[]) => api.getPlanDrawingThumbnail(...a),
   getPlanDrawing: (...a: unknown[]) => api.getPlanDrawing(...a),
+  createPlanDrawing: (...a: unknown[]) => api.createPlanDrawing(...a),
 }));
 
 // jsdom has no object URLs; a tile turns its thumbnail into one and revokes it on unmount.

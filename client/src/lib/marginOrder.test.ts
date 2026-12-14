@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import type { ChecklistItem } from '@/services/api';
-import { moveDrawingOnto, moveDrawingStep, moveRowOnto, moveRowStep, placeAfterRow, planRows } from './marginOrder';
+import { moveDrawingOnto, moveDrawingStep, moveRowOnto, moveRowStep, placeAtSlot, placeLastInRow, planRows } from './marginOrder';
 
 /** FS-KP5R3 G28: a row (an item and the drawings after it) moves as one; the order sent is the whole set. */
 const it_ = (id: string, type: 'task' | 'note' | 'drawing' = 'task', parentId?: string): ChecklistItem => ({
@@ -66,13 +66,41 @@ describe('moveRowOnto', () => {
   });
 });
 
-describe('placeAfterRow', () => {
-  it("should put a drawing first in another row's margin, right after its item", () => {
-    expect(placeAfterRow(plan, 'd3', 'n1')).toEqual(['m1', 'd1', 'n1', 'd3', 'd2', 'm2']);
+// A drawing dropped in the margin reading (FS-KP5R3 R211): last in a row when let go over its
+// card, at a slot among its tiles when let go over its margin. Nothing else moves.
+describe('placing a drawing in a row', () => {
+  const led = [it_('d0', 'drawing'), it_('m1'), it_('d1', 'drawing'), it_('m2')];
+
+  it("should put a drawing after the last drawing in another row's margin", () => {
+    expect(placeLastInRow(plan, 'd1', 'n1')).toEqual(['m1', 'n1', 'd2', 'd1', 'm2', 'd3']);
+    expect(placeLastInRow(plan, 'd2', 'm1')).toEqual(['m1', 'd1', 'd2', 'n1', 'm2', 'd3']);
   });
 
-  it('should send nothing when the drawing is already there', () => {
-    expect(placeAfterRow(plan, 'd2', 'n1')).toBeNull();
+  it('should put a drawing straight after the item when its margin is empty, and last in the lead row', () => {
+    expect(placeLastInRow(led, 'd0', 'm2')).toEqual(['m1', 'd1', 'm2', 'd0']);
+    expect(placeLastInRow(led, 'd1', null)).toEqual(['d0', 'd1', 'm1', 'm2']);
+  });
+
+  it('should send nothing when the drawing is already last in that row', () => {
+    expect(placeLastInRow(plan, 'd2', 'n1')).toBeNull();
+    expect(placeLastInRow(led, 'd0', null)).toBeNull();
+  });
+
+  it("should put a drawing at a slot among the row's other drawings", () => {
+    const busy = [it_('m1'), it_('d1', 'drawing'), it_('d2', 'drawing'), it_('m2'), it_('d3', 'drawing')];
+    expect(placeAtSlot(busy, 'd3', 'm1', 0)).toEqual(['m1', 'd3', 'd1', 'd2', 'm2']);
+    expect(placeAtSlot(busy, 'd3', 'm1', 1)).toEqual(['m1', 'd1', 'd3', 'd2', 'm2']);
+    expect(placeAtSlot(busy, 'd3', 'm1', 9)).toEqual(['m1', 'd1', 'd2', 'd3', 'm2']);
+    // Within its own row, counted among the others.
+    expect(placeAtSlot(busy, 'd2', 'm1', 0)).toEqual(['m1', 'd2', 'd1', 'm2', 'd3']);
+  });
+
+  it('should send nothing for its own slot, a row that is not there, or a drawing that is not', () => {
+    const busy = [it_('m1'), it_('d1', 'drawing'), it_('d2', 'drawing'), it_('d3', 'drawing')];
+    expect(placeAtSlot(busy, 'd2', 'm1', 1)).toBeNull();
+    expect(placeAtSlot([it_('d0', 'drawing'), it_('m1')], 'd0', null, 0)).toBeNull();
+    expect(placeAtSlot(plan, 'd1', 'gone', 0)).toBeNull();
+    expect(placeAtSlot(plan, 'gone', 'm1', 0)).toBeNull();
   });
 });
 

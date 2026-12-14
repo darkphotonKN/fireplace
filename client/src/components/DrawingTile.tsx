@@ -103,6 +103,11 @@ export interface DrawingTileProps {
   /** Fades in where it landed, as a new card does. */
   arriving?: boolean;
   bind?: DragBinding['bind'];
+  /**
+   * The copy a drag's overlay carries (FS-KP5R3 R212): no link, and not the drawing's spot, so
+   * `#drawing-<id>` and every query for the tile still find the original.
+   */
+  copy?: boolean;
 }
 
 /**
@@ -122,30 +127,35 @@ export function DrawingTile({
   highlighted,
   arriving,
   bind,
+  copy = false,
 }: DrawingTileProps) {
   const thumbnail = useThumbnail(planId, item.id, item.updatedAt);
   return (
     <div
       {...bind}
-      id={drawingSpotId(item.id)}
-      data-drawing-tile={item.id}
+      id={copy ? undefined : drawingSpotId(item.id)}
+      data-drawing-tile={copy ? undefined : item.id}
+      data-drawing-copy={copy ? item.id : undefined}
       data-clipped={clipped || undefined}
       data-highlighted={highlighted || undefined}
       data-actions-anchor
       className={cn(
         'group/card relative rounded-tile border border-transparent bg-foreground/[0.04] p-2 pb-2.5 shadow-tile',
-        'transition-[border-color,box-shadow] duration-300 hover:border-primary/35 dark:border-border',
+        // Under reduced motion a highlight is a steady ring, never a fade (FS-KP5R3 R214).
+        'transition-[border-color,box-shadow] duration-300 motion-reduce:transition-none hover:border-primary/35 dark:border-border',
         tilt === 'left' && '-rotate-[0.6deg]',
         tilt === 'right' && 'rotate-[0.5deg]',
         highlighted && 'ring-2 ring-primary/60',
         arriving && 'animate-fadeIn'
       )}
     >
-      <Link
-        href={drawingPageHref(planId, item.id)}
-        aria-label={`Open drawing: ${item.description}`}
-        className="absolute inset-0 rounded-tile outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-      />
+      {!copy && (
+        <Link
+          href={drawingPageHref(planId, item.id)}
+          aria-label={`Open drawing: ${item.description}`}
+          className="absolute inset-0 rounded-tile outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+        />
+      )}
       {clipped && (
         <Paperclip
           aria-hidden

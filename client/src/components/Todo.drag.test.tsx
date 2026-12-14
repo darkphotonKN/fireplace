@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { api, item as baseItem, order, renderTodo } from '@/test/todoHarness';
+import { api, item as baseItem, order, renderTodo, setItemAreaWidth, toast } from '@/test/todoHarness';
+import { mockMatchMedia } from '@/test/motion';
 
 /**
  * FS-0009 R3, R4, R5, R8 — picking an item up and dropping it somewhere
@@ -166,6 +167,22 @@ describe('Todo drag to reorder', () => {
     });
   });
 
+  it.each([
+    ['narrow fold', 'grid'],
+    ['list', 'list'],
+  ] as const)(
+    'should say a drawing dropped into another row in the %s is clipped there (FS-KP5R3 R215)',
+    async (_, which) => {
+      await renderView(which, [item('A'), item('S', 'drawing'), item('B'), item('T', 'drawing')]);
+      expect(document.querySelector('[data-plan-margin]')).toBeNull();
+
+      await drag('item S', 'item T');
+
+      expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', expect.objectContaining({ ids: ['A', 'B', 'T', 'S'] }));
+      expect(toast).toHaveBeenCalledWith({ title: 'Clipped item S to item B' });
+    }
+  );
+
   it('should drag a step within its own card (R4.2)', async () => {
     await renderGrid([
       item('P'),
@@ -281,5 +298,277 @@ describe('Todo drag to reorder', () => {
         't22',
       ],
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The margin reading (FS-KP5R3 §Change: Margin drags that land, R210–R214).
+//
+// A geometry for the notebook page: each row 200px tall with 20px between,
+// its card in the plan column (x 0–452) and its margin beside it (x 470–700),
+// each tile 80px tall, 90px apart from the top of its margin.
+// ---------------------------------------------------------------------------
+
+const ROW = 200;
+const ROW_GAP = 20;
+const CARD_X = 200;
+const MARGIN_X = 585;
+
+const marginRowIndex = (el: Element) =>
+  Array.from(document.querySelectorAll('[data-margin-row]')).indexOf(el);
+
+function marginLayout() {
+  Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    // The drag overlay: where it was put, before its transform.
+    if (this.style?.position === 'fixed') {
+      const px = (v: string) => Number.parseFloat(v) || 0;
+      return new DOMRect(px(this.style.left), px(this.style.top), px(this.style.width), px(this.style.height));
+    }
+    const row = this.closest('[data-margin-row]');
+    if (!row) return new DOMRect(0, 0, 0, 0);
+    const top = marginRowIndex(row) * (ROW + ROW_GAP);
+    if (this.hasAttribute('data-margin-row')) return new DOMRect(0, top, 700, ROW);
+    if (this.hasAttribute('data-margin-cell')) return new DOMRect(470, top, 230, ROW);
+    if (this.hasAttribute('data-drawing-tile')) {
+      const tiles = Array.from(row.querySelectorAll('[data-drawing-tile]'));
+      return new DOMRect(470, top + tiles.indexOf(this) * 90, 230, 80);
+    }
+    if (this.hasAttribute('data-checklist-card')) return new DOMRect(0, top, 452, ROW);
+    return new DOMRect(0, 0, 0, 0);
+  };
+}
+
+const rowTop = (head: string) =>
+  marginRowIndex(document.querySelector(`[data-margin-row="${head}"]`)!) * (ROW + ROW_GAP);
+
+const tileCentre = (id: string) => {
+  const tile = document.querySelector(`[data-drawing-tile="${id}"]`)!;
+  const r = tile.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+};
+
+/** Pick drawing `id` up by its grip and move to `to`, then let go unless told not to. */
+const dragTile = (id: string, to: { x: number; y: number }, options: { drop?: boolean } = {}) =>
+  dragFrom(`item ${id}`, tileCentre(id), to, options);
+
+async function dragFrom(
+  label: string,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  options: { drop?: boolean } = {}
+) {
+  fireEvent.mouseDown(grip(label), { button: 0, clientX: from.x, clientY: from.y });
+  await settle();
+  fireEvent.mouseMove(document, { clientX: from.x, clientY: from.y + 10 });
+  await settle();
+  fireEvent.mouseMove(document, { clientX: to.x, clientY: to.y });
+  await settle();
+  if (options.drop === false) return;
+  fireEvent.mouseUp(document, { clientX: to.x, clientY: to.y });
+  await settle(CLICK_GUARD);
+}
+
+// M1 beside D1; M2 beside D2 and D3; M3 with an empty margin.
+const NOTEBOOK = () => [
+  item('M1'),
+  item('D1', 'drawing'),
+  item('M2'),
+  item('D2', 'drawing'),
+  item('D3', 'drawing'),
+  item('M3'),
+];
+
+async function renderMargin(items = NOTEBOOK()) {
+  setItemAreaWidth(1000, 800);
+  const view = await renderTodo(items, { view: 'grid' });
+  expect(document.querySelector('[data-plan-margin]')).not.toBeNull();
+  marginLayout();
+  return view;
+}
+
+describe('dragging a drawing in the margin reading', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("should land a drawing let go over another row's card last in that row's margin (R210, R211)", async () => {
+    await renderMargin();
+
+    await dragTile('D1', { x: CARD_X, y: rowTop('M2') + 150 });
+
+    expect(reorderChecklistItems).toHaveBeenCalledTimes(1);
+    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['M1', 'M2', 'D2', 'D3', 'D1', 'M3'],
+    });
+    // Saved, so it says where it went (R215).
+    expect(toast).toHaveBeenCalledWith({ title: 'Clipped item D1 to item M2' });
+  });
+
+  it("should land a drawing let go over a row's margin at the slot, and first in an empty margin (R211)", async () => {
+    await renderMargin();
+
+    // Between D2's centre (40px down M2's margin) and D3's (130px).
+    await dragTile('D1', { x: MARGIN_X, y: rowTop('M2') + 100 });
+    expect(reorderChecklistItems).toHaveBeenLastCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['M1', 'M2', 'D2', 'D1', 'D3', 'M3'],
+    });
+
+    await dragTile('D3', { x: MARGIN_X, y: rowTop('M3') + 150 });
+    expect(reorderChecklistItems).toHaveBeenLastCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['M1', 'M2', 'D2', 'D1', 'M3', 'D3'],
+    });
+  });
+
+  it('should light the target row, open a slot there and caption the overlay, moving no tile in another row (R212)', async () => {
+    await renderMargin();
+    const lit = () =>
+      Array.from(document.querySelectorAll('[data-drop-target]')).map((r) => r.getAttribute('data-margin-row'));
+    const slotIn = (head: string) =>
+      Array.from(document.querySelector(`[data-margin-row="${head}"] [data-margin-cell]`)!.children).map(
+        (el) => el.getAttribute('data-drawing-tile') ?? (el.hasAttribute('data-margin-slot') ? 'slot' : '?')
+      );
+
+    // Over M2's margin, above D3's centre: the slot opens between D2 and D3.
+    await dragTile('D1', { x: MARGIN_X, y: rowTop('M2') + 100 }, { drop: false });
+    expect(lit()).toEqual(['M2']);
+    expect(slotIn('M2')).toEqual(['D2', 'slot', 'D3']);
+    expect(document.querySelectorAll('[data-margin-slot]')).toHaveLength(1);
+    const overlay = document.querySelector('[data-drag-overlay]') as HTMLElement;
+    expect(within(overlay).getByText('beside item M2')).toBeInTheDocument();
+    expect(overlay.querySelector('[data-drawing-copy="D1"]')).not.toBeNull();
+    // The original stays faded in its place; nothing else is pushed about.
+    const original = document.querySelector('[data-drawing-tile="D1"]') as HTMLElement;
+    expect(original.style.opacity).toBe('0.4');
+    for (const tile of document.querySelectorAll<HTMLElement>('[data-drawing-tile]')) {
+      expect(tile.style.transform).toBe('');
+    }
+
+    // In the gap just below M2, M2 stays lit; past the bottom of the page nothing is.
+    fireEvent.mouseMove(document, { clientX: CARD_X, clientY: rowTop('M2') + ROW + 6 });
+    await settle();
+    expect(lit()).toEqual(['M2']);
+    expect(slotIn('M2')).toEqual(['D2', 'D3', 'slot']);
+    fireEvent.mouseMove(document, { clientX: CARD_X, clientY: rowTop('M3') + ROW + 50 });
+    await settle();
+    expect(lit()).toEqual([]);
+    expect(document.querySelector('[data-margin-slot]')).toBeNull();
+
+    // Let go there: nothing is sent.
+    fireEvent.mouseUp(document);
+    await settle(CLICK_GUARD);
+    expect(reorderChecklistItems).not.toHaveBeenCalled();
+  });
+
+  it("should send nothing for a release on its own place, or on its own row's card when already last (R211)", async () => {
+    await renderMargin();
+
+    await dragTile('D3', tileCentre('D3'));
+    await dragTile('D3', { x: CARD_X, y: rowTop('M2') + 100 });
+    expect(reorderChecklistItems).not.toHaveBeenCalled();
+  });
+
+  it('should keep card drags as they were: no overlay, and the card carries its drawings (R210)', async () => {
+    await renderMargin();
+
+    await dragFrom('item M3', { x: CARD_X, y: rowTop('M3') + 100 }, { x: CARD_X, y: rowTop('M1') + 100 }, { drop: false });
+    expect(document.querySelector('[data-drag-overlay]')).toBeNull();
+    expect(document.querySelector('[data-drop-target]')).toBeNull();
+    fireEvent.mouseUp(document);
+    await settle(CLICK_GUARD);
+
+    expect(reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['M3', 'M1', 'D1', 'M2', 'D2', 'D3'],
+    });
+  });
+
+  describe('the settle on drop, and reduced motion (R212, R214)', () => {
+    const realMatchMedia = window.matchMedia;
+    // A settle is dnd-kit animating the overlay home. jsdom has no Web Animations, and computes
+    // no matrix for the overlay's transform, which dnd-kit reads to start one: given both here.
+    let animate: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      animate = vi.fn(() => ({
+        set onfinish(done: () => void) {
+          setTimeout(done, 0);
+        },
+      }));
+      Element.prototype.animate = animate as unknown as Element['animate'];
+      const computed = window.getComputedStyle.bind(window);
+      vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+        const style = computed(el, pseudo);
+        const moved = /^translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec((el as HTMLElement).style?.transform ?? '');
+        if ((el as HTMLElement).style?.position !== 'fixed' || !moved) return style;
+        return new Proxy(style, {
+          get: (target, key) => {
+            if (key === 'transform') return `matrix(1, 0, 0, 1, ${moved[1]}, ${moved[2]})`;
+            const value = Reflect.get(target, key);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      });
+    });
+    afterEach(() => {
+      delete (Element.prototype as Partial<Element>).animate;
+      window.matchMedia = realMatchMedia;
+    });
+
+    it('should settle the overlay into place on drop', async () => {
+      mockMatchMedia({ reducedMotion: false });
+      await renderMargin();
+
+      await dragTile('D1', { x: CARD_X, y: rowTop('M2') + 150 });
+
+      expect(animate).toHaveBeenCalled();
+    });
+
+    it('should drop with no settle under reduced motion, the re-clip ring steady', async () => {
+      mockMatchMedia({ reducedMotion: true });
+      await renderMargin();
+
+      await dragTile('D1', { x: CARD_X, y: rowTop('M2') + 150 });
+
+      expect(reorderChecklistItems).toHaveBeenCalledTimes(1);
+      expect(animate).not.toHaveBeenCalled();
+      expect(document.querySelector('[data-drag-overlay]')).toBeNull();
+      // The highlight still shows, with no fade in or out (the tile's transition is off).
+      const tile = document.querySelector('[data-drawing-tile="D1"]');
+      expect(tile).toHaveAttribute('data-highlighted', 'true');
+      expect(tile).toHaveClass('ring-2', 'motion-reduce:transition-none');
+    });
+  });
+
+  it('should move a drawing to another row from the keyboard, and Escape should send nothing (R213)', async () => {
+    await renderMargin();
+    const key = (target: Element | Document, code: string) => {
+      fireEvent.keyDown(target, { key: code === 'Space' ? ' ' : code, code });
+      return settle();
+    };
+
+    grip('item D1').focus();
+    await key(grip('item D1'), 'Space');
+    await key(document, 'ArrowDown');
+    expect(document.querySelector('[data-drop-target]')?.getAttribute('data-margin-row')).toBe('M2');
+    await key(document, 'Escape');
+    expect(reorderChecklistItems).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-drop-target]')).toBeNull();
+
+    grip('item D1').focus();
+    await key(grip('item D1'), 'Space');
+    await key(document, 'ArrowDown');
+    await key(document, 'Space');
+    await settle(CLICK_GUARD);
+    const sent = reorderChecklistItems.mock.calls[0]?.[1] as { ids: string[] } | undefined;
+    // D1 is now beside M2, wherever in its margin the stop put it.
+    expect(sent?.ids.indexOf('D1')).toBeGreaterThan(sent?.ids.indexOf('M2') ?? Infinity);
+    expect(sent?.ids.indexOf('D1')).toBeLessThan(sent?.ids.indexOf('M3') ?? -Infinity);
   });
 });
