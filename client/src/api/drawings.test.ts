@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const api = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn() }));
+const api = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn(), POST: vi.fn() }));
 
 vi.mock('./client', () => ({
   api,
@@ -9,7 +9,13 @@ vi.mock('./client', () => ({
     Object.assign(new Error(`request failed with ${status}`), { code: error.code, status }),
 }));
 
-import { getPlanDrawing, getPlanDrawingThumbnail, savePlanDrawing, type PlanDrawing } from './drawings';
+import {
+  createPlanDrawing,
+  getPlanDrawing,
+  getPlanDrawingThumbnail,
+  savePlanDrawing,
+  type PlanDrawing,
+} from './drawings';
 
 /** FS-KP5R3 §API surface: getPlanDrawing, putPlanDrawing. */
 const PATH = '/api/plans/{id}/drawings/{itemId}';
@@ -25,6 +31,7 @@ const refused = (code: string, status: number) => ({ data: undefined, error: { c
 beforeEach(() => {
   api.GET.mockReset();
   api.PUT.mockReset();
+  api.POST.mockReset();
 });
 
 describe('getPlanDrawing', () => {
@@ -69,5 +76,23 @@ describe('getPlanDrawingThumbnail', () => {
   it('should throw the problem with its code', async () => {
     api.GET.mockResolvedValue(refused('NOT_FOUND', 404));
     await expect(getPlanDrawingThumbnail('plan-1', 'item-1')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
+describe('createPlanDrawing', () => {
+  it('should post the title, the document and the thumbnail, and resolve to the new drawing at version 1 (R224)', async () => {
+    const created = { item: { id: 'item-9', type: 'drawing', description: 'Drawing for Launch' }, version: 1 };
+    api.POST.mockResolvedValue({ data: created, error: undefined, response: { status: 201 } });
+    const body = { title: 'Drawing for Launch', document: { version: 3, shapes: [] }, thumbnail: 'UklGRg==' };
+
+    await expect(createPlanDrawing('plan-1', body)).resolves.toEqual(created);
+    expect(api.POST).toHaveBeenCalledWith('/api/plans/{id}/drawings', { params: { path: { id: 'plan-1' } }, body });
+  });
+
+  it('should throw the problem with its code', async () => {
+    api.POST.mockResolvedValue(refused('FEATURE_NOT_IN_ROLE', 403));
+    await expect(
+      createPlanDrawing('plan-1', { title: 't', document: {}, thumbnail: '' }),
+    ).rejects.toMatchObject({ code: 'FEATURE_NOT_IN_ROLE', status: 403 });
   });
 });

@@ -25,6 +25,7 @@ import {
   Maximize2,
   MoreHorizontal,
   Pencil,
+  PenLine,
   Trash2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -32,6 +33,7 @@ import { isNote } from '@/lib/milestones';
 import { parseDateOnly, toDateOnly } from '@/lib/itemDates';
 import { placePanel, type PanelPlacement } from '@/lib/panelPlacement';
 import { itemName } from '@/lib/noteText';
+import MembersOnly from '@/components/MembersOnly';
 import type { ChecklistItem } from '@/services/api';
 
 /**
@@ -87,6 +89,12 @@ export interface ItemActionsProps {
    * is handed over, and never for an archived item (R15).
    */
   onDuplicate?: () => void;
+  /**
+   * A blank drawing clipped beside the item (FS-KP5R3 R221): offered only
+   * where it is handed over, which is a live top-level milestone or note on
+   * the plan page. Gated on `drawing_save_to_plan` as Save to plan is (R222).
+   */
+  onCreateDrawing?: () => void;
   /** Extra classes for the trigger, e.g. when it should stay visible. */
   triggerClassName?: string;
   ref?: Ref<ItemActionsHandle>;
@@ -117,9 +125,9 @@ export default function ItemActions({
   ref,
   ...offered
 }: ItemActionsProps) {
-  // A drawing is never dated, converted, nested, duplicated or opened from
-  // here, whatever the caller hands over: its menu is Rename, Move up, Move
-  // down, Archive and Delete (FS-KP5R3 R58, G17, D12).
+  // A drawing is never dated, converted, nested, duplicated, opened or given
+  // a drawing from here, whatever the caller hands over: its menu is Rename,
+  // Move up, Move down, Archive and Delete (FS-KP5R3 R58, G17, D12).
   const {
     onSetDates,
     onToggleType,
@@ -127,6 +135,7 @@ export default function ItemActions({
     onOutdent,
     onOpen,
     onDuplicate,
+    onCreateDrawing,
   }: Partial<typeof offered> = item.type === 'drawing' ? {} : offered;
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -267,6 +276,7 @@ export default function ItemActions({
               (onToggleType ? 1 : 0) +
               (onOpen ? 1 : 0) +
               (onDuplicate ? 1 : 0) +
+              (onCreateDrawing ? 1 : 0) +
               (onIndent || onOutdent ? 1 : 0) +
               (onMoveUp ? 1 : 0) +
               (onMoveDown ? 1 : 0);
@@ -381,6 +391,24 @@ export default function ItemActions({
                     <Copy aria-hidden strokeWidth={1.75} className="h-4 w-4" />
                     Duplicate
                   </button>
+                )}
+                {onCreateDrawing && (
+                  // A role without it sees it disabled with the members' line
+                  // under it, and it never calls (R222, FS-Y3QMN R33).
+                  <MembersOnly feature="drawing_save_to_plan" className="px-2.5 pb-1.5 pl-9">
+                    {(allowed) => (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-disabled={allowed ? undefined : 'true'}
+                        className={cn(rowClass, !allowed && 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-foreground/75')}
+                        onClick={allowed ? run(onCreateDrawing) : undefined}
+                      >
+                        <PenLine aria-hidden strokeWidth={1.75} className="h-4 w-4" />
+                        Create drawing
+                      </button>
+                    )}
+                  </MembersOnly>
                 )}
                 {onToggleType && (
                   <button

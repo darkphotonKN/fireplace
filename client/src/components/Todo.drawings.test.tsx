@@ -1,15 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { ApiError, type Problem } from '@/api/client';
+import { ThumbnailError } from '@/drawing/thumbnail';
 import {
   api,
+  chooseAction,
   counter,
   drawing,
   item,
   nextPage,
+  order,
   renderTodo,
+  router,
   setItemAreaWidth,
+  toast,
   typeFilter,
 } from '@/test/todoHarness';
+
+/** The blank paper's thumbnail; jsdom has no canvas to make one (FS-KP5R3 R223). */
+const makeThumbnail = vi.hoisted(() => vi.fn());
+vi.mock('@/drawing/thumbnail', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  makeThumbnail: (...a: unknown[]) => makeThumbnail(...a),
+}));
 
 /** A loaded member: the board link is read for a role with drawing_board_sync (FS-Y3QMN R36). */
 vi.mock('@/context/EntitlementsContext', () => ({
@@ -304,5 +317,348 @@ describe('arriving at a drawing', () => {
     const cards = Array.from({ length: 13 }, (_, i) => item(`c${i + 1}`));
     await renderTodo(cards, { view: 'grid' });
     expect(counter()).toHaveTextContent('1 of 2');
+  });
+});
+
+describe('the Margin toggle', () => {
+  const marginButton = () => screen.queryByRole('button', { name: 'Margin' });
+
+  it('should sit after collapse-all under All on a plan with a drawing, and nowhere else (R217)', async () => {
+    const { unmount } = await renderTodo(
+      [item('M1'), item('S1', { parentId: 'M1' }), drawing('D1')],
+      { view: 'grid' }
+    );
+    const button = marginButton()!;
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect(button).toHaveAttribute('title', 'Hide the margin');
+    expect(button.previousElementSibling).toHaveTextContent('Collapse all');
+    expect(button.nextElementSibling).toHaveAccessibleName('Archived tasks');
+
+    fireEvent.click(typeFilter('Drawings 1'));
+    expect(marginButton()).toBeNull();
+    fireEvent.click(typeFilter('Notes'));
+    expect(marginButton()).toBeNull();
+    fireEvent.click(typeFilter('All'));
+    fireEvent.click(screen.getByRole('button', { name: 'Archived tasks' }));
+    expect(marginButton()).toBeNull();
+    unmount();
+
+    await renderTodo([item('M1')], { view: 'grid' });
+    expect(marginButton()).toBeNull();
+  });
+
+  it('should hide every drawing from All in the margin reading, remember it, and fetch no thumbnail (R218, R219)', async () => {
+    setItemAreaWidth(1000, 800);
+    const { unmount } = await renderTodo(sample(), { view: 'grid' });
+
+    fireEvent.click(marginButton()!);
+
+    expect(marginButton()).toHaveAttribute('aria-pressed', 'false');
+    expect(marginButton()).toHaveAttribute('title', 'Show the margin');
+    expect(document.querySelector('[data-plan-margin]')).toBeNull();
+    expect(document.querySelector('[data-drawing-tile]')).toBeNull();
+    expect(document.querySelectorAll('[data-checklist-card]')).toHaveLength(3);
+    expect(window.localStorage.getItem('planMargin')).toBe('hidden');
+    unmount();
+
+    // A reload: still hidden, and no thumbnail asked for (another plan reads the same key).
+    api.getPlanDrawingThumbnail.mockClear();
+    await renderTodo(sample(), { view: 'grid' });
+    await act(async () => {});
+    expect(marginButton()).toHaveAttribute('aria-pressed', 'false');
+    expect(document.querySelector('[data-drawing-tile]')).toBeNull();
+    expect(api.getPlanDrawingThumbnail).not.toHaveBeenCalled();
+
+    // The Drawings filter ignores the toggle (R70).
+    fireEvent.click(typeFilter('Drawings 3'));
+    expect(document.querySelectorAll('[data-drawing-tile]')).toHaveLength(3);
+  });
+
+  it('should hide drawings from the narrow fold, the list and the search under All (R218)', async () => {
+    window.localStorage.setItem('planMargin', 'hidden');
+    const area = setItemAreaWidth(700, 800);
+    const { unmount } = await renderTodo(sample(), { view: 'grid' });
+    await act(async () => {});
+    expect(document.querySelector('[data-drawing-tile]')).toBeNull();
+    // Offered at any width (R217), so the fold can bring them back.
+    expect(marginButton()).toHaveAttribute('aria-pressed', 'false');
+    area.resize(1000, 800);
+    expect(document.querySelector('[data-drawing-tile]')).toBeNull();
+    unmount();
+
+    await renderTodo([item('M1'), drawing('D1', { description: 'Worker pool sketch' })], { view: 'list' });
+    expect(screen.queryByText('Worker pool sketch')).toBeNull();
+    // Offered in either reading (R217).
+    expect(marginButton()).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.change(screen.getByLabelText('Search items'), { target: { value: 'worker' } });
+    expect(screen.getByText(/No items match/)).toBeInTheDocument();
+  });
+
+  it("should keep a row's drawings beside it when the row moves while hidden (R218, R57)", async () => {
+    setItemAreaWidth(1000, 800);
+    window.localStorage.setItem('planMargin', 'hidden');
+    await renderTodo(sample(), { view: 'grid' });
+
+    chooseAction('item M1', 'Move down');
+
+    expect(api.reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['N1', 'D2', 'M1', 'D1', 'M2', 'D3'],
+    });
+    fireEvent.click(marginButton()!);
+    expect(marginRows()).toEqual([
+      ['N1', ['D2']],
+      ['M1', ['D1']],
+      ['M2', ['D3']],
+    ]);
+  });
+
+  it('should leave drawings shown where the toggle is not offered, whatever is stored (R217, R218)', async () => {
+    // The plan route without the filter strip: no toggle, so a stored "hidden" can't apply.
+    setItemAreaWidth(1000, 800);
+    window.localStorage.setItem('planMargin', 'hidden');
+    await renderTodo(sample(), { view: 'grid', props: { enableTypeFilter: false } });
+    await act(async () => {});
+
+    expect(marginButton()).toBeNull();
+    expect(marginRows()).toEqual([
+      ['M1', ['D1']],
+      ['N1', ['D2']],
+      ['M2', ['D3']],
+    ]);
+  });
+
+  it('should show the margin, and the toggle still work, when storage throws (R219)', async () => {
+    setItemAreaWidth(1000, 800);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    });
+    // No view option: it would be stored, and the grid is the default anyway.
+    await renderTodo(sample());
+    expect(document.querySelector('[data-plan-margin]')).not.toBeNull();
+
+    fireEvent.click(marginButton()!);
+    expect(document.querySelector('[data-plan-margin]')).toBeNull();
+  });
+
+  it('should show the margin and run the arrival for #drawing-<id> while hidden (R220)', async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    window.localStorage.setItem('planMargin', 'hidden');
+    window.location.hash = '#drawing-D2';
+    try {
+      setItemAreaWidth(1000, 800);
+      await renderTodo(sample(), { view: 'grid' });
+
+      const tile = await waitFor(() => {
+        const el = document.querySelector('[data-drawing-tile="D2"]');
+        expect(el).not.toBeNull();
+        return el;
+      });
+      expect(tile).toHaveAttribute('data-highlighted', 'true');
+      expect(scrolled).toHaveBeenCalled();
+      expect(marginButton()).toHaveAttribute('aria-pressed', 'true');
+      expect(window.localStorage.getItem('planMargin')).toBeNull();
+    } finally {
+      window.location.hash = '';
+    }
+  });
+});
+
+describe('saying when a drawing is clipped to a new card', () => {
+  it('should toast "Clipped ‹drawing› to ‹card›" once the move is saved, and highlight it 2 s in its new place (R215)', async () => {
+    setItemAreaWidth(1000, 800);
+    await renderTodo(sample(), { view: 'grid' });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // D1 is the last drawing beside M1: one step down carries it to N1.
+      chooseAction('item D1', 'Move down');
+      await act(async () => {});
+
+      expect(toast).toHaveBeenCalledWith({ title: 'Clipped item D1 to item N1' });
+      expect(marginRows()).toEqual([
+        ['M1', []],
+        ['N1', ['D1', 'D2']],
+        ['M2', ['D3']],
+      ]);
+      const tile = () => document.querySelector('[data-drawing-tile="D1"]');
+      expect(tile()).toHaveAttribute('data-highlighted', 'true');
+      // Read out in the same words, not as a position (R213).
+      expect(screen.getByTestId('move-live')).toHaveTextContent('Clipped item D1 to item N1');
+
+      await act(async () => {
+        vi.advanceTimersByTime(2100);
+      });
+      expect(tile()).not.toHaveAttribute('data-highlighted');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('should say "Moved ‹drawing› to the top of the margin" for the lead row, and nothing for a move within a row or a row\'s move (R215)', async () => {
+    setItemAreaWidth(1000, 800);
+    await renderTodo([item('M1'), drawing('D1'), drawing('D2'), item('M2')], { view: 'grid' });
+
+    chooseAction('item D1', 'Move down');
+    chooseAction('item M2', 'Move up');
+    await act(async () => {});
+    expect(api.reorderChecklistItems).toHaveBeenCalledTimes(2);
+    expect(toast).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-highlighted]')).toBeNull();
+
+    // M2, then M1 with D2 and D1: D2 steps up beside M2, then before it into the lead row.
+    chooseAction('item D2', 'Move up');
+    await act(async () => {});
+    expect(toast).toHaveBeenLastCalledWith({ title: 'Clipped item D2 to item M2' });
+    chooseAction('item D2', 'Move up');
+    await act(async () => {});
+    expect(toast).toHaveBeenLastCalledWith({ title: 'Moved item D2 to the top of the margin' });
+  });
+});
+
+describe('creating a drawing from a card', () => {
+  const blank = { base64: 'BLANK', type: 'image/webp', bytes: 44 };
+  /** plan-service's answer: the drawing, placed last, at version 1 (R224). */
+  const createsAs = (id: string) =>
+    api.createPlanDrawing.mockImplementation(async (...args: unknown[]) => {
+      const { title } = args[1] as { title: string };
+      return { item: drawing(id, { description: title }), version: 1 };
+    });
+  const refusal = (code: string, status: number) => new ApiError({ code, status } as Problem, status);
+
+  it('should make a blank drawing, clip it last beside the card with one reorder, then open it (R223, R226, R227)', async () => {
+    setItemAreaWidth(1000, 800);
+    makeThumbnail.mockResolvedValue(blank);
+    createsAs('NEW');
+    await renderTodo(sample(), { view: 'grid' });
+
+    chooseAction('item M1', 'Create drawing');
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/plan/plan-1/d/NEW'));
+    expect(makeThumbnail).toHaveBeenCalledWith([]);
+    expect(api.createPlanDrawing).toHaveBeenCalledTimes(1);
+    expect(api.createPlanDrawing).toHaveBeenCalledWith('plan-1', {
+      title: 'Drawing for item M1',
+      document: { version: 3, shapes: [] },
+      thumbnail: 'BLANK',
+    });
+    // The whole top-level set, D1 kept before it: after the card's last drawing (R211, G28).
+    expect(api.reorderChecklistItems).toHaveBeenCalledTimes(1);
+    expect(api.reorderChecklistItems).toHaveBeenCalledWith('plan-1', {
+      scope: 'longterm',
+      parentId: null,
+      ids: ['M1', 'D1', 'NEW', 'N1', 'D2', 'M2', 'D3'],
+    });
+    expect(api.reorderChecklistItems.mock.invocationCallOrder[0]).toBeLessThan(
+      router.push.mock.invocationCallOrder[0]
+    );
+    expect(toast).toHaveBeenCalledWith({ title: 'Clipped Drawing for item M1 to item M1' });
+    expect(marginRows()[0]).toEqual(['M1', ['D1', 'NEW']]);
+  });
+
+  it("should send no reorder from the plan's last row, cut a long title to 200 code points, and offer it on no step (R223, R226)", async () => {
+    // Astral characters: a UTF-16 cut would keep 94 of them, not 188.
+    const long = '\u{1F525}'.repeat(250);
+    makeThumbnail.mockResolvedValue(blank);
+    createsAs('NEW');
+    await renderTodo([item('M1'), item('S1', { parentId: 'M1' }), item('M2', { description: long })], {
+      view: 'list',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for item S1' }));
+    expect(screen.queryByRole('menuitem', { name: 'Create drawing' })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    chooseAction(long, 'Create drawing');
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/plan/plan-1/d/NEW'));
+    const { title } = api.createPlanDrawing.mock.calls[0][1] as { title: string };
+    expect(title).toBe(`Drawing for ${'\u{1F525}'.repeat(188)}`);
+    expect(api.reorderChecklistItems).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith({ title: `Clipped ${title} to ${long}` });
+  });
+
+  it("should leave it last in the plan when the reorder fails, say so, and still open it (R226)", async () => {
+    makeThumbnail.mockResolvedValue(blank);
+    createsAs('NEW');
+    api.reorderChecklistItems.mockRejectedValue(new Error('conflict'));
+    await renderTodo([item('M1'), item('M2')], { view: 'list' });
+
+    chooseAction('item M1', 'Create drawing');
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/plan/plan-1/d/NEW'));
+    expect(toast).toHaveBeenCalledWith({
+      title: "Created Drawing for item M1, but couldn't put it beside item M1. It's at the end of the plan.",
+    });
+    expect(order()).toEqual(['item M1', 'item M2', 'Drawing for item M1']);
+  });
+
+  it("should say it couldn't put it beside a card archived while the create was in flight, and still open it (R226)", async () => {
+    makeThumbnail.mockResolvedValue(blank);
+    let answer!: (created: unknown) => void;
+    api.createPlanDrawing.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await renderTodo([item('M1'), item('M2')], { view: 'list' });
+
+    chooseAction('item M1', 'Create drawing');
+    await waitFor(() => expect(api.createPlanDrawing).toHaveBeenCalledTimes(1));
+    chooseAction('item M1', 'Archive');
+    await waitFor(() => expect(order()).toEqual(['item M2']));
+    await act(async () => answer({ item: drawing('NEW', { description: 'Drawing for item M1' }), version: 1 }));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/plan/plan-1/d/NEW'));
+    expect(toast).toHaveBeenCalledWith({
+      title: "Created Drawing for item M1, but couldn't put it beside item M1. It's at the end of the plan.",
+    });
+    expect(api.reorderChecklistItems).not.toHaveBeenCalled();
+    expect(order()).toEqual(['item M2', 'Drawing for item M1']);
+  });
+
+  it.each([
+    ['403 FEATURE_NOT_IN_ROLE', refusal('FEATURE_NOT_IN_ROLE', 403), 'Members only. Sign up free to use it.'],
+    ['404 NOT_FOUND', refusal('NOT_FOUND', 404), "Couldn't create the drawing. Please try again."],
+    ['a network failure', new TypeError('Failed to fetch'), "Couldn't create the drawing. Please try again."],
+  ])('should open nothing and change nothing on %s (R229)', async (_, err, words) => {
+    makeThumbnail.mockResolvedValue(blank);
+    api.createPlanDrawing.mockRejectedValue(err);
+    await renderTodo([item('M1'), item('M2')], { view: 'list' });
+
+    chooseAction('item M1', 'Create drawing');
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: words }));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(api.reorderChecklistItems).not.toHaveBeenCalled();
+    expect(order()).toEqual(['item M1', 'item M2']);
+  });
+
+  it('should send nothing when no thumbnail can be made (R223)', async () => {
+    makeThumbnail.mockRejectedValue(new ThumbnailError('not-encoded'));
+    await renderTodo([item('M1')], { view: 'list' });
+
+    chooseAction('item M1', 'Create drawing');
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Couldn't create the drawing. Please try again." }));
+    expect(api.createPlanDrawing).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('should run one create at a time on the plan page (R228)', async () => {
+    makeThumbnail.mockResolvedValue(blank);
+    let answer!: (created: unknown) => void;
+    api.createPlanDrawing.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await renderTodo([item('M1'), item('N1', { type: 'note' })], { view: 'list' });
+
+    chooseAction('item M1', 'Create drawing');
+    await waitFor(() => expect(api.createPlanDrawing).toHaveBeenCalledTimes(1));
+    chooseAction('item N1', 'Create drawing');
+    chooseAction('item M1', 'Create drawing');
+    await act(async () => {});
+    expect(api.createPlanDrawing).toHaveBeenCalledTimes(1);
+
+    await act(async () => answer({ item: drawing('NEW', { description: 'Drawing for item M1' }), version: 1 }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
   });
 });

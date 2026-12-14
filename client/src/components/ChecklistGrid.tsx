@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ChevronRight, Maximize2, Plus } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Plus } from 'lucide-react';
 import {
   SortableContext,
   rectSortingStrategy,
@@ -37,7 +37,9 @@ import { useFoldMotion, type CardFrame } from '@/lib/useFoldMotion';
 import type { ChecklistGroup } from '@/lib/nesting';
 import type { ChecklistItem } from '@/services/api';
 import { DrawingTile } from '@/components/DrawingTile';
-import { MARGIN_DROP_PREFIX, MARGIN_SET, PlanMargin } from '@/components/PlanMargin';
+import { PlanMargin } from '@/components/PlanMargin';
+import { MARGIN_SET } from '@/lib/marginCollision';
+import { besidePhrase } from '@/lib/margin';
 
 /**
  * The same groups the list renders, drawn as cards: one card per top-level
@@ -142,6 +144,13 @@ export interface ChecklistGridProps {
    */
   onDuplicate?: (id: string) => unknown;
   /**
+   * The menu's Create drawing on a live milestone or note card, grid and
+   * narrow fold alike (FS-KP5R3 R221): the cards that head a margin row. The
+   * caller makes the drawing and places it; never on a step, a drawing's tile
+   * or an archived card.
+   */
+  onCreateDrawing?: (id: string) => unknown;
+  /**
    * Where a note's own page lives (FS-PGG2N R12, R13). Given it, a note card
    * is one link there and a child note row's text is another. The caller
    * knows the plan and its URLs.
@@ -230,6 +239,7 @@ export default function ChecklistGrid({
   milestoneHref,
   onOpenMilestone,
   onDuplicate,
+  onCreateDrawing,
   noteHref,
   onEditNote,
   boundedCards = BOUNDED_MILESTONE_CARDS,
@@ -247,6 +257,8 @@ export default function ChecklistGrid({
   const [addText, setAddText] = useState('');
   const [isAdding, setIsAdding] = useState(false);
   const addInputRef = useRef<HTMLInputElement>(null);
+  // Prefixes the per-card ids the meter row's description points at.
+  const uid = useId();
 
   // Cards whose folded done steps are shown, by the chip's Show (R72). Memory
   // only, so it goes when the grid unmounts; paging only changes `groups`.
@@ -364,6 +376,98 @@ export default function ChecklistGrid({
     );
 
   /**
+   * A milestone card's title when it has a page: the way in (FS-043WP R5, R7,
+   * R42, R43). A real link, so cmd-, ctrl- and middle-click open a new tab;
+   * a click never renames, and Rename from the menu puts the input in its
+   * place (G21). The ↗ is the link's own, decorative, shown on card hover or
+   * keyboard focus and never on touch (G17).
+   */
+  const renderTitleLink = (item: ChecklistItem, href: string, className: string) =>
+    editingId === item.id ? (
+      renderInput(item, className)
+    ) : (
+      <Link
+        href={href}
+        aria-label={`Open ${item.description}`}
+        className={cn(
+          className,
+          'group/title min-w-0 flex-1 rounded-sm outline-none transition-colors',
+          'hover:text-primary focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-ring/60'
+        )}
+      >
+        {item.description}
+        <ArrowUpRight
+          aria-hidden
+          strokeWidth={1.75}
+          className={cn(
+            'ml-1 inline-block h-3.5 w-3.5 align-[-1px] opacity-0 transition-opacity',
+            'group-hover/card:opacity-100 group-focus-visible/title:opacity-100',
+            '[@media(hover:none)]:hidden'
+          )}
+        />
+      </Link>
+    );
+
+  /**
+   * A card's meter row: progress (or "N notes"), then the date chip. The
+   * meter is the whole point of the card: progress at a glance without
+   * opening anything. A block whose children are all notes has no progress to
+   * show, so it says what it holds instead. Outside a search the whole row
+   * folds the card, its chevron at the right end (FS-043WP R44), above a note
+   * card's stretched link (R46). Its name is the action (G19), so what it
+   * shows is its description.
+   */
+  const renderMeterRow = (
+    item: ChecklistItem,
+    {
+      done,
+      total,
+      noteCount,
+      collapsed,
+    }: { done: number; total: number; noteCount: number; collapsed: boolean }
+  ) => {
+    const shownId = `${uid}-meter-${item.id}`;
+    const shows = (
+      // `contents`: a wrapper the description can point at that leaves the
+      // pieces in the row's own flex layout.
+      <span id={shownId} className="contents">
+        {total > 0 ? (
+          <ProgressMeter done={done} total={total} />
+        ) : (
+          <span className="text-sm text-foreground/45">
+            {noteCount === 1 ? '1 note' : `${noteCount} notes`}
+          </span>
+        )}
+        <ItemDateChip item={item} />
+      </span>
+    );
+    // No toggle while searching: the card draws open (FS-MKX8V R13).
+    if (searching) {
+      return <div className="mt-2.5 flex items-center gap-2.5">{shows}</div>;
+    }
+    return (
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${itemName(item)}`}
+        aria-describedby={shownId}
+        onClick={() => onToggleCollapsed(item.id)}
+        className="group/meter relative z-10 mt-2.5 flex w-full items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+      >
+        {shows}
+        <ChevronRight
+          aria-hidden
+          className={cn(
+            '-mr-1 ml-auto h-4 w-4 shrink-0 text-foreground/35 transition-[transform,color] duration-200',
+            'group-hover/meter:text-primary group-focus-visible/meter:text-primary',
+            !collapsed && 'rotate-90'
+          )}
+        />
+      </button>
+    );
+  };
+
+  /**
    * A note's card text, upright on paper (FS-PGG2N R10, R11, R47, R48): the
    * card is already paper, so its text is set straight on it; a row's text
    * sits in a small chip of its own. Line breaks are kept and the text
@@ -432,6 +536,11 @@ export default function ChecklistGrid({
           ? children.filter((c) => drawnIds.has(c.id) || motion.leaving.has(c.id))
           : children;
         const isShown = shown.has(item.id);
+        const titleClass = cn(
+          'text-base leading-6 text-foreground',
+          children.length > 0 && 'font-medium',
+          item.done && 'line-through text-foreground/50'
+        );
 
         // One step's row content: the same whether it is drawn or folding out.
         const stepBody = (child: ChecklistItem, childHandle: ReactNode) => (
@@ -551,14 +660,9 @@ export default function ChecklistGrid({
               )}
               {isNote(item)
                 ? renderNoteText(item, 'card')
-                : renderText(
-                    item,
-                    cn(
-                      'text-base leading-6 text-foreground',
-                      children.length > 0 && 'font-medium',
-                      item.done && 'line-through text-foreground/50'
-                    )
-                  )}
+                : openHref
+                  ? renderTitleLink(item, openHref, titleClass)
+                  : renderText(item, titleClass)}
               {traced && (
                 <span
                   aria-hidden
@@ -567,19 +671,6 @@ export default function ChecklistGrid({
                 >
                   ✦
                 </span>
-              )}
-              {/* The way into the milestone's page: a real link, so it opens
-                  in a new tab and copies. Always there but muted, so a page
-                  of cards isn't a page of buttons; the title keeps renaming. */}
-              {openHref && (
-                <Link
-                  href={openHref}
-                  aria-label={`Open ${item.description}`}
-                  title="Open"
-                  className="mt-[1px] grid h-6 w-6 shrink-0 place-items-center rounded-md text-foreground/30 outline-none transition-colors hover:text-primary focus-visible:text-primary"
-                >
-                  <Maximize2 aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5" />
-                </Link>
               )}
               {handle && (
                 <span
@@ -603,47 +694,21 @@ export default function ChecklistGrid({
                   onEdit={editFor(item)}
                   onToggleType={() => onToggleType(item.id)}
                   onDuplicate={duplicateFor(item)}
+                  onCreateDrawing={
+                    onCreateDrawing && !item.archived
+                      ? () => onCreateDrawing(item.id)
+                      : undefined
+                  }
                   onArchive={() => onArchive(item.id)}
                   onDelete={() => onDelete(item.id)}
                   onSetDates={(start, due) => onSetDates(item.id, start, due)}
                   {...moveProps(item.id)}
                 />
               </span>
-              {/* No chevron while searching: the card draws open (FS-MKX8V R13). */}
-              {!searching && children.length > 0 && (
-                <button
-                  type="button"
-                  aria-expanded={!collapsed}
-                  aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${itemName(item)}`}
-                  onClick={() => onToggleCollapsed(item.id)}
-                  className="relative z-10 -mr-1 mt-[1px] grid h-6 w-6 shrink-0 place-items-center rounded-md text-foreground/35 outline-none transition-colors hover:text-primary focus-visible:text-primary"
-                >
-                  <ChevronRight
-                    aria-hidden
-                    className={cn(
-                      'h-4 w-4 transition-transform duration-200',
-                      !collapsed && 'rotate-90'
-                    )}
-                  />
-                </button>
-              )}
             </div>
 
-            {/* The meter is the whole point of the card: progress at a glance
-                without opening anything. A block whose children are all notes
-                has no progress to show, so it says what it holds instead. */}
-            {children.length > 0 && (
-              <div className="mt-2.5 flex items-center gap-2.5">
-                {total > 0 ? (
-                  <ProgressMeter done={done} total={total} />
-                ) : (
-                  <span className="text-sm text-foreground/45">
-                    {noteCount === 1 ? '1 note' : `${noteCount} notes`}
-                  </span>
-                )}
-                <ItemDateChip item={item} />
-              </div>
-            )}
+            {children.length > 0 &&
+              renderMeterRow(item, { done, total, noteCount, collapsed })}
             {children.length === 0 && (
               <ItemDateChip item={item} className="mt-2" />
             )}
@@ -860,9 +925,25 @@ export default function ChecklistGrid({
     </SortableItem>
   );
 
+  /** The copy of a drawing's tile a margin drag's overlay carries (R212). */
+  const renderTileCopy = (id: string) => {
+    const item = groups.find((g) => g.item.id === id)?.item;
+    return item ? (
+      <DrawingTile
+        copy
+        planId={drawings?.planId ?? ''}
+        item={item}
+        clipped={drawings?.clippedId === item.id}
+        title={item.description}
+        actions={null}
+      />
+    ) : null;
+  };
+
   const isDrawingGroup = (g: ChecklistGroup) => g.item.type === 'drawing';
   // Cards and tiles are separate drag sets: a card moves among cards, with its
-  // drawings (FS-KP5R3 G28), and a tile among tiles and empty margins.
+  // drawings (FS-KP5R3 G28), and a tile into a row of the margin reading
+  // (R210) or, folded, among the tiles.
   const cardIds = groups.filter((g) => !isDrawingGroup(g)).map((g) => g.item.id);
   const tileIds = groups.filter(isDrawingGroup).map((g) => g.item.id);
 
@@ -876,11 +957,14 @@ export default function ChecklistGrid({
           const beside = head ? row.slice(1) : row;
           return {
             key: head?.item.id ?? 'lead',
+            head: head?.item.id ?? null,
             card: head && renderCard(head),
             tiles: beside.map((g, i) => renderTile(g.item, i % 2 === 0 ? 'left' : 'right')),
-            dropId: head ? `${MARGIN_DROP_PREFIX}${head.item.id}` : undefined,
+            tileIds: beside.map((g) => g.item.id),
+            beside: besidePhrase(head ? { kind: 'item', item: head.item } : { kind: 'lead' }),
           };
         })}
+        copyOf={renderTileCopy}
       />
     ) : (
       // items-start so a one-line block stays one line instead of stretching to

@@ -1,23 +1,24 @@
 'use client';
 
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
-import { useDroppable } from '@dnd-kit/core';
+import { DragOverlay, useDndContext, useDroppable } from '@dnd-kit/core';
 import { cn } from '@/lib/utils';
 import { InfoTooltip } from '@/components/InfoTooltip';
+import { usePrefersReducedMotion } from '@/components/landing/motion/useMediaQuery';
+import {
+  isDrawingTile,
+  marginLandingOf,
+  marginRowDroppable,
+  type MarginLanding,
+} from '@/lib/marginCollision';
 
 /**
  * The item area's width, in px, at which the margin reading starts (FS-KP5R3 R67, G26). Under
  * it the margin folds into the card grid (R72). The area's own width, never the viewport's.
  */
 export const MARGIN_MIN_WIDTH = 900;
-
-/** The drag set every margin tile belongs to, and the empty margins drops can land in (G28). */
-export const MARGIN_SET = 'plan-margin';
-
-/** A drop into a row's margin that holds no drawing yet: `margin:<itemId>`. */
-export const MARGIN_DROP_PREFIX = 'margin:';
 
 /**
  * Whether `el` is at least `min` px wide, watched with a ResizeObserver. False until it mounts,
@@ -40,33 +41,151 @@ export function useWideEnough(el: HTMLElement | null, min: number = MARGIN_MIN_W
 
 export interface MarginRowView {
   key: string;
+  /** The row's item, or null for the lead row. */
+  head: string | null;
   /** The milestone or note card, or null for the lead row's empty plan cell. */
   card: ReactNode | null;
-  /** The drawing tiles beside it, in plan order. */
+  /** The drawing tiles beside it, in plan order, and their ids. */
   tiles: ReactNode[];
-  /** The id an empty margin takes drops under, for a row with an item. */
-  dropId?: string;
+  tileIds: string[];
+  /** Where a drawing dropped here goes, in words: "beside ‹card›" (G25, `besidePhrase`). */
+  beside: string;
 }
 
-/** A row's margin. An empty one still takes a drawing dropped into it (G28). */
-function MarginCell({ tiles, dropId }: { tiles: ReactNode[]; dropId?: string }) {
-  const empty = tiles.length === 0 && !!dropId;
-  const { setNodeRef, isOver } = useDroppable({
-    id: dropId ?? 'margin:none',
-    disabled: !empty,
-    data: { sortable: { containerId: MARGIN_SET } },
-  });
+/** What a drawing being dragged in the margin reading is over, or nulls for any other drag. */
+interface MarginDrag {
+  /** The drawing being dragged. */
+  tile: string | null;
+  /** Where it would land now (R211). */
+  landing: MarginLanding | null;
+  /** The height of the slot opened for it: the tile's own. */
+  slotHeight: number;
+}
+
+function useMarginDrag(): MarginDrag & { dragging: boolean } {
+  const { active, activeNodeRect, collisions } = useDndContext();
+  const tile = active && isDrawingTile(active.id, active.data) ? String(active.id) : null;
+  return {
+    dragging: !!active,
+    tile,
+    landing: tile ? marginLandingOf(collisions) : null,
+    slotHeight: activeNodeRect?.height ?? 0,
+  };
+}
+
+/**
+ * The open slot (R212): a dashed outline a tile's height where the drawing will land. It opens
+ * from nothing, so the tiles below it slide down; under reduced motion it just appears (R214).
+ */
+function OpenSlot({ height }: { height: number }) {
+  return (
+    <div data-margin-slot aria-hidden className="grid animate-foldIn motion-reduce:animate-none">
+      <div className="min-h-0 overflow-hidden">
+        <div
+          style={{ height }}
+          className="rounded-tile border-[1.5px] border-dashed border-primary/60 bg-primary/5"
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One row of the notebook page: its card and its margin, together one drop target for a drawing
+ * (R210). Lit while it is the target, with the slot open where the drawing would land, unless
+ * that is the drawing's own place: the faded original marks that (R212).
+ */
+function MarginRow({ row, drag }: { row: MarginRowView; drag: MarginDrag }) {
+  const target = marginRowDroppable({ key: row.key, head: row.head, tiles: row.tileIds });
+  // Measured once, at the drag's start: a slot that grows this row must not move the targets.
+  const noResize = { disabled: true };
+  const whole = useDroppable({ id: target.id, data: target.data, resizeObserverConfig: noResize });
+  const cell = useDroppable({ id: target.cellId, data: target.cellData, resizeObserverConfig: noResize });
+
+  const lit = drag.landing?.row === target.id;
+  const others = row.tileIds.filter((id) => id !== drag.tile);
+  const home = drag.tile !== null && row.tileIds.indexOf(drag.tile) === drag.landing?.slot;
+  const tiles = [...row.tiles];
+  if (lit && !home) {
+    const before = others[drag.landing!.slot];
+    const at = before === undefined ? tiles.length : row.tileIds.indexOf(before);
+    tiles.splice(at, 0, <OpenSlot key="open-slot" height={drag.slotHeight} />);
+  }
+
   return (
     <div
-      ref={empty ? setNodeRef : undefined}
-      data-margin-cell
-      className={cn(
-        'grid min-h-full content-start gap-3 self-stretch border-l-[1.5px] border-dashed border-input pl-3.5',
-        isOver && 'border-primary/60'
-      )}
+      ref={whole.setNodeRef}
+      data-margin-row={row.key}
+      data-drop-target={lit || undefined}
+      className="relative grid grid-cols-[minmax(0,1fr)_230px] items-start gap-[18px]"
     >
-      {tiles}
+      <div
+        className={cn(
+          'min-w-0 rounded-xl transition-shadow duration-300',
+          lit && 'ring-1 ring-primary/40'
+        )}
+      >
+        {row.card}
+      </div>
+      <div
+        ref={cell.setNodeRef}
+        data-margin-cell
+        className={cn(
+          'grid min-h-full content-start gap-3 self-stretch border-l-[1.5px] border-dashed border-input pl-3.5',
+          'transition-colors duration-300',
+          lit && 'border-primary bg-primary/5'
+        )}
+      >
+        {tiles}
+      </div>
+      {row.card && row.tiles.length > 0 && (
+        <span
+          aria-hidden
+          data-tether
+          className="pointer-events-none absolute left-[calc(100%-248px)] top-[34px] w-4 border-t-[1.5px] border-dashed border-primary/50"
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * The copy of the tile that rides under the pointer (R212), captioned with where it would land.
+ * Mounted only for a drawing's drag, and kept through its drop for the settle: a card's drag never
+ * has an overlay, so its feel is unchanged. Under reduced motion the drop doesn't settle (R214).
+ */
+function MarginDragOverlay({
+  drag,
+  dragging,
+  rows,
+  copyOf,
+}: {
+  drag: MarginDrag;
+  dragging: boolean;
+  rows: MarginRowView[];
+  copyOf: (id: string) => ReactNode;
+}) {
+  const reducedMotion = usePrefersReducedMotion();
+  const [settling, setSettling] = useState(false);
+  useEffect(() => {
+    if (dragging) setSettling(drag.tile !== null);
+  }, [dragging, drag.tile]);
+  if (drag.tile === null && (dragging || !settling)) return null;
+
+  const caption = drag.landing ? rows.find((r) => r.head === drag.landing!.head)?.beside : null;
+  return (
+    <DragOverlay dropAnimation={reducedMotion ? null : undefined} zIndex={50}>
+      {drag.tile !== null && (
+        <div aria-hidden data-drag-overlay className="cursor-grabbing">
+          <div className="rounded-tile shadow-lg">{copyOf(drag.tile)}</div>
+          {caption && (
+            <div className="mt-2 inline-flex max-w-full rounded-full bg-secondary px-2.5 py-0.5 text-xs text-secondary-foreground shadow-sm">
+              <span className="truncate">{caption}</span>
+            </div>
+          )}
+        </div>
+      )}
+    </DragOverlay>
   );
 }
 
@@ -92,9 +211,18 @@ function MarginInfo() {
  * The margin reading (FS-KP5R3 R67, R73): the plan as a notebook page. Each row is a card in the
  * wide plan column and, beside it in a narrow margin behind a dashed rule, the drawings that
  * follow it; a short dashed tether joins a row to its margin. A header names both columns and
- * carries the plan's way to the board. Layout only: the rows come in already made.
+ * carries the plan's way to the board. The rows come in already made; what a drawing's drag
+ * shows (the lit row, the open slot, the overlay) is drawn here (R212).
  */
-export function PlanMargin({ rows }: { rows: MarginRowView[] }) {
+export function PlanMargin({
+  rows,
+  copyOf,
+}: {
+  rows: MarginRowView[];
+  /** A copy of a drawing's tile, for the overlay that rides under the pointer. */
+  copyOf: (id: string) => ReactNode;
+}) {
+  const { dragging, ...drag } = useMarginDrag();
   return (
     <div data-plan-margin className="group/margin">
       <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_230px] gap-[18px] text-xs uppercase tracking-[0.06em] text-muted-foreground">
@@ -112,24 +240,11 @@ export function PlanMargin({ rows }: { rows: MarginRowView[] }) {
         </span>
       </div>
       <div className="space-y-3">
-      {rows.map((row) => (
-        <div
-          key={row.key}
-          data-margin-row={row.key}
-          className="relative grid grid-cols-[minmax(0,1fr)_230px] items-start gap-[18px]"
-        >
-          <div className="min-w-0">{row.card}</div>
-          <MarginCell tiles={row.tiles} dropId={row.card ? row.dropId : undefined} />
-          {row.card && row.tiles.length > 0 && (
-            <span
-              aria-hidden
-              data-tether
-              className="pointer-events-none absolute left-[calc(100%-248px)] top-[34px] w-4 border-t-[1.5px] border-dashed border-primary/50"
-            />
-          )}
-        </div>
-      ))}
+        {rows.map((row) => (
+          <MarginRow key={row.key} row={row} drag={drag} />
+        ))}
       </div>
+      <MarginDragOverlay drag={drag} dragging={dragging} rows={rows} copyOf={copyOf} />
     </div>
   );
 }

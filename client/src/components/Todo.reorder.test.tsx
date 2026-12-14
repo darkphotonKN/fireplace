@@ -101,7 +101,8 @@ describe('Todo reorder from the actions panel', () => {
       parentId: null,
       ids: ['A', 'B', 'S'],
     });
-    expect(screen.getByTestId('move-live').textContent).toBe('item S moved to position 3 of 3');
+    // It now sits beside B: read out as the re-clip, not a position (FS-KP5R3 R213).
+    expect(screen.getByTestId('move-live').textContent).toBe('Clipped item S to item B');
   });
 
   it('should move a drawing under the Drawings filter without trading rows with another drawing (G28)', async () => {
@@ -149,6 +150,19 @@ describe('Todo reorder from the actions panel', () => {
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({ title: expect.stringMatching(/move/i) })
     );
+  });
+
+  it('should put a drawing back with no clip toast or highlight when its re-clip fails (FS-KP5R3 R216)', async () => {
+    reorderChecklistItems.mockRejectedValue(new Error('nope'));
+    await renderList([item('A'), item('S', 'drawing'), item('B')]);
+
+    move('item S', 'Move down');
+
+    await waitFor(() => expect(order()).toEqual(['item A', 'item S', 'item B']));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Could not move that item' }));
+    expect(screen.getByText('item S').closest('li')).not.toHaveClass('ring-2');
+    expect(screen.getByTestId('move-live').textContent).toBe('');
   });
 
   it('should take its order from the server on a remount, not from what it did last (R1.1)', async () => {

@@ -4,6 +4,12 @@ import { act, cleanup, render, screen, fireEvent } from '@testing-library/react'
 import ItemActions, { type ItemActionsHandle } from './ItemActions';
 import type { ChecklistItem } from '@/services/api';
 
+let features: Record<string, boolean> | null = null;
+/** A member by default (null: every feature on, as before entitlements are read). */
+vi.mock('@/context/EntitlementsContext', () => ({
+  useEntitlements: () => ({ can: (feature: string) => features === null || features[feature] === true }),
+}));
+
 /**
  * One panel holding everything you can do to an item, floating beside it.
  * What is pinned here is the behaviour the old icon strip lost: a date RANGE
@@ -41,6 +47,7 @@ const day = (label: string) =>
 
 describe('ItemActions', () => {
   beforeEach(() => {
+    features = null;
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date(2026, 2, 1));
   });
@@ -131,6 +138,8 @@ describe('ItemActions', () => {
     const onOpen = vi.fn();
     open({ onOpen });
 
+    // First: with the head's open icon gone, the menu is the other way in (R6).
+    expect(screen.getAllByRole('menuitem')[0]).toHaveAccessibleName('Open');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).toBeNull();
@@ -171,6 +180,37 @@ describe('ItemActions', () => {
     expect(
       screen.getAllByRole('menuitem').map((r) => r.textContent)
     ).toEqual(['Rename', 'Move up', 'Move down', 'Archive', 'Delete']);
+  });
+
+  it('should offer Create drawing straight after Duplicate, and never on a drawing (FS-KP5R3 R221, R58)', () => {
+    const onCreateDrawing = vi.fn();
+    open({ onDuplicate: vi.fn(), onCreateDrawing });
+    const rows = screen.getAllByRole('menuitem').map((r) => r.textContent);
+    expect(rows.slice(rows.indexOf('Duplicate'), rows.indexOf('Duplicate') + 3)).toEqual([
+      'Duplicate',
+      'Create drawing',
+      'Make a note',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Create drawing' }));
+    expect(onCreateDrawing).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).toBeNull();
+    cleanup();
+
+    render(<ItemActions item={item({ type: 'drawing' })} {...handlers()} onCreateDrawing={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Learn Go' }));
+    expect(screen.queryByRole('menuitem', { name: 'Create drawing' })).toBeNull();
+  });
+
+  it('should show Create drawing disabled, members only, to a role without drawing_save_to_plan (R222)', () => {
+    features = {};
+    const onCreateDrawing = vi.fn();
+    open({ onCreateDrawing });
+    const row = screen.getByRole('menuitem', { name: 'Create drawing' });
+    expect(row).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(/Members only ·/)).toHaveTextContent('Members only · sign up free');
+
+    fireEvent.click(row);
+    expect(onCreateDrawing).not.toHaveBeenCalled();
   });
 
   it('should open its date picker when asked from outside the menu (FS-043WP R19)', () => {

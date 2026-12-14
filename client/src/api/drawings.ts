@@ -16,8 +16,30 @@ import { markTouchedToday } from "@/lib/touchedToday";
 export type PlanDrawing = components["schemas"]["PlanDrawingResp"];
 export type PlanDrawingSave = components["schemas"]["PutPlanDrawingReq"];
 export type PlanDrawingSaved = components["schemas"]["PlanDrawingSavedResp"];
+export type NewPlanDrawing = components["schemas"]["CreatePlanDrawingReq"];
+export type PlanDrawingCreated = components["schemas"]["PlanDrawingCreatedResp"];
 
 const PATH = "/api/plans/{id}/drawings/{itemId}";
+
+/**
+ * Makes a drawing in the plan from a title, a document and a thumbnail (R224): the item, placed last
+ * in the plan, at version 1. Gated on `drawing_save_to_plan`, so a role without it is refused
+ * `FEATURE_NOT_IN_ROLE` before the body is read. Not idempotent: a repeat makes a second drawing,
+ * so it is never retried. It creates a plan item, so it counts as touching the plan today
+ * (FS-KSJFR R11, R12).
+ */
+export const createPlanDrawing = async (
+  planId: string,
+  drawing: NewPlanDrawing,
+): Promise<PlanDrawingCreated> => {
+  const { data, error, response } = await api.POST("/api/plans/{id}/drawings", {
+    params: { path: { id: planId } },
+    body: drawing,
+  });
+  if (error) throw apiErrorFrom(error, response.status);
+  markTouchedToday();
+  return data!;
+};
 
 /** The drawing's document as stored, at its version (R52). A read never writes. */
 export const getPlanDrawing = async (planId: string, itemId: string): Promise<PlanDrawing> => {

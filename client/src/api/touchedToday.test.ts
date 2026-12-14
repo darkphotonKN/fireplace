@@ -40,7 +40,7 @@ import {
   archiveChecklistItem,
   deleteChecklistItem,
 } from './checklists';
-import { savePlanDrawing } from './drawings';
+import { createPlanDrawing, savePlanDrawing } from './drawings';
 import { createBoardCopy, updateBoardCopy } from './board';
 
 const succeed = () => {
@@ -92,6 +92,10 @@ const mutations: [string, () => Promise<unknown>][] = [
   [
     'savePlanDrawing',
     () => savePlanDrawing('plan-1', 'item-1', { document: { version: 3, shapes: [] }, version: 1, thumbnail: 'UklGRg==' }),
+  ],
+  [
+    'createPlanDrawing',
+    () => createPlanDrawing('plan-1', { title: 't', document: { version: 3, shapes: [] }, thumbnail: 'UklGRg==' }),
   ],
   [
     'createBoardCopy',

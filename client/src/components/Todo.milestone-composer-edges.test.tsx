@@ -93,7 +93,8 @@ describe('Todo new-milestone composer, when the plan moves under it', () => {
       await renderTodo();
       await startFilling(user);
 
-      await user.click(within(card('new1')!).getByText('Launch'));
+      // The title opens the page (FS-043WP R7); Rename comes from the menu.
+      await cardAction(user, 'Launch', 'Rename');
       const rename = screen.getByRole('textbox', { name: 'Rename Launch' });
       await user.clear(rename);
       await user.type(rename, 'Go live{Enter}');

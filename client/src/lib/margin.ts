@@ -61,6 +61,37 @@ export function besidePhrase(neighbour: Neighbour): string {
   return neighbour.kind === 'lead' ? 'at the top of the margin' : `beside ${itemName(neighbour.item)}`;
 }
 
+/**
+ * What a move that re-clips a drawing says (FS-KP5R3 R215): "Clipped ‹drawing› to ‹card›" (a note
+ * by its first line), or "Moved ‹drawing› to the top of the margin" for the lead row. The toast's
+ * words and the move's announcement both, and a drawing made from a card says the same.
+ */
+export function clipToastWords(drawing: { description: string }, neighbour: Neighbour): string {
+  return neighbour.kind === 'lead'
+    ? `Moved ${drawing.description} to the top of the margin`
+    : `Clipped ${drawing.description} to ${itemName(neighbour.item)}`;
+}
+
+const sameNeighbour = (a: Neighbour, b: Neighbour) =>
+  a.kind === 'lead' ? b.kind === 'lead' : b.kind === 'item' && a.item.id === b.item.id;
+
+/**
+ * What moving drawing `drawingId` from order `before` to order `after` says (R215): the
+ * `clipToastWords` of its new neighbour when the move changed it, or null when it didn't (a move
+ * within its row, a row carrying its drawings) or `drawingId` is not a live drawing.
+ */
+export function reclipWords<T extends MarginItem>(
+  before: readonly T[],
+  after: readonly T[],
+  drawingId: string
+): string | null {
+  const now = neighbourOf(after, drawingId);
+  if (!now) return null;
+  const was = neighbourOf(before, drawingId);
+  if (was && sameNeighbour(was, now)) return null;
+  return clipToastWords(after.find((i) => i.id === drawingId)!, now);
+}
+
 /** A drawing's spot in its plan (G32): the plan opens on its page, scrolled to it. */
 export function drawingSpotHref(planId: string, itemId: string): string {
   return `/plan/${planId}#drawing-${itemId}`;

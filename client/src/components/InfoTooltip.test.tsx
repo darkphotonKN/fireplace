@@ -56,7 +56,10 @@ describe('PlanMargin "i" (FS-KP5R3)', () => {
   it('should say what the margin is for, shown only while the margin or its header is hovered, or on focus', () => {
     render(
       <DndContext>
-        <PlanMargin rows={[{ key: 'r1', card: <div>Card</div>, tiles: [], dropId: 'margin:r1' }]} />
+        <PlanMargin
+          rows={[{ key: 'r1', head: 'r1', card: <div>Card</div>, tiles: [], tileIds: [], beside: 'beside Card' }]}
+          copyOf={() => null}
+        />
       </DndContext>
     );
     const button = screen.getByRole('button', { name: 'What the margin is for' });
