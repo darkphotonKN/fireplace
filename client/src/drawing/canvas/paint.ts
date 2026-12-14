@@ -1,4 +1,4 @@
-import { curveShaft, lineArrowheads, lineShaft, pieceArrowheads, pieceShaft, type Arrowhead } from '../model/arrowhead'
+import { chevronArms, curveShaft, headLook, lineArrowheads, lineShaft, notchPoint, pieceArrowheads, pieceShaft, sketchArms, type Arrowhead, type HeadLook } from '../model/arrowhead'
 import { boxCentre, trimmedPiece } from '../model/bind'
 import { cornerRadius, type Corners } from '../model/corners'
 import { isBent, type CurvePiece } from '../model/curve'
@@ -289,14 +289,16 @@ function strokeInk(ctx: CanvasRenderingContext2D, ink: string, width: number, ba
 function paintLine(
   ctx: CanvasRenderingContext2D,
   line: LineGeometry,
-  { stroke, strokeWidth }: Readonly<Pick<LineShape, 'stroke' | 'strokeWidth'>>,
+  { stroke, strokeWidth, font }: Readonly<Pick<LineShape, 'stroke' | 'strokeWidth' | 'font'>>,
   backdrop: Backdrop,
   piece: CurvePiece | null = null,
 ): void {
   const bent = isBent(line)
-  const { curve, shaft, heads } = piece ? pieceParts(piece, bent, line, strokeWidth) : {
-    curve: bent ? curveShaft({ ...line, strokeWidth }) : null,
-    shaft: bent ? null : lineShaft({ ...line, strokeWidth }),
+  // The heads are drawn in the line's font's look (§Change: Arrowheads by font); the shaft stays plain.
+  const look = headLook({ font })
+  const { curve, shaft, heads } = piece ? pieceParts(piece, bent, line, strokeWidth, look) : {
+    curve: bent ? curveShaft({ ...line, strokeWidth }, look) : null,
+    shaft: bent ? null : lineShaft({ ...line, strokeWidth }, look),
     heads: lineArrowheads({ ...line, strokeWidth }),
   }
   const { colour, halo } = paintedInk(stroke, backdrop)
@@ -313,10 +315,7 @@ function paintLine(
       ctx.lineTo(shaft.x2, shaft.y2)
       ctx.stroke()
     }
-    for (const head of heads) {
-      traceArrowhead(ctx, head)
-      ctx.fill()
-    }
+    for (const head of heads) paintArrowhead(ctx, head, look)
   })
 }
 
@@ -376,8 +375,8 @@ interface LineParts {
 }
 
 /** The parts of a trimmed line's painted `piece` (R173): a straight line's piece is straight, so its shaft is a segment. */
-function pieceParts(piece: CurvePiece, bent: boolean, arrows: Readonly<ArrowFlags>, strokeWidth: number): LineParts {
-  const along = pieceShaft(piece, arrows, strokeWidth)
+function pieceParts(piece: CurvePiece, bent: boolean, arrows: Readonly<ArrowFlags>, strokeWidth: number, look: HeadLook): LineParts {
+  const along = pieceShaft(piece, arrows, strokeWidth, look)
   const heads = pieceArrowheads(piece, arrows, strokeWidth)
   if (bent || !along) return { curve: along, shaft: null, heads }
   return { curve: null, shaft: { x1: along.start.x, y1: along.start.y, x2: along.end.x, y2: along.end.y }, heads }
@@ -390,12 +389,44 @@ function traceCurve(ctx: CanvasRenderingContext2D, { start, control, end }: Curv
   ctx.quadraticCurveTo(control.x, control.y, end.x, end.y)
 }
 
-function traceArrowhead(ctx: CanvasRenderingContext2D, [tip, left, right]: Arrowhead): void {
+/**
+ * One head in its look, in the colour and width already set: solid a filled triangle, notched the
+ * triangle with a notch cut into its base, both filled; sketch two bowed arms with round ends, and
+ * chevron two straight arms with a sharp join, both stroked. Caps and joins are restored after.
+ */
+function paintArrowhead(ctx: CanvasRenderingContext2D, head: Arrowhead, look: HeadLook): void {
+  const [tip, left, right] = head
   ctx.beginPath()
-  ctx.moveTo(tip.x, tip.y)
-  ctx.lineTo(left.x, left.y)
-  ctx.lineTo(right.x, right.y)
-  ctx.closePath()
+  if (look === 'solid' || look === 'notched') {
+    ctx.moveTo(tip.x, tip.y)
+    ctx.lineTo(left.x, left.y)
+    if (look === 'notched') {
+      const notch = notchPoint(head)
+      ctx.lineTo(notch.x, notch.y)
+    }
+    ctx.lineTo(right.x, right.y)
+    ctx.closePath()
+    ctx.fill()
+    return
+  }
+  ctx.save()
+  if (look === 'sketch') {
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    for (const { control, end } of sketchArms(head)) {
+      ctx.moveTo(tip.x, tip.y)
+      ctx.quadraticCurveTo(control.x, control.y, end.x, end.y)
+    }
+  } else {
+    const [a, b] = chevronArms(head)
+    ctx.lineCap = 'butt'
+    ctx.lineJoin = 'miter'
+    ctx.moveTo(a.x, a.y)
+    ctx.lineTo(tip.x, tip.y)
+    ctx.lineTo(b.x, b.y)
+  }
+  ctx.stroke()
+  ctx.restore()
 }
 
 /**

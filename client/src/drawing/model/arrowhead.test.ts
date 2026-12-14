@@ -4,7 +4,13 @@ import {
   ARROWHEAD_LENGTH,
   arrowheadLength,
   arrowheadPoints,
+  chevronArms,
+  CHEVRON_SHARE,
   curveShaft,
+  headLook,
+  NOTCH_SHARE,
+  notchPoint,
+  sketchArms,
   lineArrowheads,
   lineShaft,
   pieceArrowheads,
@@ -226,5 +232,51 @@ describe('pieceArrowheads and pieceShaft', () => {
   it('should be the whole piece with no heads, and give none', () => {
     expect(pieceShaft(piece, { startArrow: false, endArrow: false }, 2)).toEqual(piece)
     expect(pieceArrowheads(piece, { startArrow: false, endArrow: false }, 2)).toEqual([])
+  })
+})
+
+describe('head looks by font (FS-KP5R3 §Change: Arrowheads by font)', () => {
+  // A head with its tip at (100, 0), pointing along +x, at stroke width 2 (length 10).
+  const head = arrowheadPoints({ x: 100, y: 0 }, { x: 0, y: 0 }, 2)!
+  const baseX = 100 - 10 * Math.cos(ARROWHEAD_HALF_ANGLE)
+
+  it('should give each font its look, no font being Plain\'s solid triangle', () => {
+    expect(['plain', 'fireplace', 'hand', 'code'].map((font) => headLook({ font: font as never }))).toEqual(['solid', 'notched', 'sketch', 'chevron'])
+    expect(headLook({})).toBe('solid')
+  })
+
+  it('should notch on the axis, NOTCH_SHARE of the way from the tip to the base', () => {
+    const notch = notchPoint(head)
+
+    expect(notch.x).toBeCloseTo(100 - NOTCH_SHARE * (100 - baseX))
+    expect(notch.y).toBeCloseTo(0)
+  })
+
+  it('should end the chevron\'s arms CHEVRON_SHARE of the way to each corner', () => {
+    const [a, b] = chevronArms(head)
+
+    expect(dist(head[0], a)).toBeCloseTo(CHEVRON_SHARE * 10)
+    expect(dist(head[0], b)).toBeCloseTo(CHEVRON_SHARE * 10)
+    expect(a.y * b.y).toBeLessThan(0)
+  })
+
+  it('should draw the V with a full left arm and a shorter right one, each bowed away from the other', () => {
+    const [left, right] = sketchArms(head)
+
+    expect(left.end).toEqual(head[1])
+    expect(dist(head[0], right.end)).toBeCloseTo(0.82 * 10)
+    // Each control point sits further from the axis than its arm's midpoint.
+    expect(Math.abs(left.control.y)).toBeGreaterThan(Math.abs(left.end.y) / 2)
+    expect(Math.abs(right.control.y)).toBeGreaterThan(Math.abs(right.end.y) / 2)
+    expect(Math.sign(left.control.y)).toBe(Math.sign(left.end.y))
+  })
+
+  it('should stop the shaft at each look\'s own depth: the base, inside the notch, or the tip', () => {
+    const line = { x1: 0, y1: 0, x2: 100, y2: 0, startArrow: false, endArrow: true, strokeWidth: 2 }
+
+    expect(lineShaft(line)?.x2).toBeCloseTo(baseX)
+    expect(lineShaft(line, 'notched')?.x2).toBeCloseTo(95.5)
+    expect(lineShaft(line, 'sketch')?.x2).toBe(100)
+    expect(lineShaft(line, 'chevron')?.x2).toBe(100)
   })
 })

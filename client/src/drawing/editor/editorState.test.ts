@@ -9,6 +9,7 @@ import { buildText, newTextStyle, type Font, type TextMeasurer } from '../model/
 import { fakeTextMeasurer } from '../test/fakeTextMeasurer'
 import {
   draftPreview,
+  drawingFont,
   editorReducer,
   gestureInProgress,
   initialEditorState,
@@ -2532,13 +2533,14 @@ describe('editorReducer the Current style', () => {
   it('should not change the Current style when a shape is selected', () => {
     const styled: Shape = { ...existing, stroke: '#2f9e44' }
 
-    const next = run(initialEditorState([styled]), [
+    const start = initialEditorState([styled])
+    const next = run(start, [
       { type: 'pressAt', point: { x: 5, y: 5 }, shift: false },
       { type: 'moveEnd', point: { x: 5, y: 5 }, shift: false },
     ])
 
     expect(next.selectedIds).toEqual(new Set(['old']))
-    expect(next.currentStyle).toBe(initialEditorState().currentStyle)
+    expect(next.currentStyle).toBe(start.currentStyle)
   })
 
   describe('with a text edit open', () => {
@@ -4043,3 +4045,21 @@ describe('editorReducer: bound ends follow box edits and come loose (FS-KP5R3 R1
   })
 })
 
+
+describe('the drawing keeps its font (FS-KP5R3 §Change: The drawing keeps its font)', () => {
+  const pen: PenShape = { id: 'p', type: 'pen', points: [0, 0, 10, 10], stroke: '#1e1e1e', strokeWidth: 2 }
+
+  it('should start the Current font as the newest text, box or line\'s, passing over Pen strokes', () => {
+    const hand: Shape = { ...existing, id: 'h', font: 'hand' }
+    const code: Shape = { ...existing, id: 'c', font: 'code' }
+
+    expect(drawingFont([code, hand, pen])).toBe('hand')
+    expect(initialEditorState([code, hand, pen]).currentStyle).toEqual({ ...DEFAULT_CURRENT_STYLE, font: 'hand' })
+  })
+
+  it('should start Plain on an empty drawing, one of Pen strokes only, or one whose newest shape is Plain', () => {
+    expect(initialEditorState().currentStyle).toEqual(DEFAULT_CURRENT_STYLE)
+    expect(drawingFont([pen])).toBe('plain')
+    expect(drawingFont([{ ...existing, id: 'h', font: 'hand' }, existing])).toBe('plain')
+  })
+})

@@ -368,7 +368,23 @@ export type EditorAction =
 /** The empty Selection, shared so that emptying it again is no change. */
 const NO_SELECTION: ReadonlySet<string> = new Set()
 
-/** The app opens on Select with no selection; `shapes` may be seeded. */
+/**
+ * The drawing's own font (FS-KP5R3 §Change: The drawing keeps its font): the face of its newest
+ * shape that has one (a text, box or line, the last drawn sits at the end of the list); Plain when
+ * it has none. A Pen stroke has no font and is passed over.
+ */
+export function drawingFont(shapes: Drawing): Font {
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    const shape = shapes[i]
+    if (shape.type !== 'pen') return fontOf(shape)
+  }
+  return 'plain'
+}
+
+/**
+ * The app opens on Select with no selection; `shapes` may be seeded. The Current font starts as the
+ * drawing's own (`drawingFont`), so reopening a Hand diagram keeps drawing in Hand.
+ */
 export function initialEditorState(shapes: Drawing = []): EditorState {
   return {
     tool: 'select',
@@ -380,7 +396,7 @@ export function initialEditorState(shapes: Drawing = []): EditorState {
     resize: null,
     editing: null,
     labelEdit: null,
-    currentStyle: DEFAULT_CURRENT_STYLE,
+    currentStyle: { ...DEFAULT_CURRENT_STYLE, font: drawingFont(shapes) },
     currentArrowheads: DEFAULT_ARROWHEADS,
     currentCorners: DEFAULT_CORNERS,
     history: EMPTY_HISTORY,

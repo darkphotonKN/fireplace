@@ -3132,3 +3132,25 @@ it read a size down. And there was no face for code.
 - **R201.** **Code.** A fourth face, **Code** (JetBrains Mono), after Hand in the Font group, button
   "Font Code". Declared in `layout.tsx` like Caveat: latin, `display: 'swap'`, `preload: false`,
   variable `--font-jetbrains-mono`. Stored as `font: "code"`; R105's strict read accepts it.
+
+## Change: Arrowheads by font
+
+A line's heads take the vibe of its font; the shaft stays a plain straight or bent stroke.
+
+- **R202.** **One head per font** (`HEAD_LOOKS`, from the line's existing `font`, R104): Plain the
+  solid triangle (unchanged); Fireplace a notched head, the triangle with a notch cut into its
+  base, the shaft stopping inside the fill; Hand a drawn V, two arms bowed outward with round ends,
+  the right one shorter, fixed so it never jitters; Code a thin chevron, two straight arms with a
+  sharp join reaching 3/4 of the way to the corners. The open looks run the shaft to the tip. Every
+  look fits inside today's triangle, so placement, painted bounds and hit-testing are unchanged.
+  Nothing new is stored: a font pick on a line repaints its heads.
+
+## Change: The drawing keeps its font
+
+Reopening a drawing started in Plain every time, so a Hand diagram meant picking Hand again.
+
+- **R203.** **The Current font starts as the drawing's.** On mount the Current font is the face of
+  the drawing's newest text, box or line (the end of the list; Pen strokes have no font and are
+  passed over), and Plain when it has none. Supersedes R106's "starts Plain on every mount". In a
+  session a pick still becomes the Current font (R106), and selecting a shape still shows its own
+  font. Nothing new is stored.
