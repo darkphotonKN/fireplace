@@ -90,7 +90,7 @@ describe('DrawingEditor', () => {
     const { onChange, canvas, last } = renderEditor([{ ...box, label: 'Plan' }])
 
     drag(canvas, [400, 300], [400, 300])
-    fireEvent.click(screen.getByRole('button', { name: 'Font Fireplace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Font Fire' }))
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(last()).toEqual([{ ...box, label: 'Plan', font: 'fireplace' }])
     act(() => canvas.focus())
