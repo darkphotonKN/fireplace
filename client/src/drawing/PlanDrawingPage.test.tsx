@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { PlanDrawing } from '@/api/drawings'
 import { ApiError, type Problem } from '@/api/client'
 import { DEFAULT_STYLE } from './model/style'
@@ -146,7 +146,7 @@ describe('PlanDrawingPage — opening (R51, R53)', () => {
     expect(screen.getByTestId('paper').dataset.userId).toBe('u1')
   })
 
-  it('should float Back, the brand, the title and the save status in one island, and the account in another (variant C)', async () => {
+  it('should float the brand, Back, the title and the save status in one island, and the account in another (variant C)', async () => {
     await open()
     await draw()
 
@@ -154,7 +154,10 @@ describe('PlanDrawingPage — opening (R51, R53)', () => {
     const island = back.closest('[data-island="drawing"]') as HTMLElement
     expect(island).toBeTruthy()
     expect(island.textContent).toContain('Ship the thing')
-    expect(island.textContent).toContain('Fireplace')
+    // The mark leads, before Back; the word is read but never shown.
+    const brand = within(island).getByText('Fireplace')
+    expect(brand.className).toBe('sr-only')
+    expect(brand.compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(island.contains(screen.getByRole('button', { name: 'Flow sketch' }))).toBe(true)
     expect(island.contains(screen.getByRole('status'))).toBe(true)
     expect(screen.getByTestId('account-island')).toBeTruthy()
