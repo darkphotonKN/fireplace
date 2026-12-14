@@ -26,3 +26,13 @@ func TestCatalog_EachOperationClassifiedOnce(t *testing.T) {
 		}
 	}
 }
+
+// FS-KP5R3 R225: creating a drawing from a card is gated as Save to plan is,
+// since both put a drawing into a plan.
+func TestCatalog_CreatePlanDrawingGatedAsSaveToPlan(t *testing.T) {
+	for _, op := range []string{"createBoardCopy", "createPlanDrawing"} {
+		if f, ok := FeatureFor(op); !ok || f != DrawingSaveToPlan {
+			t.Errorf("%s is gated by %q (%v), want %s", op, f, ok, DrawingSaveToPlan)
+		}
+	}
+}

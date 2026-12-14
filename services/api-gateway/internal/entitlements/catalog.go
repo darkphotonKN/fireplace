@@ -52,7 +52,7 @@ var features = []feature{
 	{PlanDelete, "Deleting a plan", []string{"deletePlan"}},
 	{DrawingBoardSync, "Keeping the Drawing board on your account",
 		[]string{"getDrawingBoard", "getDrawingBoardLink", "putDrawingBoard", "deleteDrawingBoard"}},
-	{DrawingSaveToPlan, "Saving a drawing to a plan", []string{"createBoardCopy", "updateBoardCopy"}},
+	{DrawingSaveToPlan, "Saving a drawing to a plan", []string{"createBoardCopy", "updateBoardCopy", "createPlanDrawing"}},
 	{VideoRecommendations, "Video recommendations", []string{"getSuggestedVideos", "refreshSuggestedVideos"}},
 	{ChecklistSuggestions, "Checklist suggestions", []string{"getChecklistSuggestion"}},
 	{NoteSummaries, "Note summaries", []string{"summarizeNote"}},
