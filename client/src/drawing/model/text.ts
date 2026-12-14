@@ -16,9 +16,9 @@ export const TEXT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, H
 
 /**
  * The faces text and Labels can be set in (FS-KP5R3 R103): Fireplace (Lora), Plain (the system
- * sans) and Hand (Caveat), in the panel's order.
+ * sans), Hand (Caveat) and Code (JetBrains Mono), in the panel's order.
  */
-export const FONTS = ['fireplace', 'plain', 'hand'] as const
+export const FONTS = ['fireplace', 'plain', 'hand', 'code'] as const
 
 export type Font = (typeof FONTS)[number]
 
@@ -32,7 +32,7 @@ export function fontOf({ font }: { font?: Font }): Font {
   return font ?? 'plain'
 }
 
-/** `styled` in `font`: the key set for Fireplace or Hand, and absent for Plain, so Plain stores nothing. */
+/** `styled` in `font`: the key set for any face but Plain, and absent for Plain, so Plain stores nothing. */
 export function withFont<T extends object>(styled: T, font: Font | undefined): T {
   const next: T & { font?: Font } = { ...styled }
   if (font === undefined || font === 'plain') delete next.font
@@ -48,7 +48,21 @@ export const PLAIN_FAMILIES: FontFamilies = Object.freeze({
   fireplace: TEXT_FONT_FAMILY,
   plain: TEXT_FONT_FAMILY,
   hand: TEXT_FONT_FAMILY,
+  code: TEXT_FONT_FAMILY,
 })
+
+/**
+ * How much larger than its stored px each face paints (FS-KP5R3 §Change: Bigger Hand, a Code face).
+ * Caveat's glyphs are small for their em, so Hand paints a step up at every size; the stored
+ * `fontSize` and the line height are unchanged. A tunable.
+ */
+export const FONT_SCALE: Readonly<Record<Font, number>> = Object.freeze({ fireplace: 1, plain: 1, hand: 1.2, code: 1 })
+
+/** The px `font` actually paints at for a stored `fontSize`: the canvas and both overlays use it. */
+export function faceSize(fontSize: number, font: Font): number {
+  // Rounded to a tenth of a px, so the font string reads 43.2px, not 43.199999999999996px.
+  return Math.round(fontSize * FONT_SCALE[font] * 10) / 10
+}
 
 /**
  * The stroke, size and face new text gets from the Current style: the current stroke
@@ -73,7 +87,7 @@ export interface TextMeasurer {
  * painter and the measurer both use it (R108). Upright, weight 400 in every face.
  */
 export function textFont(fontSize: number, font: Font, families: FontFamilies): string {
-  return `${fontSize}px ${families[font]}`
+  return `${faceSize(fontSize, font)}px ${families[font]}`
 }
 
 /** The height of one line, in px. */

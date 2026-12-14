@@ -3118,3 +3118,17 @@ shape types (adds `pen`, R190). R137, R8, R49 and R83 apply to Pen strokes uncha
   strokes, side-handle stretching or rotation.
 - Continuing a stroke past the point cap as a second stroke.
 - Any server-side reading of strokes (ADR-0022).
+
+## Change: Bigger Hand, a Code face
+
+Hand looked too small: Caveat's glyphs sit small in their em, so at the same px as the other faces
+it read a size down. And there was no face for code.
+
+- **R200.** **Hand paints a step up.** Each face has a scale (`FONT_SCALE`), and the canvas and both
+  overlays paint at `faceSize(fontSize, font)`. Hand is ×1.2 (Small 14.4 · Medium 19.2 · Large 28.8
+  · Extra large 43.2); every other face is ×1. The stored `fontSize` and the line height are
+  unchanged, so no document changes; a Hand text's box re-measures when Caveat arrives (R109).
+  Supersedes R107's "same px in every face" for Hand.
+- **R201.** **Code.** A fourth face, **Code** (JetBrains Mono), after Hand in the Font group, button
+  "Font Code". Declared in `layout.tsx` like Caveat: latin, `display: 'swap'`, `preload: false`,
+  variable `--font-jetbrains-mono`. Stored as `font: "code"`; R105's strict read accepts it.

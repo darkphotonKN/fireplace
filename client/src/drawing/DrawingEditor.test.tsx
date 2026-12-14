@@ -120,7 +120,7 @@ describe('DrawingEditor', () => {
     document.documentElement.style.setProperty('--font-lora', 'Lora')
     Object.defineProperty(document, 'fonts', {
       configurable: true,
-      value: { load: (font: string) => new Promise<FontFace[]>((resolve) => (loads[font.includes('Caveat') ? 'hand' : 'fireplace'] = resolve)) },
+      value: { load: (font: string) => new Promise<FontFace[]>((resolve) => (loads[font.includes('Caveat') ? 'hand' : font.includes('Lora') ? 'fireplace' : 'other'] = resolve)) },
     })
     try {
       const { onChange, canvas, last } = renderEditor([hand, lora])

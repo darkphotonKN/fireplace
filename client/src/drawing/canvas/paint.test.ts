@@ -1250,7 +1250,7 @@ describe('applyView', () => {
 })
 
 describe('paintScene faces (FS-KP5R3 R108)', () => {
-  const families: FontFamilies = { fireplace: "'Lora', serif", plain: PLAIN_FAMILIES.plain, hand: "'Caveat', cursive" }
+  const families: FontFamilies = { fireplace: "'Lora', serif", plain: PLAIN_FAMILIES.plain, hand: "'Caveat', cursive", code: "'JetBrains Mono', monospace" }
 
   it('should paint a text, a box Label and a line Label each in its own face from the families', () => {
     const { ctx, calls } = recordingContext()
