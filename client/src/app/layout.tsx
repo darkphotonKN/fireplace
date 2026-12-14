@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Caveat, Lora } from 'next/font/google';
+import { Caveat, JetBrains_Mono, Lora } from 'next/font/google';
 import './globals.css';
 import LayoutWrapper from '@/components/LayoutWrapper';
 import LayoutContent from '@/components/LayoutContent';
@@ -27,6 +27,15 @@ const caveat = Caveat({
   variable: '--font-caveat',
 });
 
+// The drawing editor's Code face: monospace, one variable file, latin only, not preloaded for the
+// same reason as Caveat.
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  display: 'swap',
+  preload: false,
+  variable: '--font-jetbrains-mono',
+});
+
 export const metadata: Metadata = {
   title: 'Fireplace',
   description:
@@ -39,7 +48,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${lora.variable} ${caveat.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${lora.variable} ${caveat.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{

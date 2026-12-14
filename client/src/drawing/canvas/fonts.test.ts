@@ -12,13 +12,15 @@ const app = resolve(dirname(fileURLToPath(import.meta.url)), '../../app')
 /** As a browser's computed style reports next/font's variables: the hashed family, then its fallback. */
 const LORA = "'__Lora_5c4a1e', '__Lora_Fallback_5c4a1e'"
 const CAVEAT = "'__Caveat_9b1d3f', '__Caveat_Fallback_9b1d3f'"
+const MONO = "'__JetBrains_Mono_2e8c7a', '__JetBrains_Mono_Fallback_2e8c7a'"
 
 describe('readFontFamilies', () => {
-  it('should read Fireplace from --font-lora and Hand from --font-caveat, Plain always the Plain stack', () => {
-    expect(readFontFamilies(styleOf({ '--font-lora': ` ${LORA}`, '--font-caveat': CAVEAT }))).toEqual({
+  it('should read Fireplace from --font-lora, Hand from --font-caveat and Code from --font-jetbrains-mono, Plain always the Plain stack', () => {
+    expect(readFontFamilies(styleOf({ '--font-lora': ` ${LORA}`, '--font-caveat': CAVEAT, '--font-jetbrains-mono': MONO }))).toEqual({
       fireplace: LORA,
       plain: TEXT_FONT_FAMILY,
       hand: CAVEAT,
+      code: MONO,
     })
   })
 
@@ -62,15 +64,15 @@ function fakeFaceLoader() {
   return { loader, settle }
 }
 
-const FAMILIES = { ...PLAIN_FAMILIES, fireplace: LORA, hand: CAVEAT }
+const FAMILIES = { ...PLAIN_FAMILIES, fireplace: LORA, hand: CAVEAT, code: MONO }
 
 describe('watchFaces (R109)', () => {
-  it('should ask the page for Fireplace and Hand once each, in their resolved families, and Plain never', () => {
+  it('should ask the page for Fireplace, Hand and Code once each, in their resolved families, and Plain never', () => {
     const { loader } = fakeFaceLoader()
 
     watchFaces(loader, FAMILIES, () => {})
 
-    expect(loader.load.mock.calls.map(([font]) => font).sort()).toEqual([`12px ${CAVEAT}`, `12px ${LORA}`])
+    expect(loader.load.mock.calls.map(([font]) => font).sort()).toEqual([`12px ${MONO}`, `12px ${LORA}`, `14.4px ${CAVEAT}`].sort())
   })
 
   it('should report each face that loads, once, and never one that fails or matches nothing', async () => {
@@ -150,7 +152,17 @@ describe('the faces in layout.tsx (R107)', () => {
     expect(caveat).toMatch(/variable: '--font-caveat'/)
     expect(caveat).toMatch(/subsets: \['latin'\]/)
     expect(caveat).toMatch(/display: 'swap'/)
-    expect(layout).toMatch(/className=\{`\$\{lora\.variable\} \$\{caveat\.variable\}`\}/)
+    expect(layout).toMatch(/className=\{`\$\{lora\.variable\} \$\{caveat\.variable\} \$\{jetbrainsMono\.variable\}`\}/)
+  })
+
+  it('should declare JetBrains Mono through next/font as --font-jetbrains-mono, not preloaded', () => {
+    const mono = /const jetbrainsMono = JetBrains_Mono\(\{([^}]*)\}\)/.exec(layout)?.[1] ?? ''
+
+    expect(layout).toMatch(/import \{[^}]*\bJetBrains_Mono\b[^}]*\} from 'next\/font\/google'/)
+    expect(mono).toMatch(/preload: false/)
+    expect(mono).toMatch(/variable: '--font-jetbrains-mono'/)
+    expect(mono).toMatch(/subsets: \['latin'\]/)
+    expect(mono).toMatch(/display: 'swap'/)
   })
 
   it('should add no package for the faces', () => {

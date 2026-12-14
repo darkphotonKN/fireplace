@@ -368,8 +368,25 @@ export type EditorAction =
 /** The empty Selection, shared so that emptying it again is no change. */
 const NO_SELECTION: ReadonlySet<string> = new Set()
 
-/** The app opens on Select with no selection; `shapes` may be seeded. */
-export function initialEditorState(shapes: Drawing = []): EditorState {
+/**
+ * The drawing's own font (FS-KP5R3 §Change: The drawing keeps its font): the face of its newest
+ * shape that has one (a text, box or line, the last drawn sits at the end of the list); Plain when
+ * it has none. A Pen stroke has no font and is passed over.
+ */
+export function drawingFont(shapes: Drawing): Font {
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    const shape = shapes[i]
+    if (shape.type !== 'pen') return fontOf(shape)
+  }
+  return 'plain'
+}
+
+/**
+ * The app opens on Select with no selection; `shapes` may be seeded. The Current font starts as
+ * `font`, the account's last pick, in every drawing, a new one included (§Change: The font follows
+ * you); with none remembered, as the drawing's own (`drawingFont`).
+ */
+export function initialEditorState(shapes: Drawing = [], font: Font | null = null): EditorState {
   return {
     tool: 'select',
     shapes,
@@ -380,7 +397,7 @@ export function initialEditorState(shapes: Drawing = []): EditorState {
     resize: null,
     editing: null,
     labelEdit: null,
-    currentStyle: DEFAULT_CURRENT_STYLE,
+    currentStyle: { ...DEFAULT_CURRENT_STYLE, font: font ?? drawingFont(shapes) },
     currentArrowheads: DEFAULT_ARROWHEADS,
     currentCorners: DEFAULT_CORNERS,
     history: EMPTY_HISTORY,

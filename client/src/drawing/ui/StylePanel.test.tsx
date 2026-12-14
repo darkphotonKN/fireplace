@@ -191,7 +191,7 @@ describe('StylePanel', () => {
     expect(pressedNames()).toEqual(['Stroke ink', 'Fill none', 'Stroke width thin', 'Font size M', 'Font Plain'])
   })
 
-  it('should offer a Font group after the size group, Fireplace, Plain and Hand, each word in its own face', () => {
+  it('should offer a Font group after the size group, Fireplace, Plain, Hand and Code, each word in its own face', () => {
     render(<StylePanel style={DEFAULT_CURRENT_STYLE} onPick={() => {}} />)
 
     expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label')).slice(-2)).toEqual(['Font size', 'Font'])
@@ -200,9 +200,10 @@ describe('StylePanel', () => {
       ['Font Fireplace', 'Fireplace'],
       ['Font Plain', 'Plain'],
       ['Font Hand', 'Hand'],
+      ['Font Code', 'Code'],
     ])
     const face = (b: HTMLElement) => (b.firstElementChild as HTMLElement).style.fontFamily
-    expect(faces.map(face)).toEqual([cssFontFamily('fireplace'), cssFontFamily('plain'), cssFontFamily('hand')])
+    expect(faces.map(face)).toEqual([cssFontFamily('fireplace'), cssFontFamily('plain'), cssFontFamily('hand'), cssFontFamily('code')])
   })
 
   it('should press the shown face, none when MIXED, and hide the Font group when the style has no font', () => {

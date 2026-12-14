@@ -3,7 +3,7 @@ import { cssFontFamily } from '../canvas/fonts'
 import { haloTextShadow, labelInk, type Backdrop } from '../canvas/ink'
 import { START_VIEW, toScreen, type View } from '../canvas/view'
 import type { LabelEditorLayout } from '../model/label'
-import type { Font } from '../model/text'
+import { faceSize, type Font } from '../model/text'
 import { FinishHint } from './FinishHint'
 import { isComposing, isFinishKey } from './finishKey'
 import { useFinishHint } from './useFinishHint'
@@ -137,7 +137,7 @@ export function LabelEditor({
           scrollbarWidth: 'none',
           // The same face, px size and line height the canvas paints the Label in.
           fontFamily: cssFontFamily(font),
-          fontSize: fontSize * zoom,
+          fontSize: faceSize(fontSize, font) * zoom,
           lineHeight: `${lineHeight * zoom}px`,
           color: ink.colour,
           textShadow: haloTextShadow(ink.halo, zoom),

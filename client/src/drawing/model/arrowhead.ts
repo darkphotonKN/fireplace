@@ -2,6 +2,7 @@ import { isZeroLength, type Segment } from './bounds'
 import { curveAsPiece, curveControl, isBent, subPiece, type CurvePiece } from './curve'
 import type { Point } from './geometry'
 import type { ArrowFlags, LineShape } from './shape'
+import { fontOf, type Font } from './text'
 
 /**
  * Arrowhead size: each side is `max(min, perStrokeWidth × strokeWidth)` px,
@@ -31,6 +32,79 @@ export function arrowheadPoints(tip: Point, from: Point, strokeWidth: number): A
   return [tip, corner(direction + ARROWHEAD_HALF_ANGLE), corner(direction - ARROWHEAD_HALF_ANGLE)]
 }
 
+/**
+ * How a line's heads are drawn, from the line's font (FS-KP5R3 §Change: Arrowheads by font): Plain
+ * the solid triangle, Fireplace a notched head like a serif's, Hand a loose drawn V, Code a thin
+ * chevron. Every look fits inside the same triangle, so placement, bounds and hits don't change.
+ */
+export type HeadLook = 'solid' | 'notched' | 'sketch' | 'chevron'
+
+export const HEAD_LOOKS: Readonly<Record<Font, HeadLook>> = Object.freeze({
+  plain: 'solid',
+  fireplace: 'notched',
+  hand: 'sketch',
+  code: 'chevron',
+})
+
+/** The look of the heads of a line (or the Current style) in `font`; no font is Plain. */
+export function headLook(styled: { font?: Font }): HeadLook {
+  return HEAD_LOOKS[fontOf(styled)]
+}
+
+/**
+ * Where the shaft stops, behind the tip, as a share of the head's length. Solid stops at its base;
+ * notched just inside its notch, so the fill covers the shaft's end; the open looks run to the tip,
+ * since there is no fill to stop in.
+ */
+const SHAFT_CUT: Readonly<Record<HeadLook, number>> = { solid: Math.cos(ARROWHEAD_HALF_ANGLE), notched: 0.45, sketch: 0, chevron: 0 }
+
+/** How far into the head, from tip toward base, the notched look's notch sits. A tunable. */
+export const NOTCH_SHARE = 0.62
+
+/** How far toward each corner the chevron's arms reach. A tunable. */
+export const CHEVRON_SHARE = 0.75
+
+/**
+ * The drawn V's arms: the left full length and the right shorter, each bowed out by a share of
+ * its length, so it reads as drawn by hand. Fixed, not random, so a repaint never jitters. Tunables.
+ */
+export const SKETCH = { left: 1, right: 0.82, bow: 0.1 } as const
+
+/** A share `t` of the way from `a` to `b`. */
+function toward(a: Point, b: Point, t: number): Point {
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+}
+
+/** The notched head's inner point: on the axis, `NOTCH_SHARE` of the way from the tip to the base. */
+export function notchPoint([tip, left, right]: Arrowhead): Point {
+  return toward(tip, { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 }, NOTCH_SHARE)
+}
+
+/** The chevron's arm ends, left then right. */
+export function chevronArms([tip, left, right]: Arrowhead): [Point, Point] {
+  return [toward(tip, left, CHEVRON_SHARE), toward(tip, right, CHEVRON_SHARE)]
+}
+
+/** One arm of the drawn V: a curve from the tip through `control` to `end`. */
+export interface SketchArm {
+  control: Point
+  end: Point
+}
+
+/** The drawn V's two arms, left then right, each bowed away from the other. */
+export function sketchArms([tip, left, right]: Arrowhead): [SketchArm, SketchArm] {
+  const arm = (corner: Point, other: Point, share: number): SketchArm => {
+    const end = toward(tip, corner, share)
+    const dx = end.x - tip.x
+    const dy = end.y - tip.y
+    // The arm's normal, turned to face away from the other arm.
+    const away = dy * (other.x - tip.x) - dx * (other.y - tip.y) > 0 ? 1 : -1
+    const mid = toward(tip, end, 0.5)
+    return { control: { x: mid.x - away * dy * SKETCH.bow, y: mid.y + away * dx * SKETCH.bow }, end }
+  }
+  return [arm(left, right, SKETCH.left), arm(right, left, SKETCH.right)]
+}
+
 /** What a line needs to place its heads: its ends, its bend, which ends have heads, and its width. */
 export type HeadedLine = Pick<LineShape, 'x1' | 'y1' | 'x2' | 'y2' | 'bend' | 'startArrow' | 'endArrow' | 'strokeWidth'>
 
@@ -49,9 +123,9 @@ export function lineArrowheads(line: HeadedLine): Arrowhead[] {
   ].filter((head): head is Arrowhead => head !== null)
 }
 
-/** How far a head's base sits behind its tip, along its axis: where the shaft stops. */
-function headDepth(strokeWidth: number): number {
-  return arrowheadLength(strokeWidth) * Math.cos(ARROWHEAD_HALF_ANGLE)
+/** How far behind its tip, along its axis, a head in `look` stops the shaft. */
+function headDepth(strokeWidth: number, look: HeadLook): number {
+  return arrowheadLength(strokeWidth) * SHAFT_CUT[look]
 }
 
 /**
@@ -61,10 +135,11 @@ function headDepth(strokeWidth: number): number {
  */
 export function lineShaft(
   line: Pick<LineShape, 'x1' | 'y1' | 'x2' | 'y2' | 'startArrow' | 'endArrow' | 'strokeWidth'>,
+  look: HeadLook = 'solid',
 ): Segment | null {
   const { x1, y1, x2, y2 } = line
   const length = Math.hypot(x2 - x1, y2 - y1)
-  const base = headDepth(line.strokeWidth)
+  const base = headDepth(line.strokeWidth, look)
   const startCut = line.startArrow ? base : 0
   const endCut = line.endArrow ? base : 0
   if (length === 0 || startCut + endCut >= length) return null
@@ -79,8 +154,8 @@ export function lineShaft(
  * axis where its corners sit, so the stroke ends inside the head and never pokes past the tip. Null
  * when the heads take up the whole curve.
  */
-export function curveShaft(line: HeadedLine): CurvePiece | null {
-  return pieceShaft(curveAsPiece(line), line, line.strokeWidth)
+export function curveShaft(line: HeadedLine, look: HeadLook = 'solid'): CurvePiece | null {
+  return pieceShaft(curveAsPiece(line), line, line.strokeWidth, look)
 }
 
 /**
@@ -88,8 +163,8 @@ export function curveShaft(line: HeadedLine): CurvePiece | null {
  * start, or the start head's base, to its end, or the end head's base (R173: a bound line's painted
  * piece). Null when the heads take up the whole piece.
  */
-export function pieceShaft(piece: CurvePiece, arrows: Readonly<ArrowFlags>, strokeWidth: number): CurvePiece | null {
-  const depth = headDepth(strokeWidth)
+export function pieceShaft(piece: CurvePiece, arrows: Readonly<ArrowFlags>, strokeWidth: number, look: HeadLook = 'solid'): CurvePiece | null {
+  const depth = headDepth(strokeWidth, look)
   const { start, control, end } = piece
   // The derivative at each end, turned to point into the piece: 2 × (control − start), 2 × (control − end).
   const intoStart = { x: 2 * (control.x - start.x), y: 2 * (control.y - start.y) }
