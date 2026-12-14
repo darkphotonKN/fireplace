@@ -3,7 +3,7 @@ import { cssFontFamily } from '../canvas/fonts'
 import { haloTextShadow, paintedInk, type Backdrop } from '../canvas/ink'
 import { START_VIEW, toScreen, type View } from '../canvas/view'
 import type { TextEdit } from '../editor/editorState'
-import { fontOf, measureTextBox, textLineHeight, type TextMeasurer } from '../model/text'
+import { faceSize, fontOf, measureTextBox, textLineHeight, type TextMeasurer } from '../model/text'
 import { FinishHint } from './FinishHint'
 import { isComposing, isFinishKey } from './finishKey'
 import { useFinishHint } from './useFinishHint'
@@ -114,7 +114,7 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, userI
           whiteSpace: 'pre',
           // The same face and px size the canvas font string uses (textFont), from the same variable.
           fontFamily: cssFontFamily(fontOf(edit)),
-          fontSize: fontSize * zoom,
+          fontSize: faceSize(fontSize, fontOf(edit)) * zoom,
           lineHeight: `${textLineHeight(fontSize) * zoom}px`,
           // The text's own ink and, when too dark, its halo, as the canvas paints it after the edit.
           color: ink.colour,

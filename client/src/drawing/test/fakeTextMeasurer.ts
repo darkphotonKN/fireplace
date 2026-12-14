@@ -2,7 +2,7 @@ import { vi } from 'vitest'
 import type { Font, TextMeasurer } from '../model/text'
 
 /** Each face's character width as a share of the font size: Plain the round half, the others not. */
-const CHAR_WIDTH: Readonly<Record<Font, number>> = { plain: 0.5, fireplace: 0.6, hand: 0.4 }
+const CHAR_WIDTH: Readonly<Record<Font, number>> = { plain: 0.5, fireplace: 0.6, hand: 0.4, code: 0.6 }
 
 /**
  * jsdom has no `measureText`, so tests measure with this: every Plain character is half the font

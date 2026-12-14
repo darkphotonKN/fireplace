@@ -7,6 +7,7 @@ import {
   newTextStyle,
   PLAIN_FAMILIES,
   resizeText,
+  faceSize,
   textFont,
   textLines,
   TEXT_FONT_FAMILY,
@@ -36,11 +37,25 @@ describe('text tunables', () => {
   })
 
   it('should build the canvas font string from the px size and the face\'s family', () => {
-    const families = { fireplace: "'Lora', serif", plain: TEXT_FONT_FAMILY, hand: "'Caveat', cursive" }
+    const families = { fireplace: "'Lora', serif", plain: TEXT_FONT_FAMILY, hand: "'Caveat', cursive", code: "'JetBrains Mono', monospace" }
 
     expect(textFont(20, 'plain', PLAIN_FAMILIES)).toBe(`20px ${TEXT_FONT_FAMILY}`)
     expect(textFont(20, 'fireplace', families)).toBe("20px 'Lora', serif")
-    expect(textFont(36, 'hand', families)).toBe("36px 'Caveat', cursive")
+    expect(textFont(20, 'code', families)).toBe("20px 'JetBrains Mono', monospace")
+  })
+
+  it('should paint Hand a step larger than its stored px at every size, and every other face at its px', () => {
+    const families = { ...PLAIN_FAMILIES, hand: "'Caveat', cursive" }
+
+    expect(Object.values(TEXT_SIZES).map((px) => textFont(px, 'hand', families))).toEqual([
+      "14.4px 'Caveat', cursive",
+      "19.2px 'Caveat', cursive",
+      "28.8px 'Caveat', cursive",
+      "43.2px 'Caveat', cursive",
+    ])
+    expect(faceSize(24, 'fireplace')).toBe(24)
+    expect(faceSize(24, 'plain')).toBe(24)
+    expect(faceSize(24, 'code')).toBe(24)
   })
 })
 

@@ -228,7 +228,7 @@ function hasValidSizeAndLabel(fields: Record<string, unknown>): boolean {
 }
 
 /**
- * A `font`, on any shape, is optional; when present it is `fireplace`, `plain` or `hand`, and
+ * A `font`, on any shape, is optional; when present it is `fireplace`, `plain`, `hand` or `code`, and
  * anything else makes the whole document unreadable (R105, R4). `plain` reads as Plain.
  */
 function hasValidFont(fields: Record<string, unknown>): boolean {

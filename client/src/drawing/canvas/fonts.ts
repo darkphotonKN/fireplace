@@ -13,6 +13,7 @@ import { PLAIN_FAMILIES, TEXT_FONT_FAMILY, TEXT_SIZES, textFont, type Font, type
 const FONT_VARIABLES: Readonly<Record<Exclude<Font, 'plain'>, string>> = {
   fireplace: '--font-lora',
   hand: '--font-caveat',
+  code: '--font-jetbrains-mono',
 }
 
 /** What reading the families needs from a computed style. */
@@ -21,7 +22,7 @@ type VariableSource = Pick<CSSStyleDeclaration, 'getPropertyValue'>
 /** Each face's family from a computed style; a missing or blank variable falls back to the Plain stack. */
 export function readFontFamilies(style: VariableSource): FontFamilies {
   const family = (font: Exclude<Font, 'plain'>) => style.getPropertyValue(FONT_VARIABLES[font]).trim() || TEXT_FONT_FAMILY
-  return { fireplace: family('fireplace'), plain: TEXT_FONT_FAMILY, hand: family('hand') }
+  return { fireplace: family('fireplace'), plain: TEXT_FONT_FAMILY, hand: family('hand'), code: family('code') }
 }
 
 /** The page's families, read from `<html>`'s computed style now; the Plain stack for all where there is no page. */
@@ -36,7 +37,7 @@ export type FaceLoader = Pick<FontFaceSet, 'load'>
 const WEB_FONTS = Object.keys(FONT_VARIABLES) as Exclude<Font, 'plain'>[]
 
 /**
- * Asks `fonts` to load Fireplace and Hand in their `families`, and calls `onArrive` once for each
+ * Asks `fonts` to load Fireplace, Hand and Code in their `families`, and calls `onArrive` once for each
  * face that loads (R109). A face that fails to load, or matches no face (its variable missing, so
  * the Plain stack), never arrives and shows nothing: its shapes stay in the fallback. Returns a stop,
  * after which nothing more is reported. No `fonts` (no page) asks for nothing.
