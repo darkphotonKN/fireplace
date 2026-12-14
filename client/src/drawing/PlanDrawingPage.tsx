@@ -170,7 +170,7 @@ type Back = { href: string; label: string; name: string }
 
 /**
  * The page (variant C): the canvas fills all of it, with no top bar. G15's chrome floats in a solid
- * island at the top left (Back to the plan, the brand, the title over its save status and clip),
+ * island at the top left (the brand's mark, Back to the plan, the title over its save status and clip),
  * the account's places in another at the top right, and the editor's tools between them. Below
  * `xl` there's no room between, so `--editor-top` drops the tools, style panel and zoom below the
  * islands. Only the islands take presses: the canvas between them stays the canvas.
@@ -184,17 +184,16 @@ function PageFrame({ back, title, line, children }: { back: Back; title?: ReactN
           data-island="drawing"
           className={cn(chip, 'pointer-events-auto flex h-12 min-w-0 max-w-[calc(100%-10.5rem)] items-center gap-1 px-1 xl:max-w-[calc(50%-12rem)]')}
         >
+          {/* Brand first, the mark alone: not a link (FS-3YT0H R2). The word is read, never shown. */}
+          <div className="flex shrink-0 items-center pl-2 pr-0.5 text-base">
+            <Logo />
+            <span className="sr-only">Fireplace</span>
+          </div>
           <Link href={back.href} aria-label={back.label} title={back.label} className={backLink}>
             <ArrowLeft aria-hidden strokeWidth={1.5} className="h-4 w-4 shrink-0" />
             {/* Below sm the arrow alone; the link's name still says where it goes. */}
             <span className="hidden truncate sm:block">{back.name}</span>
           </Link>
-          <span aria-hidden className="h-6 w-px shrink-0 bg-border" />
-          {/* Brand only, as in the top bar: not a link (FS-3YT0H R2). The word from xl, where it fits. */}
-          <div className="flex shrink-0 items-center gap-1.5 px-1.5 text-base font-bold">
-            <Logo />
-            <span className="sr-only xl:not-sr-only">Fireplace</span>
-          </div>
           {title && (
             <>
               <span aria-hidden className="h-6 w-px shrink-0 bg-border" />
