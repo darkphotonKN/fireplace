@@ -3497,6 +3497,7 @@ breaking change. gRPC: `CreateDrawing` is used as R38 has it, unchanged; no prot
 - Placing it at a chosen spot in the margin; it goes last beside its card (R226).
 - A plan-service placement field, or any proto, plan-service or migration change.
 - Undoing a create other than by deleting the drawing.
+
 ## Change: Bigger Hand, a Code face
 
 Hand looked too small: Caveat's glyphs sit small in their em, so at the same px as the other faces
