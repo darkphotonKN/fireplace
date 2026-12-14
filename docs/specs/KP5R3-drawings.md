@@ -3120,7 +3120,7 @@ shape types (adds `pen`, R190). R137, R8, R49 and R83 apply to Pen strokes uncha
 - Any server-side reading of strokes (ADR-0022).
 
 ## Change: Margin drags that land, and a margin toggle
-Status: work-order
+Status: shipped
 Date: 2026-12-14
 
 The owner: "fix the fact that dragging a drawing in the margin to another card doesnt work so
@@ -3317,7 +3317,7 @@ Drawings filter ignores the toggle. G27, G30 and R57 hold as written.
 - Any server, contract or storage change.
 
 ## Change: Create a drawing from a card
-Status: work-order
+Status: shipped
 Date: 2026-12-14
 
 The owner: "we wanna be able to click the '...' on the milestone cards and choose 'Create Drawing
