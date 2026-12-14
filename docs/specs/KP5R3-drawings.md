@@ -3544,3 +3544,8 @@ The font is a default for every drawing, not per diagram.
   With nothing remembered, R203's drawing font applies, then Plain. A record that names no face or
   can't be read counts as none; one that can't be written lasts until the editor closes. Selecting a
   shape still shows its own font. Supersedes R203 where a pick is remembered.
+
+## Change: Fire
+
+- **R205.** The Fireplace face's button reads **Fire**, named "Font Fire". Only the word changes:
+  it is still Lora, stored as `font: "fireplace"`.

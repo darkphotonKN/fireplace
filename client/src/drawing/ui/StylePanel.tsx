@@ -54,7 +54,7 @@ interface Choice<P = Partial<Style>> {
 }
 
 /** What each face is called on its button (FS-KP5R3 R103). */
-const FONT_NAMES: Readonly<Record<Font, string>> = { fireplace: 'Fireplace', plain: 'Plain', hand: 'Hand', code: 'Code' }
+const FONT_NAMES: Readonly<Record<Font, string>> = { fireplace: 'Fire', plain: 'Plain', hand: 'Hand', code: 'Code' }
 
 /** The Font group's choices: each face's name, set in that face, so the choice shows itself. */
 const fontChoices = (shown: ShownStyle['font']): Choice[] =>

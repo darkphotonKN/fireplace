@@ -191,13 +191,13 @@ describe('StylePanel', () => {
     expect(pressedNames()).toEqual(['Stroke ink', 'Fill none', 'Stroke width thin', 'Font size M', 'Font Plain'])
   })
 
-  it('should offer a Font group after the size group, Fireplace, Plain, Hand and Code, each word in its own face', () => {
+  it('should offer a Font group after the size group, Fire, Plain, Hand and Code, each word in its own face', () => {
     render(<StylePanel style={DEFAULT_CURRENT_STYLE} onPick={() => {}} />)
 
     expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label')).slice(-2)).toEqual(['Font size', 'Font'])
     const faces = within(screen.getByRole('group', { name: 'Font' })).getAllByRole('button')
     expect(faces.map((b) => [b.getAttribute('aria-label'), b.textContent])).toEqual([
-      ['Font Fireplace', 'Fireplace'],
+      ['Font Fire', 'Fire'],
       ['Font Plain', 'Plain'],
       ['Font Hand', 'Hand'],
       ['Font Code', 'Code'],
@@ -308,7 +308,7 @@ describe('StylePanel', () => {
     { name: 'Stroke width medium', want: { strokeWidth: 2 } },
     { name: 'Stroke width thin', want: { strokeWidth: 1 } },
     { name: 'Font Hand', want: { font: 'hand' } },
-    { name: 'Font Fireplace', want: { font: 'fireplace' } },
+    { name: 'Font Fire', want: { font: 'fireplace' } },
   ]
 
   for (const tc of clicks) {
