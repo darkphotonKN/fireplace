@@ -614,6 +614,43 @@ describe('paintScene', () => {
     }
     const base = 10 * Math.cos(Math.PI / 6)
 
+    describe('by font (§Change: Arrowheads by font)', () => {
+      const names = (calls: unknown[][]) => calls.map(([name]) => name)
+      const paintOne = (font: LineShape['font']) => {
+        const { ctx, calls } = recordingContext()
+        paintScene(ctx, { measurer, look, shapes: [arrow({ endArrow: true }, 100, font ? { font } : {})], preview: null, selection: [] })
+        return calls
+      }
+
+      it('should fill a notched head for Fireplace, with the shaft stopping inside the fill', () => {
+        const calls = paintOne('fireplace')
+
+        expect(calls[2]).toEqual(['lineTo', near(100 - 0.45 * 10), 0])
+        expect(names(calls).slice(4)).toEqual(['beginPath', 'moveTo', 'lineTo', 'lineTo', 'lineTo', 'closePath', 'fill'])
+        // The notch: on the axis, behind the tip.
+        expect(calls[7]).toEqual(['lineTo', near(100 - 0.62 * base), near(0)])
+      })
+
+      it('should stroke two bowed arms for Hand, the shaft running to the tip', () => {
+        const calls = paintOne('hand')
+
+        expect(calls[2]).toEqual(['lineTo', 100, 0])
+        expect(names(calls).slice(4)).toEqual(['beginPath', 'save', 'moveTo', 'quadraticCurveTo', 'moveTo', 'quadraticCurveTo', 'stroke', 'restore'])
+      })
+
+      it('should stroke a chevron for Code, the shaft running to the tip', () => {
+        const calls = paintOne('code')
+
+        expect(calls[2]).toEqual(['lineTo', 100, 0])
+        expect(names(calls).slice(4)).toEqual(['beginPath', 'save', 'moveTo', 'lineTo', 'lineTo', 'stroke', 'restore'])
+        expect(calls[7]).toEqual(['lineTo', 100, 0])
+      })
+
+      it('should keep the solid triangle for Plain', () => {
+        expect(paintOne(undefined).slice(4)).toEqual(head(100, 1, 2, '#1971c2'))
+      })
+    })
+
     it('should fill a head at the end in the stroke colour, and stop the shaft at its base', () => {
       const { ctx, calls } = recordingContext()
 
