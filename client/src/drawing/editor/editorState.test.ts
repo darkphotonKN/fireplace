@@ -4057,6 +4057,12 @@ describe('the drawing keeps its font (FS-KP5R3 §Change: The drawing keeps its f
     expect(initialEditorState([code, hand, pen]).currentStyle).toEqual({ ...DEFAULT_CURRENT_STYLE, font: 'hand' })
   })
 
+  it('should start the Current font as the remembered pick, over the drawing\'s own, a new drawing included', () => {
+    expect(initialEditorState([], 'code').currentStyle).toEqual({ ...DEFAULT_CURRENT_STYLE, font: 'code' })
+    expect(initialEditorState([{ ...existing, id: 'h', font: 'hand' }], 'code').currentStyle.font).toBe('code')
+    expect(initialEditorState([{ ...existing, id: 'h', font: 'hand' }], null).currentStyle.font).toBe('hand')
+  })
+
   it('should start Plain on an empty drawing, one of Pen strokes only, or one whose newest shape is Plain', () => {
     expect(initialEditorState().currentStyle).toEqual(DEFAULT_CURRENT_STYLE)
     expect(drawingFont([pen])).toBe('plain')

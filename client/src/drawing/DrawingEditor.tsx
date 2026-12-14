@@ -43,6 +43,7 @@ import type { Arrowheads, Style } from './model/style'
 import { fontOf, type Font } from './model/text'
 import { LabelEditor } from './ui/LabelEditor'
 import { PaperPicker } from './ui/PaperPicker'
+import { readRememberedFont, rememberFont } from './ui/rememberedFont'
 import { StylePanel, type StylePanelProps } from './ui/StylePanel'
 import { TextEditor } from './ui/TextEditor'
 import { Toolbar } from './ui/Toolbar'
@@ -120,7 +121,8 @@ function DrawingViewer({ drawing, userId }: { drawing: Drawing; userId?: string 
 
 function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial' | 'onChange' | 'userId'>) {
   // Tool and Selection always start fresh.
-  const [state, dispatch] = useReducer(editorReducer, initial, initialEditorState)
+  // The Current font starts as the account's last pick, in every drawing (§Change: The font follows you).
+  const [state, dispatch] = useReducer(editorReducer, initial, (shapes) => initialEditorState(shapes, readRememberedFont(userId)))
   const { tool, shapes, draft, selectedIds, move, marquee, resize, editing, labelEdit, currentStyle, currentArrowheads, currentCorners, remeasured } = state
   // Everything the look goes to paints and decides its halo on the chosen paper (R158).
   const { themeLook, look, theme, paper, pick: pickPaper } = useChosenLook(userId)
@@ -238,8 +240,12 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
   // Keys 1–7 choose a tool exactly as its toolbar button does (R117).
   useToolKeys(state, chooseTool, focused)
   const pickStyle = useCallback(
-    (style: Partial<Style>) => dispatch({ type: 'pickStyle', style, id: commitId(), measurer }),
-    [commitId],
+    (style: Partial<Style>) => {
+      // A font pick, with or without a selection, becomes the default for every drawing.
+      if (style.font) rememberFont(userId, style.font)
+      dispatch({ type: 'pickStyle', style, id: commitId(), measurer })
+    },
+    [commitId, userId],
   )
   const pickArrowheads = useCallback(
     (arrowheads: Arrowheads) => dispatch({ type: 'pickArrowheads', arrowheads, id: commitId(), measurer }),
