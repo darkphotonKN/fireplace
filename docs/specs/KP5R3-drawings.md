@@ -3154,3 +3154,14 @@ Reopening a drawing started in Plain every time, so a Hand diagram meant picking
   passed over), and Plain when it has none. Supersedes R106's "starts Plain on every mount". In a
   session a pick still becomes the Current font (R106), and selecting a shape still shows its own
   font. Nothing new is stored.
+
+## Change: The font follows you
+
+The font is a default for every drawing, not per diagram.
+
+- **R204.** **The last font picked is every drawing's default.** A font pick, with or without a
+  selection, is remembered for the account in this browser (`drawingFont:<userId>`, as the paper is,
+  R159), never in a drawing. Every drawing opens with it as the Current font, a new one included.
+  With nothing remembered, R203's drawing font applies, then Plain. A record that names no face or
+  can't be read counts as none; one that can't be written lasts until the editor closes. Selecting a
+  shape still shows its own font. Supersedes R203 where a pick is remembered.

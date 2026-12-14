@@ -27,6 +27,23 @@ describe('DrawingEditor', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    // A font pick is remembered for the account; no test's pick reaches the next.
+    window.localStorage.clear()
+  })
+
+  it('should open every drawing, a new one included, in the font last picked (§Change: The font follows you)', () => {
+    const fontButton = (name: string) => within(screen.getByRole('group', { name: 'Font' })).getByRole('button', { name })
+    renderEditor([], { userId: 'u1' })
+
+    fireEvent.click(fontButton('Font Code'))
+    cleanup()
+    renderEditor([], { userId: 'u1' })
+
+    expect(fontButton('Font Code')).toHaveAttribute('aria-pressed', 'true')
+    cleanup()
+    // Another account keeps its own default.
+    renderEditor([], { userId: 'u2' })
+    expect(fontButton('Font Plain')).toHaveAttribute('aria-pressed', 'true')
   })
 
   function renderEditor(initial: Drawing = [], props: { readOnly?: boolean; userId?: string } = {}, Editor: typeof DrawingEditor = DrawingEditor) {

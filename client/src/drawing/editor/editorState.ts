@@ -382,10 +382,11 @@ export function drawingFont(shapes: Drawing): Font {
 }
 
 /**
- * The app opens on Select with no selection; `shapes` may be seeded. The Current font starts as the
- * drawing's own (`drawingFont`), so reopening a Hand diagram keeps drawing in Hand.
+ * The app opens on Select with no selection; `shapes` may be seeded. The Current font starts as
+ * `font`, the account's last pick, in every drawing, a new one included (§Change: The font follows
+ * you); with none remembered, as the drawing's own (`drawingFont`).
  */
-export function initialEditorState(shapes: Drawing = []): EditorState {
+export function initialEditorState(shapes: Drawing = [], font: Font | null = null): EditorState {
   return {
     tool: 'select',
     shapes,
@@ -396,7 +397,7 @@ export function initialEditorState(shapes: Drawing = []): EditorState {
     resize: null,
     editing: null,
     labelEdit: null,
-    currentStyle: { ...DEFAULT_CURRENT_STYLE, font: drawingFont(shapes) },
+    currentStyle: { ...DEFAULT_CURRENT_STYLE, font: font ?? drawingFont(shapes) },
     currentArrowheads: DEFAULT_ARROWHEADS,
     currentCorners: DEFAULT_CORNERS,
     history: EMPTY_HISTORY,
