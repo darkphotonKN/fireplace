@@ -236,13 +236,15 @@ export default function DayPlanSection({ planId }: { planId: string }) {
   // dismisses.
   const row = (
     entry: ResolvedEntry,
-    close: { verb: 'Dismiss' | 'Remove'; onClick: () => void }
+    close: { verb: 'Dismiss' | 'Remove'; onClick: () => void },
+    compact = false
   ) => {
     const state = plans.rowState(entry);
     return (
       <EntryRow
         key={entry.id}
         entry={entry}
+        compact={compact}
         {...state}
         // An order in flight holds the row's tick as a redraw does (FS-BQ6GA
         // R54); a My day row's Remove waits on it too.
@@ -363,10 +365,11 @@ export default function DayPlanSection({ planId }: { planId: string }) {
             <MyDay
               entries={plans.myDayEntries}
               renderRow={(entry) =>
-                row(entry, {
-                  verb: 'Remove',
-                  onClick: () => plans.remove(entry),
-                })
+                row(
+                  entry,
+                  { verb: 'Remove', onClick: () => plans.remove(entry) },
+                  true
+                )
               }
               picker={
                 pickerOpen && (

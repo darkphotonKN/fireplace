@@ -24,6 +24,7 @@ export const GROUP_CARD = cn(
 
 export function EntryRow({
   entry,
+  compact = false,
   added,
   adding,
   ticking,
@@ -37,6 +38,8 @@ export function EntryRow({
   onRevisions,
 }: {
   entry: ResolvedEntry;
+  /** My day's list: a step smaller than FireIntelligence's rows. */
+  compact?: boolean;
   added: boolean;
   adding: boolean;
   ticking: boolean;
@@ -82,7 +85,8 @@ export function EntryRow({
         <p className="flex flex-wrap items-baseline gap-x-2">
           <span
             className={cn(
-              'text-base leading-6 text-foreground transition-colors',
+              'text-foreground transition-colors',
+              compact ? 'text-sm' : 'text-base leading-6',
               // Struck only when the item itself is done; a day tick just
               // settles the row, since done for today isn't done.
               entry.ticked && !entry.done && 'text-foreground/55',
