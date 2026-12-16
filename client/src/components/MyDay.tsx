@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode } from 'react';
-import { Plus } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import type { ResolvedEntry } from '@/lib/dayPlan';
 import { cn } from '@/lib/utils';
 import { DayProgress, GROUP_CARD } from '@/components/DayPlanRows';
@@ -16,7 +16,15 @@ import { DayProgress, GROUP_CARD } from '@/components/DayPlanRows';
  * Focus mode (FS-BQ6GA R42) the focus view comes in as a slot too and takes
  * the list's place, under the same Add to-dos and picker. Order my day
  * (FS-BQ6GA R53) comes in as a slot under either.
+ *
+ * The list shows PAGE_SIZE entries a page, with the Items list's pager under
+ * it once there is more than one page.
  */
+export const PAGE_SIZE = 5;
+
+const pageButtonClass =
+  'flex items-center transition-colors hover:text-primary focus-visible:text-primary disabled:pointer-events-none disabled:opacity-30';
+
 export default function MyDay({
   entries,
   renderRow,
@@ -51,6 +59,16 @@ export default function MyDay({
   // was meant to go, so that is left alone.
   const addTodos = useRef<HTMLButtonElement>(null);
   const open = !!picker;
+
+  // Clamped on every render, so a Remove that empties the last page lands on
+  // the one before it.
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageEntries = entries.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
   const wasOpen = useRef(open);
   useEffect(() => {
     const lost =
@@ -87,7 +105,7 @@ export default function MyDay({
             aria-label="My day"
             className="mt-3 space-y-2 border-t border-foreground/[0.07] pt-3"
           >
-            {entries.map(renderRow)}
+            {pageEntries.map(renderRow)}
           </ul>
         ) : (
           !picker && (
@@ -97,6 +115,36 @@ export default function MyDay({
                 : 'Nothing in My day yet.'}
             </p>
           )
+        )}
+        {!focus && totalPages > 1 && (
+          <div className="mt-3 flex items-center justify-end gap-2 text-sm text-foreground/50">
+            <button
+              type="button"
+              onClick={() => setPage(currentPage - 1)}
+              disabled={currentPage === 1}
+              aria-label="Previous page"
+              className={pageButtonClass}
+            >
+              <ChevronLeft strokeWidth={1.75} className="h-4 w-4" />
+            </button>
+            {/* The visible count is decoration; the live region beside it
+                carries the announcement so it reads as a sentence. */}
+            <span aria-hidden="true">
+              {currentPage} of {totalPages}
+            </span>
+            <span role="status" aria-live="polite" className="sr-only">
+              Page {currentPage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage(currentPage + 1)}
+              disabled={currentPage === totalPages}
+              aria-label="Next page"
+              className={pageButtonClass}
+            >
+              <ChevronRight strokeWidth={1.75} className="h-4 w-4" />
+            </button>
+          </div>
         )}
         {order}
         {(removeFailed || onBack) && (
