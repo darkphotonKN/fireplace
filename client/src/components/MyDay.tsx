@@ -85,7 +85,7 @@ export default function MyDay({
         ) : entries.length > 0 ? (
           <ul
             aria-label="My day"
-            className="mt-3 space-y-3 border-t border-foreground/[0.07] pt-3"
+            className="mt-3 space-y-2 border-t border-foreground/[0.07] pt-3"
           >
             {entries.map(renderRow)}
           </ul>
