@@ -13,8 +13,10 @@ import FocusTileMock from '../mocks/FocusTileMock';
 import MyDayTileMock from '../mocks/MyDayTileMock';
 import SearchTileMock from '../mocks/SearchTileMock';
 import NotesTileMock from '../mocks/NotesTileMock';
+import DrawingBoardTileMock from '../mocks/DrawingBoardTileMock';
+import PlanDrawingsTileMock from '../mocks/PlanDrawingsTileMock';
 
-/** S1 is the only grid that grows a third column at lg (R47); S2 and S3 stay at two. */
+/** S1 and S4 grow a third column at lg (R47, R61); S2 and S3 stay at two. */
 const THREE_UP = 'grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3';
 const TWO_UP = 'grid grid-cols-1 gap-4 md:grid-cols-2';
 
@@ -29,7 +31,7 @@ interface FeatureSectionProps {
 /**
  * One feature beat (R46): a `Section`, so it rises in on its own, with an `h2`
  * and a one-line subhead left-aligned over its grid. One treatment for all
- * three, a step below the close's `h2`, in `foreground`: the hero's underline
+ * four (R75), a step below the close's `h2`, in `foreground`: the hero's underline
  * stays the page's one coral moment. Spacing between beats is `Section`'s own.
  */
 function FeatureSection({ heading, subhead, grid, children }: FeatureSectionProps) {
@@ -46,16 +48,19 @@ function FeatureSection({ heading, subhead, grid, children }: FeatureSectionProp
 }
 
 /**
- * The feature tiles, after the hero, as three beats you scroll through
- * (FS-XCTMG R46–R50, D23): the whole road, then just today, then closing it.
- * Each is its own `Section`, so each rises in with `riseIn` on its own.
+ * The feature tiles, after the hero, as four beats you scroll through
+ * (FS-XCTMG R46–R50, R60, D23, D28): the whole road, then just today, then
+ * closing it, then thinking on paper. Each is its own `Section`, so each rises
+ * in with `riseIn` on its own.
  *
- *   S1 "The whole road."         md (2 cols)            lg (3 cols)
- *                                PLAN · MILESTONES      PLAN · MILESTONES (lg)
- *                                SEARCH · CALENDAR      SEARCH (lg) · CALENDAR
- *   S2 "Then just today."        TODAY · FOCUS MODE     (same: never 3 columns)
+ *   S1 "The whole road."         md (2 cols)                  lg (3 cols)
+ *                                PLAN · MILESTONES            PLAN · MILESTONES (lg)
+ *                                SEARCH · CALENDAR            SEARCH (lg) · CALENDAR
+ *   S2 "Then just today."        TODAY · FOCUS MODE           (same: never 3 columns)
  *                                MY DAY (full)
- *   S3 "When the day's done."    REVIEW · NOTES         (same)
+ *   S3 "When the day's done."    REVIEW · NOTES               (same)
+ *   S4 "Sketch it out."          DRAWING BOARD ·              DRAWING BOARD (lg) ·
+ *                                PLAN DRAWINGS                PLAN DRAWINGS
  *
  * Placement is DOM order alone: no `grid-flow-dense`, no `order-*`, so the tab
  * order is the order the eye reads. Wide tiles say so with BentoTile's `span`;
@@ -63,7 +68,7 @@ function FeatureSection({ heading, subhead, grid, children }: FeatureSectionProp
  * class.
  *
  * Captions checkerboard (R52, D24): each tile's `captionAt` is fixed here so
- * neighbours differ across and down at md and lg. In S2, My day spans under
+ * neighbours differ across and down at md and lg (R52, R63). In S2, My day spans under
  * both Today and Focus mode, so it differs from Focus mode, its DOM neighbour.
  *
  * Every tile passes a `caption` (R32): product copy, kept beside its label and
@@ -152,6 +157,26 @@ export default function BentoGrid() {
           caption="Write notes with a short summary, and let people on the plan comment."
           captionAt="top"
           mock={<NotesTileMock />}
+        />
+      </FeatureSection>
+
+      <FeatureSection
+        heading="Sketch it out."
+        subhead="A board for thinking on paper. Clip what you draw into a plan, right beside its steps."
+        grid={THREE_UP}
+      >
+        {/* Two columns at lg; its paper fills the height Plan drawings sets (R74). */}
+        <BentoTile
+          label="Drawing board"
+          caption="Draw boxes and arrows to work an idea out."
+          span="lg"
+          mock={<DrawingBoardTileMock />}
+        />
+        <BentoTile
+          label="Plan drawings"
+          caption="Clip a drawing into a plan, right next to its steps."
+          captionAt="top"
+          mock={<PlanDrawingsTileMock />}
         />
       </FeatureSection>
     </>

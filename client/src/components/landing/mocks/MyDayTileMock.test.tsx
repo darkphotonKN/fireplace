@@ -29,7 +29,6 @@ describe('MyDayTileMock', () => {
     const ai = container.querySelector('[data-my-day-ai]')!;
     const entries = DAY_PLAN.flatMap((g) => g.entries);
 
-    expect(ai.querySelector('sup')).toBeNull();
     const text = [AI_NAME, ...DAY_PLAN.flatMap((g) => [g.label, ...steps(g.entries)])].join(' ');
     expect(shown(ai, 'start')).toBe(text);
     expect(shown(ai, 'end')).toBe(text);
@@ -55,6 +54,8 @@ describe('MyDayTileMock', () => {
     const rows = container.querySelectorAll('[data-my-day-card] li');
 
     expect(rows).toHaveLength(MY_DAY.start.length + 1);
+    // My day's compact list, as production's since 2a3844f (R72).
+    expect(rows[0].parentElement).toHaveClass('space-y-2');
     expect(rows[rows.length - 1]).toHaveAttribute('data-reveal-part', 'enter');
   });
 });

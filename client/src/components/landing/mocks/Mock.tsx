@@ -10,7 +10,10 @@ import { cn } from '@/lib/utils';
  * (FS-XCTMG R13). Same tokens, Lora, radii and density as the real screens they
  * stand for (the milestone cards, the Day plan, the progress strip), so a tile
  * reads as the product. But hand-built: a few rows rather than a full screen,
- * no window chrome, no toolbars, and never the real components themselves.
+ * no window chrome, a toolbar only where it is the feature (SEARCH's items
+ * toolbar, the board's), and never the real components themselves. Shared
+ * pieces live beside the mocks (MilestoneCard, ServiceDiagram, glyphs), never
+ * in the product.
  *
  * Rules this wrapper enforces or assumes, binding on every mock:
  *

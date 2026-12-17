@@ -9,11 +9,12 @@ vi.mock('@/context/ThemeContext', () => ({
 
 import LandingTour from './LandingTour';
 
-/** The three feature sections (R47–R49), each heading over its tiles in tab order (R50). */
+/** The four feature sections (R47–R49, R60), each heading over its tiles in tab order (R50, R63). */
 const SECTIONS = [
   { heading: 'The whole road.', tiles: ['Plan', 'Milestones', 'Search', 'Calendar'] },
   { heading: 'Then just today.', tiles: ['Today', 'Focus mode', 'My day'] },
   { heading: "When the day's done.", tiles: ['Review', 'Notes'] },
+  { heading: 'Sketch it out.', tiles: ['Drawing board', 'Plan drawings'] },
 ];
 
 /**
@@ -33,7 +34,7 @@ describe('LandingTour', () => {
     mockIntersectionObserver();
   });
 
-  it('should render chrome, hero, the three feature sections and the close, in that order', () => {
+  it('should render chrome, hero, the four feature sections and the close, in that order', () => {
     const { container } = render(<LandingTour />);
     const [chrome, hero, ...rest] = Array.from(container.querySelector('main')!.children) as HTMLElement[];
     const features = rest.slice(0, SECTIONS.length);

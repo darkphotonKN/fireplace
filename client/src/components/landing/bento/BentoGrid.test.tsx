@@ -22,9 +22,9 @@ interface Tile {
 }
 
 /**
- * The three feature sections (R47–R49): heading, subhead, columns at md and lg,
- * and the tiles in DOM order with R44's captions, their spans and R52's
- * `captionAt`.
+ * The four feature sections (R47–R49, R60–R63): heading, subhead, columns at md
+ * and lg, and the tiles in DOM order with R44's and R62's captions, their spans
+ * and R52's and R63's `captionAt`.
  */
 const SECTIONS: { heading: string; subhead: string; columns: { md: number; lg: number }; tiles: Tile[] }[] = [
   {
@@ -82,6 +82,15 @@ const SECTIONS: { heading: string; subhead: string; columns: { md: number; lg: n
         caption: 'Write notes with a short summary, and let people on the plan comment.',
         captionAt: 'top',
       },
+    ],
+  },
+  {
+    heading: 'Sketch it out.',
+    subhead: 'A board for thinking on paper. Clip what you draw into a plan, right beside its steps.',
+    columns: { md: 2, lg: 3 },
+    tiles: [
+      { label: 'Drawing board', caption: 'Draw boxes and arrows to work an idea out.', span: 'lg', captionAt: 'bottom' },
+      { label: 'Plan drawings', caption: 'Clip a drawing into a plan, right next to its steps.', captionAt: 'top' },
     ],
   },
 ];
@@ -158,7 +167,7 @@ describe('BentoGrid', () => {
     mockIntersectionObserver();
   });
 
-  it('should render the three sections in order, each opening with its h2 and subhead over its grid', () => {
+  it('should render the four sections in order, each opening with its h2 and subhead over its grid', () => {
     const { container } = render(<BentoGrid />);
     const sections = sectionsOf(container);
 
@@ -267,7 +276,8 @@ describe('BentoGrid', () => {
     const { container } = render(<BentoGrid />);
     const tiles = Array.from(container.querySelectorAll<HTMLElement>('[data-bento-grid] > a'));
 
-    expect(tiles).toHaveLength(9);
+    expect(tiles).toHaveLength(TILES.length);
+    expect(TILES).toHaveLength(11);
     for (const tile of tiles) {
       const caption = document.getElementById(tile.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
       const problems = caption ? captionProblems(caption) : ['no caption'];

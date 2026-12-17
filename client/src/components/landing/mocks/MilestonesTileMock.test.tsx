@@ -63,13 +63,32 @@ describe('MilestonesTileMock', () => {
     expect(list.className).not.toMatch(/(^|\s)sm:/);
   });
 
+  // Summed from PLAN_MILESTONES, never typed: the counts R14 and R34 fix.
+  const steps = PLAN_MILESTONES.reduce((sum, m) => ({ done: sum.done + m.done, total: sum.total + m.total }), {
+    done: 0,
+    total: 0,
+  });
+  const closed = PLAN_MILESTONES.filter(isClosed).length;
+
   it.each([
-    ['start', '4 of 14 milestones'],
-    ['end', '14 of 14 milestones'],
-  ] as const)('should keep the %s headline over the list', (phase, headline) => {
+    ['start', `${closed} of 14 milestones · ${steps.done} of ${steps.total} steps`, '4 of 14 milestones · 24 of 64 steps'],
+    ['end', `14 of 14 milestones · ${steps.total} of ${steps.total} steps`, '14 of 14 milestones · 64 of 64 steps'],
+  ] as const)('should read the %s headline from the plan, under the title', (phase, computed, literal) => {
     const { container } = render(<MilestonesTileMock />);
     const mock = container.querySelector('[data-landing-mock]')!;
 
-    expect(shown(mock, phase)).toMatch(new RegExp(`^Learn microservices ${headline} `));
+    expect(computed).toBe(literal);
+    expect(shown(mock, phase)).toMatch(new RegExp(`^Learn microservices ${literal} `));
+  });
+
+  it('should draw the ribbon under the headline, before the list, each segment as wide as its steps', () => {
+    const { container } = render(<MilestonesTileMock />);
+    const track = container.querySelector('[data-milestone-track]')!;
+    const list = container.querySelector('[data-milestone-list]')!;
+
+    expect(track.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      Array.from(track.querySelectorAll<HTMLElement>('[data-milestone-segment]'), (s) => s.style.flexGrow)
+    ).toEqual(PLAN_MILESTONES.map((m) => String(m.total)));
   });
 });

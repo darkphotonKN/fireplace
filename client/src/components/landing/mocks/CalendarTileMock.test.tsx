@@ -1,6 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
-import { CALENDAR_HIGHLIGHT, CALENDAR_ITEMS, CALENDAR_MONTH, DAY_LABEL, DAY_PLAN } from './content';
+import { render } from '@testing-library/react';
+import {
+  CALENDAR_AGENDA,
+  CALENDAR_HIGHLIGHT,
+  CALENDAR_ITEMS,
+  CALENDAR_MONTH,
+  DAY_LABEL,
+  DAY_PLAN,
+  agendaOf,
+} from './content';
+import { shown } from './shown';
 import CalendarTileMock from './CalendarTileMock';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -43,5 +53,47 @@ describe('CalendarTileMock', () => {
     expect(
       CALENDAR_ITEMS.some((item) => item.start === CALENDAR_HIGHLIGHT && planned.has(item.step))
     ).toBe(true);
+  });
+
+  it("should agenda the highlighted Tuesday from the month's dated work first, then the Day plan, two or three rows", () => {
+    const planned = DAY_PLAN.flatMap((g) => g.entries.map((e) => e.step));
+    const datedThatDay = CALENDAR_ITEMS.filter((i) => i.start <= CALENDAR_HIGHLIGHT && CALENDAR_HIGHLIGHT <= i.end);
+
+    expect(CALENDAR_AGENDA.label).toBe(`${DAY_LABEL.slice(0, 3)} ${CALENDAR_HIGHLIGHT}`);
+    expect(CALENDAR_AGENDA.rows.length).toBeGreaterThanOrEqual(2);
+    expect(CALENDAR_AGENDA.rows.length).toBeLessThanOrEqual(3);
+    expect(CALENDAR_AGENDA.rows[0].step).toBe(datedThatDay[0].step);
+    for (const row of CALENDAR_AGENDA.rows) {
+      expect(datedThatDay.some((i) => i.step === row.step) || planned.includes(row.step)).toBe(true);
+    }
+    expect(new Set(CALENDAR_AGENDA.rows.map((r) => r.step)).size).toBe(CALENDAR_AGENDA.rows.length);
+  });
+
+  it.each([
+    ['a day that is not the Day plan\'s weekday', CALENDAR_HIGHLIGHT - 1, CALENDAR_ITEMS, /is a Monday, not the Day plan's Tuesday/],
+    ['a day with nothing dated on it', CALENDAR_HIGHLIGHT, [], /Nothing is dated on February 17/],
+  ])('should refuse an agenda for %s', (_, day, items, why) => {
+    expect(() => agendaOf(day, items)).toThrow(why);
+  });
+
+  it('should hold the month at fixed-height days and put the agenda on the floor, never stretching a week (R74)', () => {
+    const { container } = render(<CalendarTileMock />);
+    const mock = container.querySelector('[data-landing-mock]')!;
+    const agenda = container.querySelector<HTMLElement>('[data-calendar-agenda]')!;
+
+    expect(mock).toHaveClass('flex', 'h-full', 'flex-col');
+    expect(agenda).toHaveClass('mt-auto');
+    expect(mock.lastElementChild).toBe(agenda);
+    container.querySelectorAll('[data-calendar-day]').forEach((cell) => {
+      expect(cell).toHaveClass('h-11');
+      expect(cell).not.toHaveClass('min-h-11');
+    });
+    // No week row grows to take the slack.
+    expect(container.querySelector('.flex-1')).toBeNull();
+    // Static: the agenda reads the same at start and end, so the tile's box holds.
+    expect(agenda.querySelector('[data-reveal-part]')).toBeNull();
+    expect(shown(agenda, 'start')).toBe(
+      [CALENDAR_AGENDA.label, ...CALENDAR_AGENDA.rows.map((r) => r.step)].join(' ')
+    );
   });
 });
