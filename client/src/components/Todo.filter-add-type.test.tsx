@@ -1,11 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
-import { addInput, item as baseItem, renderTodo, typeFilter as filter } from '@/test/todoHarness';
+import {
+  addInput,
+  item as baseItem,
+  renderTodo,
+  routeParams,
+  typeFilter as filter,
+} from '@/test/todoHarness';
+import Todo from './Todo';
 
 /**
- * FS-0008 R19–R22: choosing the Notes or Checklist filter also sets what the
- * add bar creates. All leaves it alone, and a click on the type icon after a
- * filter set it still wins.
+ * FS-0008 R19–R22, R33–R34: the add bar makes tasks unless the Notes tab is
+ * on. Choosing a tab sets it (Notes to note, All and Checklist to task), a
+ * click on the type icon after that still wins, and every arrival and every
+ * plan starts at task.
  */
 
 const item = (id: string, type: 'task' | 'note') => baseItem(id, { type });
@@ -36,19 +44,49 @@ describe('Todo filter sets the add bar type', () => {
     expect(addType()).toBe('task');
   });
 
-  it('should leave the add bar type alone when All is chosen', async () => {
+  it('should set the add bar back to task when All is chosen', async () => {
+    await renderList();
+    fireEvent.click(filter('Notes'));
+    expect(addType()).toBe('note');
+
+    fireEvent.click(filter('All'));
+    expect(addType()).toBe('task');
+  });
+
+  it('should keep a type icon flip on All until another tab is chosen', async () => {
     await renderList();
     flipType();
     expect(addType()).toBe('note');
 
+    // All is already on; re-choosing it is not a fresh choice (R21).
     fireEvent.click(filter('All'));
     expect(addType()).toBe('note');
 
-    // Still untouched when All follows a typed filter that set the type.
     fireEvent.click(filter('Checklist'));
-    expect(addType()).toBe('task');
-    flipType();
     fireEvent.click(filter('All'));
+    expect(addType()).toBe('task');
+  });
+
+  it('should start another plan at task after a note flip', async () => {
+    const { rerender } = await renderList();
+    flipType();
+    expect(addType()).toBe('note');
+
+    routeParams.planId = 'plan-2';
+    rerender(<Todo fixedTaskType="longterm" enableTypeFilter />);
+
+    expect(await screen.findByText('item T')).toBeTruthy();
+    expect(addType()).toBe('task');
+  });
+
+  it('should start a new plan at note when the Notes tab is still on', async () => {
+    const { rerender } = await renderList();
+    fireEvent.click(filter('Notes'));
+
+    routeParams.planId = 'plan-2';
+    rerender(<Todo fixedTaskType="longterm" enableTypeFilter />);
+
+    expect(await screen.findByText('item N')).toBeTruthy();
     expect(addType()).toBe('note');
   });
 

@@ -329,8 +329,15 @@ export default function Todo({
     setCollapsedIds(loaded);
   }, [planId, taskType]);
 
-  // Type to use when creating the next item via the add form.
+  // Type to use when creating the next item via the add form. Task unless
+  // the Notes tab is on (FS-0008 R33): every arrival, plan and non-Notes tab
+  // starts it at task, and only the type icon makes a note elsewhere.
   const [newTodoType, setNewTodoType] = useState<'task' | 'note'>('task');
+  const listTypeFilterRef = useRef(listTypeFilter);
+  listTypeFilterRef.current = listTypeFilter;
+  useEffect(() => {
+    setNewTodoType(listTypeFilterRef.current === 'note' ? 'note' : 'task');
+  }, [planId]);
 
   const [newTodo, setNewTodo] = useState('');
   // Parent the add bar is nested under (Tab), or null at top level. Never
@@ -1823,13 +1830,14 @@ export default function Todo({
                   <button
                     key={value}
                     onClick={() => {
-                      // A typed filter also says what the add bar creates
-                      // (R19, R20). Only on the click that changes the
-                      // filter, so the type icon still wins afterwards —
-                      // re-choosing the tab you are on changes nothing (R21).
-                      // Nothing makes a drawing here, so Drawings leaves it.
-                      if ((value === 'note' || value === 'task') && value !== listTypeFilter)
-                        setNewTodoType(value);
+                      // The tab also says what the add bar creates: Notes
+                      // makes notes, All and Checklist make tasks (R19,
+                      // R34). Only on the click that changes the filter, so
+                      // the type icon still wins afterwards — re-choosing
+                      // the tab you are on changes nothing (R21). Nothing
+                      // makes a drawing here, so Drawings leaves it.
+                      if (value !== 'drawing' && value !== listTypeFilter)
+                        setNewTodoType(value === 'note' ? 'note' : 'task');
                       setListTypeFilter(value);
                     }}
                     className={`px-2 py-1 rounded-control transition-colors ${

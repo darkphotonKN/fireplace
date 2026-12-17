@@ -211,3 +211,28 @@ R3 says still holds: a collapsed parent counts as one, and folding never changes
 - Changes to the page controls, the add bar, or R5–R24 behaviour beyond the new numbers.
 - Per-user or persisted page size (already out of scope above).
 - FS-FSFEC's Background line "Grid pages at 6 cards". It describes what had shipped at the time and stays as written.
+
+## Change: the add bar starts as task
+Status: work-order
+Date: 2026-12-18
+
+Users could not find the checklist mode and asked why the add bar defaulted to notes. It didn't
+on a cold load, but R20 let a note setting linger: choosing All kept it, and so did moving to
+another plan in the same page. This change makes task the add bar's resting type everywhere but
+the Notes tab. Client only (`Todo.tsx`), no API. R19, R21 and R22 stand. R33 and R34 replace R20
+(and the "All leaves the current type unchanged" criterion above).
+
+### Requirements
+
+33. R33 The add bar **starts as task** on arriving at a plan and on moving to another one,
+    unless the Notes tab is on, where it starts as note. Only the type icon makes a note anywhere
+    else. *Reason: user feedback; a sticky note mode hid the checklist mode.*
+34. R34 Choosing **All** sets the add bar to task, as choosing Checklist does. As with R21, only
+    the click that changes the tab sets it, so a type icon flip on All holds until another tab
+    is chosen.
+
+### Acceptance Criteria
+
+- [ ] Notes, then All: the add bar is task.
+- [ ] A type icon flip to note, then another plan: the add bar is task.
+- [ ] Notes tab on, then another plan: the add bar is note.
