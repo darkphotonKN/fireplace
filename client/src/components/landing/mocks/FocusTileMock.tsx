@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import Mock from './Mock';
 import { FOCUS, type MockDayEntry } from './content';
 import { RevealIn, RevealSwap } from '../bento/reveal';
+import { Check } from './glyphs';
 
 /**
  * The reveal's beats, in ms. The last delay plus the module's --reveal-ms must
@@ -25,11 +26,15 @@ const [INCOMING, ...NEXT_AT_END] = FOCUS.end.queue;
  * Tuesday the TODAY tile plans, drawn after FocusUpNext and FocusActions. On
  * reveal the current to-do ticks and leaves, the next one rises into its place
  * with its milestone and why, the counter turns, and Up next moves up a row.
- * The emptied row keeps its space, so the tile's box never changes (R38).
+ * The emptied row keeps its space, so the tile's box never changes (R38). Up
+ * next sits on the mock's floor, so the tile reads full beside TODAY (R74).
  */
 export default function FocusTileMock() {
   return (
-    <Mock className="rounded-none border-0 border-transparent bg-transparent p-0 shadow-none">
+    // h-full as a column: beside the taller TODAY the slack falls between the
+    // actions and Up next, which sits on the floor, never as a band under the
+    // mock (R74). Below md, with no slack, pt-4 keeps the gap.
+    <Mock className="flex h-full flex-col rounded-none border-0 border-transparent bg-transparent p-0 shadow-none">
       <div data-focus-counter className="flex items-baseline justify-between gap-3">
         <Changes
           before={FOCUS.start.eyebrow}
@@ -51,7 +56,7 @@ export default function FocusTileMock() {
 
       <Actions />
 
-      <div className="mt-4">
+      <div data-focus-up-next className="mt-auto pt-4">
         <p className="text-xs font-semibold uppercase tracking-[0.06em] text-foreground/45">Up next</p>
         <ol className="mt-1">
           {Array.from({ length: SHOWN }, (_, i) => (
@@ -109,16 +114,7 @@ function Current({ entry, ticks }: { entry: MockDayEntry; ticks?: boolean }) {
 function Tick() {
   return (
     <span data-tick className="flex h-5 w-5 items-center justify-center rounded-full bg-primary">
-      <svg viewBox="0 0 12 12" className="h-3 w-3 text-primary-foreground">
-        <path
-          d="M2.5 6.2 4.8 8.5 9.5 3.8"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+      <Check />
     </span>
   );
 }

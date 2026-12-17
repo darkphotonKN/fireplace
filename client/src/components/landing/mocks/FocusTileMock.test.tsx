@@ -60,4 +60,16 @@ describe('FocusTileMock', () => {
       [0, 1].map((i) => (next[i] ? `${i + 1} ${next[i].step}` : ''))
     );
   });
+
+  // Beside the taller TODAY the slack falls inside the mock, between the actions
+  // and the queue, never as a band under it (R74). jsdom has no layout: the classes are the seam.
+  it('should fill its tile as a column with Up next on the floor', () => {
+    const { container } = render(<FocusTileMock />);
+    const mock = container.querySelector('[data-landing-mock]')!;
+    const upNext = container.querySelector('[data-focus-up-next]')!;
+
+    expect(mock).toHaveClass('flex', 'h-full', 'flex-col');
+    expect(upNext.parentElement).toBe(mock);
+    expect(upNext).toHaveClass('mt-auto');
+  });
 });

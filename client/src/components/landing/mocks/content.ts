@@ -389,6 +389,119 @@ export const PLAN_MILESTONES: readonly MockStripMilestone[] = [
   { title: 'Capstone project', done: 0, total: 5 },
 ];
 
+/** The longest a box label may run: it sits on one line inside its box (R67). */
+export const DIAGRAM_LABEL_MAX_CHARS = 16;
+
+/** The longest the hand note may run: two short lines beside the boxes (R67). */
+export const DIAGRAM_NOTE_MAX_CHARS = 28;
+
+/**
+ * The longest one line of the hand note may run once split (noteLinesOf): it
+ * sits centred on the diagram's second column, a box wide. ServiceDiagram sets
+ * the note at 20 viewBox units in a 132-unit column; the Plain stack it falls
+ * back to runs about half an em (10 units) a character, so 13 characters keep
+ * a line inside the column in either face.
+ */
+export const DIAGRAM_NOTE_LINE_MAX_CHARS = 13;
+
+/**
+ * The hand note on two lines, split at the space nearest its middle, so it
+ * sits a box wide beside the boxes. One line if it has no space. ServiceDiagram
+ * draws these lines and drawingOf measures them, so the guard checks what shows.
+ */
+export function noteLinesOf(note: string): string[] {
+  const middle = note.length / 2;
+  let at = -1;
+  for (let i = note.indexOf(' '); i !== -1; i = note.indexOf(' ', i + 1)) {
+    if (at === -1 || Math.abs(i - middle) < Math.abs(at - middle)) at = i;
+  }
+  return at === -1 ? [note] : [note.slice(0, at), note.slice(at + 1)];
+}
+
+/**
+ * What a drawing shows (FS-XCTMG R65): boxes joined by arrows, one after the
+ * next, a hand note beside them, and the box the reveal adds, with the box its
+ * arrow leaves from.
+ */
+export interface MockDiagram {
+  /** The boxes on the board from the start, in order, each arrowed to the next. */
+  boxes: readonly string[];
+  note: string;
+  arriving: { label: string; from: string };
+}
+
+/**
+ * A drawing in the plan (FS-KP5R3): made on the board and clipped in, it sits
+ * after a milestone in plan order. Never counted in progress, so no step's
+ * `done` and no count anywhere changes because of it.
+ */
+export interface MockDrawing {
+  title: string;
+  /** The title of the milestone it follows in plan order. */
+  follows: string;
+  diagram: MockDiagram;
+}
+
+/**
+ * A drawing in Learn microservices (FS-XCTMG R67). Throws at import if the
+ * milestone it follows is not one of PLAN_MILESTONES, so it can only sit beside
+ * a card the tiles show; if it has fewer than two start boxes (the note's row
+ * is placed off the arriving box's neighbour); if a box label is empty or too
+ * long for its box; if the note, or one of its lines, is too long to sit
+ * beside them; if two boxes share a label; or if the arriving arrow leaves
+ * from a box that isn't on the board at the start.
+ */
+export function drawingOf(drawing: MockDrawing): MockDrawing {
+  if (!PLAN_MILESTONES.some((m) => m.title === drawing.follows)) {
+    throw new Error(`"${drawing.follows}" is not a milestone of ${PLAN_TITLE}`);
+  }
+  const { boxes, note, arriving } = drawing.diagram;
+  if (boxes.length < 2) {
+    throw new Error(`The diagram has ${boxes.length} start box(es); it needs at least two boxes`);
+  }
+  const labels = [...boxes, arriving.label];
+  for (const label of labels) {
+    if (!label.trim()) throw new Error('A box label is empty');
+    if (label.length > DIAGRAM_LABEL_MAX_CHARS) {
+      throw new Error(`"${label}" runs ${label.length} characters, over ${DIAGRAM_LABEL_MAX_CHARS}`);
+    }
+  }
+  const twice = labels.find((label, i) => labels.indexOf(label) !== i);
+  if (twice !== undefined) throw new Error(`The diagram has a box "${twice}" twice`);
+  if (note.length > DIAGRAM_NOTE_MAX_CHARS) {
+    throw new Error(`The note runs ${note.length} characters, over ${DIAGRAM_NOTE_MAX_CHARS}`);
+  }
+  for (const line of noteLinesOf(note)) {
+    if (line.length > DIAGRAM_NOTE_LINE_MAX_CHARS) {
+      throw new Error(
+        `The note line "${line}" runs ${line.length} characters, over ${DIAGRAM_NOTE_LINE_MAX_CHARS}`
+      );
+    }
+  }
+  if (!boxes.includes(arriving.from)) {
+    throw new Error(`"${arriving.from}" is not a start box, so the arriving arrow has nowhere to leave from`);
+  }
+  return drawing;
+}
+
+/**
+ * The plan's one drawing: the service map, clipped in after Microservices. Its
+ * note is the decision the NOTES tile writes up ("Three retries, then the
+ * DLQ"), and the queue it adds is the one the Microservices steps are about.
+ */
+export const SERVICE_MAP = drawingOf({
+  title: 'Service map',
+  follows: MICROSERVICES_MILESTONE.title,
+  diagram: {
+    boxes: ['API gateway', 'Plan service', 'Postgres'],
+    note: '3 retries, then the DLQ',
+    arriving: { label: 'Message queue', from: 'Plan service' },
+  },
+});
+
+/** Every drawing in the plan. Its length is SEARCH's "Drawings N" count (R71). */
+export const PLAN_DRAWINGS: readonly MockDrawing[] = [SERVICE_MAP];
+
 /**
  * The month the CALENDAR tile shows (FS-XCTMG R15). Fixed and invented, never
  * read from the clock, so server and client render the same grid and the page
@@ -432,3 +545,53 @@ export const CALENDAR_ITEMS: readonly MockCalendarItem[] = [
   datedStep(DATABASE_MILESTONE, 'SQL Tools Drill Practice', CALENDAR_HIGHLIGHT, 20),
   datedStep(DATABASE_MILESTONE, 'Migration strategies', 24, 27),
 ];
+
+/** The week, Sunday first, as CALENDAR_MONTH's `firstWeekday` counts it. */
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
+/** The weekday a day of CALENDAR_MONTH falls on. */
+export function weekdayOf(day: number): string {
+  return WEEKDAYS[(CALENDAR_MONTH.firstWeekday + day - 1) % 7];
+}
+
+/** One row of a day's agenda: a step, by name, and whether it is done. */
+export interface MockAgendaRow {
+  step: string;
+  milestone: string;
+  done: boolean;
+}
+
+/** The most rows the CALENDAR tile's agenda shows: a short block, never a list. */
+export const CALENDAR_AGENDA_MAX_ROWS = 3;
+
+/**
+ * The agenda for `day` (FS-XCTMG R74's block on the floor): headed "Tue 17",
+ * the work dated across that day first, then the Day plan's entries, each step
+ * once, at most CALENDAR_AGENDA_MAX_ROWS. Read from CALENDAR_ITEMS and DAY_PLAN,
+ * never typed beside them. Throws at import if `day` isn't the Day plan's
+ * weekday, since the Day plan is that day's, or if nothing is dated on it.
+ */
+export function agendaOf(
+  day: number,
+  items: readonly MockCalendarItem[] = CALENDAR_ITEMS
+): { label: string; rows: readonly MockAgendaRow[] } {
+  const weekday = weekdayOf(day);
+  if (weekday !== DAY_LABEL) {
+    throw new Error(`${CALENDAR_MONTH.name} ${day} is a ${weekday}, not the Day plan's ${DAY_LABEL}`);
+  }
+  const dated = items.filter((item) => item.start <= day && day <= item.end);
+  if (dated.length === 0) throw new Error(`Nothing is dated on ${CALENDAR_MONTH.name} ${day}`);
+  // Day plan entries are open steps by construction (entryFor).
+  const planned = DAY_PLAN.flatMap((group) => group.entries).map(({ step, milestone }) => ({
+    step,
+    milestone,
+    done: false,
+  }));
+  const rows = [...dated.map(({ step, milestone, done }) => ({ step, milestone, done })), ...planned]
+    .filter((row, i, all) => all.findIndex((other) => other.step === row.step) === i)
+    .slice(0, CALENDAR_AGENDA_MAX_ROWS);
+  return { label: `${weekday.slice(0, 3)} ${day}`, rows };
+}
+
+/** The highlighted Tuesday's agenda, under the month on the CALENDAR tile. */
+export const CALENDAR_AGENDA = agendaOf(CALENDAR_HIGHLIGHT);

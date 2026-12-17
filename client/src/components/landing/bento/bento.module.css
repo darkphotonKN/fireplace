@@ -43,6 +43,15 @@
     transform var(--reveal-ms) var(--reveal-ease) var(--reveal-delay, 0ms);
 }
 
+/* ...or one that drops in from a little above (RevealSwap's `from`), as a
+   drawing lands in its slot. Compound, so its start offset outranks .enter's
+   (0,2,0 over 0,1,0) wherever either is declared; the end values below, at
+   0,3,0 (.tile[data-reveal] .enter, .tile:focus-visible .enter,
+   .tile:hover .enter), still outrank it. */
+.enter.fromAbove {
+  transform: translateY(-0.75rem);
+}
+
 /* Something that is replaced: present at start, gone at end. */
 .leave {
   opacity: 1;

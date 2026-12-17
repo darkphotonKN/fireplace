@@ -40,7 +40,10 @@ export function RevealFill({
   return <span data-reveal-part="fill" style={style} className={cn('block', styles.fill, className)} />;
 }
 
-/** Content that arrives on reveal. It holds its space at start, invisibly. */
+/**
+ * Content that arrives on reveal. It holds its space at start, invisibly. As a
+ * `g` it arrives inside an inline `svg`, a diagram's part.
+ */
 export function RevealIn({
   children,
   delay,
@@ -50,7 +53,7 @@ export function RevealIn({
   children: ReactNode;
   delay?: number;
   className?: string;
-  as?: 'div' | 'li' | 'span';
+  as?: 'div' | 'li' | 'span' | 'g';
 }) {
   return (
     <Tag data-reveal-part="enter" style={delayVar(delay)} className={cn(styles.enter, className)}>
@@ -60,18 +63,28 @@ export function RevealIn({
 }
 
 /**
+ * Where a swap's arriving state comes from: rising a touch from `below` (the
+ * default), or dropping in from `above`, as a drawing lands in its slot.
+ */
+export type RevealFrom = 'below' | 'above';
+
+/**
  * Two pre-rendered states in one cell, cross-faded: a count that goes
- * 1/5 → 2/5, a box that ticks. The cell is as big as the larger of the two.
+ * 1/5 → 2/5, a box that ticks, an open slot a drawing drops into. The cell is
+ * as big as the larger of the two.
  */
 export function RevealSwap({
   before,
   after,
   delay,
+  from = 'below',
   className,
 }: {
   before: ReactNode;
   after: ReactNode;
   delay?: number;
+  /** Where `after` arrives from. */
+  from?: RevealFrom;
   className?: string;
 }) {
   const style = delayVar(delay);
@@ -80,7 +93,12 @@ export function RevealSwap({
       <span data-reveal-part="leave" style={style} className={styles.leave}>
         {before}
       </span>
-      <span data-reveal-part="enter" style={style} className={styles.enter}>
+      <span
+        data-reveal-part="enter"
+        data-reveal-from={from === 'above' ? from : undefined}
+        style={style}
+        className={cn(styles.enter, from === 'above' && styles.fromAbove)}
+      >
         {after}
       </span>
     </span>

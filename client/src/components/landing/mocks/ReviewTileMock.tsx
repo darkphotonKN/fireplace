@@ -41,29 +41,34 @@ const RUNS: Run[] = [
  */
 export default function ReviewTileMock() {
   return (
-    <Mock className="space-y-3 rounded-none border-0 border-transparent bg-transparent p-0 shadow-none">
+    // h-full as a column, the thread on the floor as a chat keeps it: beside a
+    // taller NOTES the slack falls under the day's heading, never as a band
+    // under the thread (R74).
+    <Mock className="flex h-full flex-col gap-3 rounded-none border-0 border-transparent bg-transparent p-0 shadow-none">
       <p className="text-sm font-medium text-foreground/60">{DAY_LABEL} · end of day</p>
-      {RUNS.map((run, i) => (
-        <div
-          key={i}
-          className={cn('flex flex-col gap-1.5', run.from === 'persona' ? 'items-end' : 'items-start')}
-        >
-          <span className="px-1 text-xs text-foreground/45">{SENDER[run.from]}</span>
-          {run.messages.map(({ message, arrives }) =>
-            arrives ? (
-              // Full width, so the bubble's width cap reads off the tile, not itself.
-              <RevealIn
-                key={message.text}
-                className={cn('flex w-full', run.from === 'persona' ? 'justify-end' : 'justify-start')}
-              >
-                <Bubble message={message} />
-              </RevealIn>
-            ) : (
-              <Bubble key={message.text} message={message} />
-            )
-          )}
-        </div>
-      ))}
+      <div className="mt-auto space-y-3">
+        {RUNS.map((run, i) => (
+          <div
+            key={i}
+            className={cn('flex flex-col gap-1.5', run.from === 'persona' ? 'items-end' : 'items-start')}
+          >
+            <span className="px-1 text-xs text-foreground/45">{SENDER[run.from]}</span>
+            {run.messages.map(({ message, arrives }) =>
+              arrives ? (
+                // Full width, so the bubble's width cap reads off the tile, not itself.
+                <RevealIn
+                  key={message.text}
+                  className={cn('flex w-full', run.from === 'persona' ? 'justify-end' : 'justify-start')}
+                >
+                  <Bubble message={message} />
+                </RevealIn>
+              ) : (
+                <Bubble key={message.text} message={message} />
+              )
+            )}
+          </div>
+        ))}
+      </div>
     </Mock>
   );
 }

@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import Mock from './Mock';
 import { AI_NAME, DAY_PLAN, MY_DAY, type MockMyDayEntry } from './content';
 import { RevealIn } from '../bento/reveal';
+import { Check } from './glyphs';
 
 /**
  * When the picked entry drops in, in ms. Plus the module's --reveal-ms it must
@@ -17,7 +18,7 @@ const CARD = 'rounded-xl px-4 py-4';
 /** The hairline under a card's heading. */
 const HAIRLINE = 'mt-3 border-t border-foreground/[0.07] pt-3';
 
-/** A My day row: the box, then the milestone over the step. */
+/** A My day row: the box, then the milestone over the step. Compact, as production's (R72). */
 const ROW = 'flex items-start gap-2.5';
 
 /**
@@ -47,7 +48,7 @@ export default function MyDayTileMock() {
                     <Box ticked={entry.ticked} />
                     <span
                       className={cn(
-                        'min-w-0 text-sm leading-5 [overflow-wrap:anywhere]',
+                        'min-w-0 text-sm [overflow-wrap:anywhere]',
                         entry.ticked ? 'text-foreground/35' : 'text-foreground/55'
                       )}
                     >
@@ -70,7 +71,7 @@ export default function MyDayTileMock() {
             Add to-dos
           </span>
         </div>
-        <ul className={cn(HAIRLINE, 'space-y-3')}>
+        <ul className={cn(HAIRLINE, 'space-y-2')}>
           {MY_DAY.start.map((entry) => (
             <li key={entry.step} className={ROW}>
               <PickedRow entry={entry} />
@@ -97,7 +98,7 @@ function PickedRow({ entry }: { entry: MockMyDayEntry }) {
       <Box ticked={false} />
       <span className="min-w-0 flex-1">
         <span className="block text-xs text-foreground/40">{entry.milestone}</span>
-        <span className="block text-sm leading-5 text-foreground [overflow-wrap:anywhere]">{entry.step}</span>
+        <span className="block text-sm text-foreground [overflow-wrap:anywhere]">{entry.step}</span>
       </span>
     </>
   );
@@ -108,16 +109,7 @@ function Box({ ticked }: { ticked: boolean }) {
   if (!ticked) return <span className="mt-[2px] block h-4 w-4 shrink-0 rounded-sm border border-foreground/30" />;
   return (
     <span data-tick className="mt-[2px] flex h-4 w-4 shrink-0 items-center justify-center rounded-sm bg-primary/70">
-      <svg viewBox="0 0 12 12" className="h-3 w-3 text-primary-foreground">
-        <path
-          d="M2.5 6.2 4.8 8.5 9.5 3.8"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+      <Check />
     </span>
   );
 }

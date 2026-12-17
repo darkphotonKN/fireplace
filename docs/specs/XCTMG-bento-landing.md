@@ -1,6 +1,6 @@
 # FS-XCTMG: Bento landing
 
-> Status: work-order · SPECIFICATION.md: `client` → `## Onboarding` → `- [ ] Feature showcase on the logged-out landing → FS-XCTMG` · Supersedes in part: FS-0003 (see §Relationship to FS-0003) · Amended 2026-12-11: four more tiles and tile captions (D13–D19, R30–R40) · Amended again 2026-12-11: new wording, three feature sections, checkerboard captions, a verification pass (D20–D26, R41–R56) · Amended a third time 2026-12-11: the MILESTONES tile lists every milestone (D27, R57–R59) · Related FS: FS-BQ6GA, FS-QVWTD, FS-MKX8V, FS-PGG2N, FS-65B3N, FS-12ZMF (the features the new tiles show) · Related ADRs: none
+> Status: work-order · SPECIFICATION.md: `client` → `## Onboarding` → `- [ ] Feature showcase on the logged-out landing → FS-XCTMG` · Supersedes in part: FS-0003 (see §Relationship to FS-0003) · Amended 2026-12-11: four more tiles and tile captions (D13–D19, R30–R40) · Amended again 2026-12-11: new wording, three feature sections, checkerboard captions, a verification pass (D20–D26, R41–R56) · Amended a third time 2026-12-11: the MILESTONES tile lists every milestone (D27, R57–R59) · Amended a fourth time 2026-12-17: a fourth section for drawing, mocks restyled to the current product, no empty bands (D28–D35, R60–R80) · Related FS: FS-BQ6GA, FS-QVWTD, FS-MKX8V, FS-PGG2N, FS-65B3N, FS-12ZMF, FS-KP5R3, FS-3YT0H, FS-FSFEC (the features the tiles show) · Related ADRs: none
 
 ## Summary
 
@@ -37,6 +37,16 @@ segment. From `md` up only: below `md` the tiles stack, the tile sizes to its co
 empty middle, so the list is hidden there and the tile stays header and strip. See D27 and
 R57–R59.
 
+**Amended a fourth time 2026-12-17:** the product moved on under the landing. The owner restyled
+items and milestones and shipped the Drawing board (FS-KP5R3), and asked for "a new section below
+the current ones for drawing", and for the earlier sections to follow the updated design with a
+nicer layout. A fourth section, *Sketch it out.*, follows S3 with two tiles: **Drawing board**
+(the board with a small diagram from the persona's plan; on reveal an arrow and a box appear) and
+**Plan drawings** (a milestone card with the same diagram clipped in under it; on reveal the
+clipped drawing drops into place). The existing mocks take the current look: the new milestone
+card, the step ribbon, the items toolbar with its Drawings pill, My day's tighter rows. No tile is
+left with a large empty band (Focus mode had one). See D28–D35 and R60–R80.
+
 Everything shown is still static and invented. No API calls, no real data, nothing interactive
 beyond navigation and the hover reveal.
 
@@ -53,7 +63,11 @@ D1–D19 were set as **charter defaults** under an approved `/charter` run and l
 through the charter's lock preview. None was interviewed in this session. D20–D26 are the
 owner's own picks after looking at rendered variants (second 2026-12-11 amendment), locked with
 the lock preview and slice review pre-approved. D27 is the owner's call after seeing the live
-landing (third 2026-12-11 amendment), pre-approved with no interview.
+landing (third 2026-12-11 amendment), pre-approved with no interview. D28–D35 are the owner's
+request of 2026-12-17 ("I've changed the style of items and milestones and added the drawing
+board, so a new section below the current ones for drawing, and update the previous ones based on
+our updated design and nicer layout too"), settled by the orchestrator under the owner's "don't
+ask", with the lock preview and slice review pre-approved and no interview.
 
 | # | Decision | Source | Rationale |
 |---|---|---|---|
@@ -66,7 +80,7 @@ landing (third 2026-12-11 amendment), pre-approved with no interview.
 | D7 | **Whole tile is a link to sign-up**, labelled "Try it →". | charter default | No public feature pages exist to link to. |
 | D8 | **Chrome bar:** hidden over the hero, fades in on scroll; right side is theme toggle + "Sign in" (grey pill) + "Start your plan" (solid pill), x.ai-sized. No profile menu. *Amended by D20: the solid pill reads "Start your project" (R42).* | charter default | Logged-in users never see the landing, so a profile menu would be dead weight. |
 | D9 | **Theme:** light uses the x.ai tokens (white page, ivory tiles, hairlines); dark keeps the current warm dark. CTAs use `--action`. Lora stays. | charter default | The landing should match the light re-theme the app is moving to, without forking dark. |
-| D10 | **Responsive:** 1 column on phones, 2 at `md`, full bento at `lg`. No horizontal scroll. *Amended by D23: only the first feature section goes to 3 columns at `lg`; the other two stay at 2 (R47–R49).* | charter default | The bento only reads at width; narrower, tiles stack in story order. |
+| D10 | **Responsive:** 1 column on phones, 2 at `md`, full bento at `lg`. No horizontal scroll. *Amended by D23: only the first feature section goes to 3 columns at `lg`; the other two stay at 2 (R47–R49).* *Amended by D28: S4 goes to 3 columns at `lg` too (R61).* | charter default | The bento only reads at width; narrower, tiles stack in story order. |
 | D11 | **Verification** in the final slice: dev server on :3011, screenshots in light/dark at desktop/mobile. *Amended by D25: on :3010, by the orchestrator, with no slice of its own (R55).* | charter default | Hover and theme fidelity can't be asserted in jsdom. |
 | D12 | **No [HUMAN] or owner-gated slices.** | charter default | This is delegable frontend work with no learning or judgement gate. |
 | D13 | **Four more tiles** for features that shipped after the first five: Focus mode, My day, Search, Notes. The grid goes from five tiles to nine, with no orphan cell at `md` (2 columns) or `lg` (3 columns). Visual order stays DOM order. Wide tiles use `BentoTile`'s existing `span`. Layout per R31. *Amended by D23: the nine tiles split across three sections; R31's rows are replaced by R47–R49, and the no-orphan rule holds per section.* | charter default (2026-12-11) | The landing should show what the product does now. Four features had shipped with no tile. |
@@ -79,11 +93,19 @@ landing (third 2026-12-11 amendment), pre-approved with no interview.
 | D20 | **Wording "C · Your dream project", landing-wide.** New hero badge, headline, subhead and scroll hint; "Start your project" as the primary CTA in the hero, the chrome bar and the close ("Sign in" unchanged); a new close heading and subhead. Strings verbatim per R41–R43, straight apostrophes. The coral underline stays on "fire". Supersedes D4's "same content" and D8's CTA label. | owner, after rendered variants (2026-12-11) | The page now speaks to someone learning a thing or building the project they've wanted to, and says what a day here is like. |
 | D21 | **New captions** for all nine tiles, replacing R35's table (R44). R35's rule itself stands, and every new caption passes it. | owner, after rendered variants (2026-12-11) | The captions follow the same "dream project" voice as the hero. |
 | D22 | **`client/docs/design-guideline.md` follows the hero.** It records "Start your plan now. Sit down by the fire." as the anchor phrase and product voice; it is updated to the new hero lines (R45). This widens D1's bounds (and D18's) by exactly that one doc. | owner, after rendered variants (2026-12-11) | The guideline calls the anchor phrase product voice. Leaving the old one there would make the doc and the page disagree. |
-| D23 | **Three feature sections, not one grid.** Each is a `Section` (rising in with `riseIn` like every other beat) with a short `h2` heading in `foreground`, not coral, and a one-line muted subhead. S1 *The whole road.*: Plan, Milestones, Search, Calendar. S2 *Then just today.*: Today, Focus mode, My day. S3 *When the day's done.*: Review, Notes. No orphan cell in any section at `md` or `lg`. DOM order equals visual order. Spaced so the page reads as several beats. Per R46–R50. Supersedes R3's page order, R10/R31's layout, R30's tile order and D10's "full bento at `lg`". | owner, after rendered variants (2026-12-11) | One block of nine tiles read as a catalogue. Three short beats tell a day: the whole road, then just today, then closing it. |
+| D23 | **Three feature sections, not one grid.** Each is a `Section` (rising in with `riseIn` like every other beat) with a short `h2` heading in `foreground`, not coral, and a one-line muted subhead. S1 *The whole road.*: Plan, Milestones, Search, Calendar. S2 *Then just today.*: Today, Focus mode, My day. S3 *When the day's done.*: Review, Notes. No orphan cell in any section at `md` or `lg`. DOM order equals visual order. Spaced so the page reads as several beats. Per R46–R50. Supersedes R3's page order, R10/R31's layout, R30's tile order and D10's "full bento at `lg`". *Amended by D28: a fourth section, S4, follows S3 (R60–R63).* | owner, after rendered variants (2026-12-11) | One block of nine tiles read as a catalogue. Three short beats tell a day: the whole road, then just today, then closing it. |
 | D24 | **Checkerboard captions.** `BentoTile` gains `captionAt?: 'top' \| 'bottom'` (default `'bottom'`). `'top'` puts the label row and the caption above the mock; `'bottom'` is the current layout. Fixed per tile so neighbours differ across and down (R52). Accessible name and description unchanged. Amends R11 and R32's placement. | owner, after rendered variants (2026-12-11) | With every label on the same edge the grid read as a table. Alternating edges breaks the rows up. |
-| D25 | **Verification this time.** D19's waiver is withdrawn. A final pass on the dev server at `http://localhost:3010` (`npm run dev` in `client/`), screenshots in light and dark at desktop (1280) and phone (375), checking no orphan cells, captions placed per R52, hover reveals still playing, and nothing clipping at 375px (R55). The orchestrator runs it; it is not an issue slice. | owner, after rendered variants (2026-12-11) | Layout and caption placement are exactly what jsdom can't see. |
-| D26 | **Unchanged:** the mocks, the persona and `mocks/content.ts`, the reveal contract (R16, R17, R36), and the bounds of D1/D18 apart from D22. D12 still holds: no [HUMAN] or owner-gated slices. | owner, after rendered variants (2026-12-11) | The pick was about words and layout, not about what the tiles show. |
-| D27 | **MILESTONES lists every milestone.** Between the header ("N of 14 milestones") and the strip, the mock lists all 14 milestones in plan order, each with its title, a small bar filled to its progress and a "done/total" count; closed ones read quieter. Shown from `md` up only, in two columns read down the first column then the second; hidden below `md`, where the tile is header and strip as before. On reveal each open row's bar fills and its count goes to total/total in step with its strip segment, so the end state still reads "14 of 14 milestones". Per R57–R59. Amends R15's MILESTONES row and, for this one mock, D26/R56's "mocks unchanged". | owner, after seeing the live landing (2026-12-11) | Since D23 the tile sits beside PLAN in S1, whose height sets the row (about 690px at `lg`). The mock showed a header and a strip pinned to the floor with nothing between: "there's nothing inside". The list fills the tile with the same story the strip tells, by name. Below `md` the tiles stack and the tile sizes to its content, so there is no gap to fill, and a one-column list of 14 rows made the tile about 1000px tall on a 375px phone (owner follow-up, 2026-12-11). |
+| D25 | **Verification this time.** D19's waiver is withdrawn. A final pass on the dev server at `http://localhost:3010` (`npm run dev` in `client/`), screenshots in light and dark at desktop (1280) and phone (375), checking no orphan cells, captions placed per R52, hover reveals still playing, and nothing clipping at 375px (R55). The orchestrator runs it; it is not an issue slice. *Re-run by D35 for the fourth amendment (R79).* | owner, after rendered variants (2026-12-11) | Layout and caption placement are exactly what jsdom can't see. |
+| D26 | **Unchanged:** the mocks, the persona and `mocks/content.ts`, the reveal contract (R16, R17, R36), and the bounds of D1/D18 apart from D22. D12 still holds: no [HUMAN] or owner-gated slices. *Amended by D31: the mocks follow the current product (R69–R72); and by D28: two mocks are added (R64–R66).* | owner, after rendered variants (2026-12-11) | The pick was about words and layout, not about what the tiles show. |
+| D27 | **MILESTONES lists every milestone.** Between the header ("N of 14 milestones") and the strip, the mock lists all 14 milestones in plan order, each with its title, a small bar filled to its progress and a "done/total" count; closed ones read quieter. Shown from `md` up only, in two columns read down the first column then the second; hidden below `md`, where the tile is header and strip as before. On reveal each open row's bar fills and its count goes to total/total in step with its strip segment, so the end state still reads "14 of 14 milestones". Per R57–R59. Amends R15's MILESTONES row and, for this one mock, D26/R56's "mocks unchanged". *Amended by D31: the strip takes the step ribbon's look and moves under the header; the list stays (R70).* | owner, after seeing the live landing (2026-12-11) | Since D23 the tile sits beside PLAN in S1, whose height sets the row (about 690px at `lg`). The mock showed a header and a strip pinned to the floor with nothing between: "there's nothing inside". The list fills the tile with the same story the strip tells, by name. Below `md` the tiles stack and the tile sizes to its content, so there is no gap to fill, and a one-column list of 14 rows made the tile about 1000px tall on a 375px phone (owner follow-up, 2026-12-11). |
+| D28 | **A fourth section, S4 "Sketch it out."**, after S3 and before the close. Subhead "A board for thinking on paper. Clip what you draw into a plan, right beside its steps." Grid like S1 (1 / 2 / 3 columns). Two tiles: **Drawing board** (`span="lg"`) and **Plan drawings**. Captions per R62: the Plan drawings one as given; the Drawing board one is the given "Draw boxes, arrows and notes to work an idea out." less its three-item list, which R35 bans ("Draw boxes and arrows to work an idea out."). Per R60–R63. Amends D23's "three sections", R46's page order and R50's focus order. | orchestrator for the owner (2026-12-17) | The board shipped with no tile. A beat of its own, after the day closes, says where thinking on paper fits: work it out on the board, then clip it into the plan. |
+| D29 | **What the Drawing board tile shows.** A hand-coded `/board`: warm dotted paper from the `--drawing-*` tokens, the centred floating toolbar (seven tools, undo, redo, drawn inline), and a small diagram from Learn microservices: "API gateway" → "Plan service" → "Postgres", one hand-font note. On reveal an arrow and a "Message queue" box appear. No style panel, zoom or Save to plan chip. Per R64, R65. | orchestrator for the owner (2026-12-17) | The toolbar on dotted paper is what says "board" at a glance; the panel and chips would be noise at tile size. The diagram keeps the one story (D3, D15). |
+| D30 | **What the Plan drawings tile shows, and its label.** The Microservices card in the new style, with the diagram's drawing tile straight under it (the narrow fold, FS-KP5R3 R72), a paper clip on it and "Clipped from your board". On reveal the drawing drops from above into an open slot. Label **"Plan drawings"**, the product's own name for drawings in a plan (FS-KP5R3's "plan drawings", the plan drawing page), in place of the working label "In your plan". Per R66, R67. | orchestrator for the owner (2026-12-17), label derived | One column of a 3-column grid is too narrow for the margin beside a card, so the tile draws the fold production uses there. "Margin sketches" would name a margin the tile doesn't show. |
+| D31 | **Mocks follow the current product.** Every milestone card in a mock takes the new anatomy (R69); MILESTONES takes the step ribbon's look above its list (R70); SEARCH's header becomes the items toolbar with its Drawings pill (R71); MY DAY takes the tighter rows (R72). Each tile's story, content and reveal stay. Amends D26/R56's "mocks unchanged" and D27/R57's strip on the floor. | orchestrator for the owner (2026-12-17) | Mocks are "styled like production" (R13). Production changed, so the mocks follow, or they advertise screens that no longer exist. |
+| D32 | **No ™ anywhere on the landing.** Already true since c89fdf9 (FireIntelligence lost its ™ product-wide); R73 pins it with a test and §Known tensions 6 is updated. | orchestrator for the owner (2026-12-17) | The name has no ™ in the product now; the landing says it the same way. |
+| D33 | **No empty bands, one rhythm.** At `md` and `lg` no tile shows a large empty band between its mock and its label row: a mock set taller by a neighbour fills its height with its own content (FOCUS MODE: Up next on the floor), never by shrinking the neighbour. S1–S4 share one heading, subhead and grid spacing. Per R74, R75. `client/docs/design-guideline.md` stays the visual authority. | orchestrator for the owner (2026-12-17) | "A nicer layout": Focus mode beside the taller Today read as half-finished. |
+| D34 | **Checkerboard in S4:** Drawing board `bottom`, Plan drawings `top`. R52's other rows unchanged (R63). | orchestrator for the owner (2026-12-17) | Neighbours differ across, as everywhere else. |
+| D35 | **Verification and bounds.** The orchestrator verifies on a dev server (light and dark, 1280 and 375), with no slice of its own (R79). Bounds are D1/D18's: the landing directory and landing tests; mocks never import product components. Two slices, serialized: (a) the restyle, the bands and the ™ pin; (b) S4. Both touch `BentoGrid`, `content.ts` and the shared tests. | orchestrator for the owner (2026-12-17) | Layout and theme fidelity are what jsdom can't see. Serial slices avoid two branches editing the same three files. |
 
 Derived while writing (follow from the decisions above; flagged so a reviewer can contest them):
 
@@ -148,6 +170,64 @@ Derived for the second 2026-12-11 amendment (same status: contestable):
   ChromeBar's comment promises logo, toggle and both pills on one line at 320px, so that promise
   is re-checked (R42).
 
+Derived for the fourth amendment, 2026-12-17 (same status: contestable):
+
+- **"Clipped from your board" on a tile.** Production's drawing tile wears a paper clip and
+  "from your board"; "Clipped from your board" is the drawing page's line (FS-KP5R3 R74). The
+  orchestrator locked the longer phrase for the mock, so the tile reads at a glance without the
+  page. The clip glyph matches production.
+- **The open slot.** The Plan drawings start state shows a dashed outline where the drawing will
+  land, as the margin's drag does in production (FS-KP5R3, §Change: Margin drags). It holds the
+  tile's space (R76) and gives the drop somewhere to go.
+- **The thumbnail shows the board's end state.** The clip holds what the board drew, and a
+  reduced-motion visitor sees the two S4 tiles agree.
+- **The diagram's note picks up the NOTES tile.** "3 retries, then the DLQ" is the same decision
+  as the note in S3 ("Three retries, then the DLQ"), so the story carries across sections.
+- **Pressed tool.** Arrow is pressed on the board's toolbar, statically, since the reveal draws an
+  arrow. It doesn't cross-fade to Rectangle when the box arrives: one change per beat.
+- **The ribbon moves up.** Production's step ribbon sits under its line, at the top of the plan.
+  The MILESTONES strip follows it there; the list (D27) then fills the tile down to its floor,
+  which is also what keeps that tile free of a band (R74).
+- **SEARCH's Drawings count** is the plan's one drawing, so SEARCH and S4 agree (R67).
+- **S4's subhead is two short sentences** and wraps to two lines at `max-w-2xl`, like S3's. R46's
+  "one-line" is read as "short", not as a hard line count.
+- **NOTES shows no card**, so R69 doesn't touch it. CALENDAR, TODAY and REVIEW keep their look
+  apart from any band fix (R74).
+- **Mocks import nothing from `@/drawing`** either: the board's glyphs and diagram are drawn
+  inline, like every other mock's. `tileMocks.test.tsx` pins it over every mock source: no import
+  from `@/components` or `@/drawing` in either quote style, none climbing two `../` or more out of
+  the landing (a mock reaches no further than `../bento/`), and none from `lucide-react`.
+- **The drop is `RevealSwap` with `from="above"`, on transitions** (R68 offered `RevealIn` with a
+  direction or a new `RevealDrop` on keyframes). The slot and the drawing tile are the swap's two
+  states in one cell, so the box is held from the start (R76) and the slot's fade and the tile's
+  drop share one delay. Transitions, not keyframes, because a transition runs back when hover
+  ends and lands on its end values under every trigger the tile already has (hover, focus,
+  `data-reveal`, reduced motion); a keyframe drop would need its own reverse and its own
+  reduced-motion rule. The start offset is `.enter.fromAbove` (`translateY(-0.75rem)`), compound
+  so it beats `.enter` wherever either is declared, and still under the end-value rules.
+- **DRAWING BOARD paper is 4:3 below `md`**, not R64's "about 16:10": at 375 a 16:10 box left the
+  box labels and the hand note too small to read, and 4:3 keeps them legible on a phone. From
+  `md` up the paper fills the tile's mock area as R64 says.
+- **The open slot carries a quiet hint at rest.** A large dashed box with nothing in it read as
+  a gap, so the slot centres a paper clip glyph over "Drop a drawing here" (`text-xs`, muted). The
+  hint is inside the slot, the swap's leaving state, so it fades out with the outline as the
+  drawing drops in. The end state is unchanged, and under reduced motion (held at end) there is
+  no hint. R66's start state reads: the card, then the slot with its hint.
+- **CALENDAR fills its slack with an agenda on the floor, not stretched weeks** (R74). Growing
+  the week rows to take SEARCH's extra height stretched the day cells, which R74 bans. The days
+  keep their fixed `h-11`, and under the month, on the mock's floor (`mt-auto`), sits the
+  highlighted Tuesday's agenda: "Tue 17" under a hairline, then two or three one-line rows in
+  production's quiet list style. The rows are derived, never typed: `agendaOf` in `content.ts`
+  takes the work dated across that day first, then the Day plan's entries, each step once, at
+  most three, and throws at import if the day isn't the Day plan's weekday or nothing is dated on
+  it. It is static, so the tile's box holds. Rows are kept to one line: a taller block would grow
+  the row and hand the band to SEARCH instead.
+- **The diagram's note is guarded by the line it draws.** `drawingOf` splits the note as
+  `ServiceDiagram` does (`noteLinesOf`, shared) and throws if a line runs over 13 characters: the
+  note is set at 20 viewBox units centred in a 132-unit column, and the Plain stack runs about 10
+  units a character. It also throws on fewer than two start boxes, where the note has no row
+  beside the arriving box.
+
 ## Relationship to FS-0003
 
 FS-0003 is shipped and write-once. It is not edited; this table is the supersession record.
@@ -204,6 +284,9 @@ All with `client/docs/design-guideline.md`, recorded so a reviewer meets them as
    components. The MY DAY mock therefore draws the name itself, once, with the same raised ™
    markup, from one landing-local constant (R34). The mock is `aria-hidden`, so the name is
    never read out. Captions don't name FireIntelligence at all (R35).
+   *Resolved 2026-12-13 by c89fdf9 and recorded by D32: the name has no ™ anywhere in the product,
+   so the MY DAY mock draws the plain name from `AI_NAME`, with no raised mark (R73). The rest of
+   this tension (the name drawn outside its component, the mock `aria-hidden`) stands.*
 
 ## Starting state
 
@@ -320,6 +403,52 @@ Verified at HEAD 6783dad; the second amendment shipped (I-XCTMG-14 and -15 are `
 - No test file covers this mock beyond the shared contract check in `mocks/tileMocks.test.tsx`.
   `mocks/shown.ts` is the shared start/end text helper the other mock tests use.
 
+### Starting state for the fourth amendment
+
+Verified at HEAD d5a10ee (origin/main); amendments 1–3 shipped (I-XCTMG-9..16 are `done`).
+
+- **Landing.** `BentoGrid.tsx` renders S1–S3 through one `FeatureSection` (`h2`
+  `text-3xl md:text-4xl`, subhead `text-lg`, grid `mt-10 md:mt-12`, `gap-4`) with `THREE_UP` and
+  `TWO_UP` grid strings. `BentoTile` puts the mock in a `flex-1` wrapper, the label row `mt-6`
+  from it; `TileSpan` is `md | lg | full`. Eleven mock files: the nine tiles' plus `Mock` and
+  `shown`.
+- **PLAN and SEARCH cards** already have the card body (`rounded-xl bg-foreground/[0.04]`, a meter
+  row of `h-1` bar and count, a hairline, step rows) but no head glyphs and no meter chevron; the
+  title is `text-base font-medium`.
+- **SEARCH's header** is "Items" over a bordered box (`rounded-md border border-border
+  bg-background`, `h-8 w-44`); no pills, no view toggle, no cog.
+- **MILESTONES**: title, "N of 14 milestones", the `hidden md:grid` list (`content-between`), then a
+  `grid` of 14 equal `h-2` segments on the floor.
+- **MY DAY**: rows at `space-y-3`; `AI_NAME` is plain "FireIntelligence" and its test asserts no
+  `sup` (c89fdf9). No "™" is left under `client/src/components/landing/`.
+- **FOCUS MODE**'s `Mock` has no height of its own; its content sits at the top of the `flex-1`
+  wrapper, so beside the taller TODAY the slack shows as a band above the label row.
+- **Production to follow** (read, never imported):
+  - `ChecklistGrid.tsx` card: head row = checkbox, title (`text-base leading-6`, `font-medium`
+    with steps), a traced ✦ when traced, the grip, the item menu (`MoreHorizontal`); meter row =
+    `ProgressMeter` (bar and `text-sm tabular-nums` count, `text-primary/80` when complete) and a
+    `ChevronRight` that turns 90° open; steps under `border-t border-foreground/[0.07]`.
+  - `MilestoneRibbon.tsx` (a0f147a): a button line, chevron, a 72px mini ribbon when folded, "C
+    of T milestones · D of S steps" at `text-sm text-foreground/50`; unfolded, a `rounded-full`
+    `h-2` ribbon whose segments flex by step total with gaps of at most 2px.
+  - `Todo.tsx` items header: `h2` "Items" `text-lg font-semibold`; `ItemSearchBox` (glass, 1px
+    `bg-foreground/20` rule, a coral rule that draws on focus, `h-8 w-44`); pills All · Notes ·
+    Checklist · Drawings N (`text-xs px-2 py-1 rounded-control`, active `bg-muted`, dark
+    `bg-amber-500/20 text-amber-400`); the view pill (`rounded-full border border-foreground/10
+    p-0.5`, `List` and `LayoutGrid` at `h-6 w-6`, active `bg-primary/15 text-primary`).
+  - `DrawingTile.tsx`: `rounded-tile bg-foreground/[0.04] p-2`, a 16:10 thumbnail on `bg-muted`,
+    `PenLine` and the title at `text-sm font-semibold`, "Edited …" `text-xs`, a `Paperclip` at
+    `-top-2 left-5 text-primary` and "from your board" when clipped, a tilt of -0.6° / 0.5°.
+  - `drawing/ui/Toolbar.tsx`: a `rounded-tile border bg-card/95 shadow-tile` bar of 36px buttons
+    with 20px lucide glyphs (`MousePointer2`, `Square`, `Circle`, `Minus`, `MoveRight`, `Type`,
+    `Pencil`), a divider, `Undo2`, `Redo2`; pressed `bg-primary/15`. `BoardPage` adds Save to plan
+    and New board chips bottom right.
+  - `globals.css`: `--drawing-paper`, `--drawing-grid`, `--drawing-ink-painted`,
+    `--drawing-ink-coral` and the rest, hex, in both themes; `layout.tsx` puts the Hand face on
+    `<html>` as `--font-caveat` (not preloaded, `display: swap`).
+  - `DayPlanRows.tsx` / `MyDay.tsx` (2a3844f): My day's rows `compact` (`text-sm`, no `leading-6`),
+    its list `space-y-2`.
+
 ## Requirements
 
 ### Structure
@@ -419,6 +548,8 @@ bespoke: no imports from `@/components` product components, no context, no servi
 fetch (FS-0003 R17). They stay decorative: wrapped in `Mock` (`data-landing-mock`,
 `aria-hidden`), no real inputs, no focusable or role-bearing nodes. `Mock`'s doc comment is
 updated to say "styled like production" instead of "stylized-honest".
+*Amended by R69–R72: styled after the production components named in §Starting state for the fourth
+amendment.*
 
 **R14** — All invented content lives in `mocks/content.ts`, one story:
 - persona **Chris Anderson**; plan **Learn microservices**;
@@ -430,6 +561,8 @@ updated to say "styled like production" instead of "stylized-honest".
 - no personal data beyond the persona's name, no long notes. Every tile that shows a step,
   milestone or count draws it from this file, so start-state counts agree across tiles. `GATEWAY_TASK` is
   removed with the last mock that uses it.
+
+*Amended by R67: the story gains one drawing, `SERVICE_MAP`, and the plan's `PLAN_DRAWINGS`.*
 
 **R15** — Tile content, start state → end state (the end state is what a hover reaches):
 
@@ -536,7 +669,7 @@ in title case as R11 has them: "Focus mode", "My day", "Search", "Notes". Each n
 hero, chrome bar and close do not change. Focus order runs badge → hero CTAs → the nine tiles in
 DOM order → close CTAs. *Amended by R46–R50: the nine tiles keep their labels, links and names but
 are ordered by section (S1 Plan, Milestones, Search, Calendar; S2 Today, Focus mode, My day; S3
-Review, Notes).*
+Review, Notes).* *Amended by R61: S4 adds Drawing board and Plan drawings.*
 
 **R31** — Layout, every cell filled, no orphan cell:
 - below `md`: one column, DOM order;
@@ -585,6 +718,9 @@ arrive by **opacity alone**, staggered, never by a width, a text change or a ris
 bouncing. A new part, if one is needed for that, goes in `reveal.tsx` and `bento.module.css` and
 keeps to R16.
 
+*Amended by R69: the SEARCH card takes the new anatomy; by R71: SEARCH's header becomes the items
+toolbar; by R72–R73: MY DAY's rows tighten and its name carries no ™.*
+
 **R34** — New content in `mocks/content.ts`, one story with R14 and agreeing with the other
 tiles:
 - **Focus queue.** Read from `DAY_PLAN`, not typed: the queue is its unticked entries in plan
@@ -595,7 +731,8 @@ tiles:
   import to be an **open** step of the plan (an `entryFor`-style guard that throws otherwise).
   Proposed: start "DLQ setup", "Migration strategies"; picked "Indexes and query plans". The
   FireIntelligence side reads `DAY_PLAN`. The name "FireIntelligence" is one constant here; the
-  mock adds the raised ™ (§Known tensions 6).
+  mock adds the raised ™ (§Known tensions 6). *Amended by R73: no ™; the mock draws the plain
+  name.*
 - **Search.** `SEARCH_QUERY = 'grpc'`. The matching steps are **computed** from the plan's step
   labels (case-insensitive substring, as FS-MKX8V's exact match reads), never listed by hand. A
   guard throws at import if the query matches nothing, or matches a step outside Microservices
@@ -654,10 +791,13 @@ to-dos" are drawn with non-interactive elements. Token-only colour (R24): the co
 is the production coral (the "Now" eyebrow, "+ Add to-dos", the wash, the avatar circle), drawn
 from `primary`.
 
+*Amended by R69–R72: the components to follow are now those of §Starting state for the fourth
+amendment.*
+
 **R38** — **Size holds.** No new tile's box changes between start and end: the empty search box
 is the typed box, the Up next list keeps its second row's space, My day holds the picked entry's
 row, and NOTES holds the comment's space at start. At 320px every new mock scales down without
-clipping its labels; MY DAY stacks its two lists below `lg`, where the tile is one column wide.
+clipping its labels; MY DAY stacks its two lists below `lg`, where the tile is one column wide. *Extended by R74 and R76.*
 
 **R39** — **Tests**, in the existing suites' style:
 - `tileMocks.test.tsx` covers all nine mocks (mock contract, no providers, no fetch);
@@ -741,6 +881,8 @@ All three share one heading treatment. Sections use `Section`'s vertical rhythm 
 the page reads as several beats to scroll through, not one block. Headings and subheads are in
 server-rendered markup and are not focusable.
 
+*Amended by R60: S4 follows S3 and shares this treatment.*
+
 **R47** — **S1, "The whole road."** Subhead: "Your project laid out start to finish, and how far
 you've come." Tiles in this DOM order: **Plan**, **Milestones** (`span="lg"`), **Search**
 (`span="lg"`), **Calendar** (no span; it loses its old `md` span). Grid `grid-cols-1
@@ -763,7 +905,8 @@ the people on your plan." Tiles in this DOM order: **Review**, **Notes**, no spa
 cell. Visual order equals DOM order: no `grid-flow-dense`, no `order-*` (R10). Focus order runs
 badge → hero CTAs → S1 (Plan, Milestones, Search, Calendar) → S2 (Today, Focus mode, My day) →
 S3 (Review, Notes) → close CTAs, with the chrome bar's controls reachable once it is visible.
-Each tile keeps its link, its name (label plus "Try it") and its caption as description.
+Each tile keeps its link, its name (label plus "Try it") and its caption as description. *Amended by R63: S4
+(Drawing board, Plan drawings) comes before the close CTAs.*
 
 **R51** — **`captionAt`** (D24). `BentoTile` takes `captionAt?: 'top' | 'bottom'`, default
 `'bottom'`.
@@ -791,6 +934,8 @@ across and down at `md` and `lg`:
 | S3 | Review | `bottom` |
 | S3 | Notes | `top` |
 
+*Extended by R63: S4's two rows.*
+
 **R53** — **Span `full`.** `TileSpan` gains `'full'`, class `md:col-span-2` and nothing else: both
 columns from `md` up in a 2-column grid. Used by My day only. `'md'` and `'lg'` keep their classes
 and meaning (R40), even though no tile now uses `'md'`.
@@ -814,12 +959,13 @@ the client on `http://localhost:3010` (`npm run dev` in `client/`) and captures 
 light and dark at desktop (1280px) and phone (375px). It checks: no orphan cell in any section,
 captions placed per R52, hover (and focus) reveals still playing on desktop, nothing clipped or
 overflowing at 375px (the chrome bar included). Findings go in the PR or the run report, not in
-the repo. No issue slice carries this.
+the repo. No issue slice carries this. *Re-run by R79 for the fourth amendment.*
 
 **R56** — **Unchanged** (D26). Mocks, `mocks/content.ts`, the persona, the reveal contract (R16,
 R17, R18, R36) and every tile's start and end state stay as they are. Nothing outside
 `client/src/components/landing/**`, landing tests, `client/docs/design-guideline.md` and this FS
-changes. *Amended by D27: the MILESTONES mock's content changes (R57–R58).*
+changes. *Amended by D27: the MILESTONES mock's content changes (R57–R58).* *Amended by D31 and D28: the mocks
+follow the current product (R69–R72) and S4 adds two (R64–R66).*
 
 ### MILESTONES lists every milestone (third amendment, 2026-12-11)
 
@@ -842,6 +988,9 @@ plan order down the first column and then the second (`grid-flow-col` with the r
 from the list's length, half of it rounded up). The list takes the space between header and strip, so the mock fills its tile
 without a large empty band when the row is taller than the list (the PLAN tile beside it sets
 the row at `md` and `lg`). Long titles truncate on one line rather than wrap.
+
+*Amended by R70: the header gains the ribbon line, and the strip, as the step ribbon, moves up under
+it; the list stays from `md` and runs to the floor.*
 
 **R58** — **MILESTONES reveal** (D27). R16–R18 and R36 hold. On reveal:
 - each open row's bar fills from done/total to full (`RevealFill`), with the **same delay** as
@@ -866,6 +1015,237 @@ using `shown` from `mocks/shown.ts`):
   shows only from `md`; jsdom ignores media queries, so the row and reveal tests above still run;
 - the header still reads "4 of 14 milestones" at start and "14 of 14 milestones" at end;
 - the shared mock contract (`tileMocks.test.tsx`) still passes.
+
+### Drawing section, the current look, no empty bands (fourth amendment, 2026-12-17)
+
+All strings below are verbatim and use straight apostrophes (U+0027).
+
+**R60** — **Page structure** (D28, amends R46's page order). Page order: chrome bar (fixed), hero,
+**S1**, **S2**, **S3**, **S4**, close. Nothing else. S4 is one more `FeatureSection`: its own
+`Section`, rising in with `riseIn` and `inert` while hidden, with R46's shared heading and subhead
+treatment unchanged.
+
+**R61** — **S4, "Sketch it out."** Subhead: "A board for thinking on paper. Clip what you draw
+into a plan, right beside its steps." Grid `grid-cols-1 md:grid-cols-2 lg:grid-cols-3`, the same
+string as S1. Tiles in this DOM order:
+1. **Drawing board** (`span="lg"`, `captionAt="bottom"`), mock per R64–R65;
+2. **Plan drawings** (no span, `captionAt="top"`), mock per R66.
+
+Rows: `lg` Drawing board (2) · Plan drawings; `md` Drawing board · Plan drawings; below `md` one
+column, DOM order. Neither tile is inverted; neither carries an `id`. Each is a `BentoTile` like
+every other (R11): a link to `/auth?tab=signup`, named its label plus "Try it", described by its
+caption.
+
+**R62** — **S4 captions**, beside their labels in `BentoGrid.tsx` (R32), each passing R35's rule:
+
+| Tile | Caption | Chars |
+|---|---|---|
+| Drawing board | Draw boxes and arrows to work an idea out. | 42 |
+| Plan drawings | Clip a drawing into a plan, right next to its steps. | 52 |
+
+The Drawing board caption is the locked "Draw boxes, arrows and notes to work an idea out." less
+its three-item list, which R35 bans; see D28. R44's nine captions don't change.
+
+**R63** — **Order, cells and checkerboard** (amends R50, extends R52). R50 holds for S4: every row
+full at `md` and `lg`, visual order equals DOM order, no `grid-flow-dense`, no `order-*`. Focus
+order runs badge → hero CTAs → S1 (Plan, Milestones, Search, Calendar) → S2 (Today, Focus mode, My
+day) → S3 (Review, Notes) → S4 (Drawing board, Plan drawings) → close CTAs. R52's table gains two
+rows, and its other nine rows don't change:
+
+| Section | Tile | `captionAt` |
+|---|---|---|
+| S4 | Drawing board | `bottom` |
+| S4 | Plan drawings | `top` |
+
+**R64** — **DRAWING BOARD look** (D29), after `/board` (`BoardPage`, `DrawingEditor`, `Toolbar`),
+a size down:
+- **Paper.** The mock fills its tile's mock area (`h-full`) with the board's warm paper,
+  `var(--drawing-paper)`, under a faint dot grid in `var(--drawing-grid)` (a static
+  `radial-gradient` background, in the landing CSS module or inline), rounded inside the tile. The
+  `--drawing-*` tokens are hex-valued, so they are read with `var()` and never wrapped in `hsl()`.
+  Below `md`, where the tile sizes to its content, the paper keeps a minimum height (about a 16:10
+  box of the tile's width) so the diagram reads.
+- **Toolbar.** Centred near the top of the paper, floating: a `rounded-tile` bar with a hairline
+  border, `bg-card/95` and `shadow-tile`, holding seven tool glyphs (select, rectangle, ellipse,
+  line, arrow, text, pen) after lucide's `MousePointer2`, `Square`, `Circle`, `Minus`, `MoveRight`,
+  `Type`, `Pencil`, then a thin divider, then undo and redo (`Undo2`, `Redo2`). Each glyph is an
+  inline `svg`, `aria-hidden` with the mock, never a `button`. Arrow is pressed (`bg-primary/15`,
+  `text-foreground`), statically; the rest are `text-muted-foreground`. The number marks, the style
+  panel, the zoom control and the Save to plan / New board chips are left out (D29).
+- **Ink.** Shapes stroke in `var(--drawing-ink-painted)` (dark ink on light paper, light ink on
+  dark paper, as the canvas paints it), thin, with rounded corners; arrows carry a small head; the
+  hand note is set in the Hand face (`var(--font-caveat)`, falling back to the Plain stack) in
+  `var(--drawing-ink-coral)`.
+
+**R65** — **DRAWING BOARD content and reveal** (D29), R15's format, drawn as one inline `svg`
+diagram that scales with the tile (`viewBox`, aspect kept):
+
+| Tile | Start state | Reveal (end state) |
+|---|---|---|
+| DRAWING BOARD | The paper and toolbar (R64); the diagram: three boxes "API gateway" → "Plan service" → "Postgres" joined by two arrows, and one hand note near them, "3 retries, then the DLQ" | An arrow from "Plan service" to a fourth box, "Message queue", draws in, then the box arrives: opacity, with at most a small scale or shift, never a stroke-length or path animation |
+
+Every label, the note and the arriving box come from `content.ts` (R67). Nothing on the paper
+moves except the arriving arrow and box. The arriving pair is laid out from the start, invisible,
+so the tile's box never changes.
+
+**R66** — **PLAN DRAWINGS content and reveal** (D30). The narrow fold of a plan's grid, the way
+FS-KP5R3 R72 draws drawings among the cards when the item area is narrow:
+1. **Card.** The Microservices milestone card in R69's anatomy: its head, its bar at 6/8, the
+   hairline, its first three steps, and a quiet "N more" line for the rest, as SEARCH trims.
+2. **Drawing tile**, straight after the card, styled after `DrawingTile`: `rounded-tile`,
+   `bg-foreground/[0.04]`, `p-2`; a paper clip glyph (lucide `Paperclip`, `text-primary`) riding
+   its top edge; the thumbnail, a 16:10 frame on `var(--drawing-paper)` holding the same diagram
+   as R65 drawn small; under it a pen glyph and the drawing's title at `text-sm font-semibold`;
+   then "Edited just now" and "Clipped from your board", each `text-xs text-muted-foreground`.
+   A slight static tilt, under a degree, as the margin's tiles lean.
+
+| Tile | Start state | Reveal (end state) |
+|---|---|---|
+| PLAN DRAWINGS | The card; under it an **open slot**: a dashed outline the drawing tile's size, as FS-KP5R3's margin drag shows where a tile will land | The drawing tile drops into the slot from a little above (translate down to rest, opacity in); the slot's dashed outline fades out under it |
+
+The thumbnail shows the diagram's **end state** (four boxes, three arrows, the note): the clip
+holds what the board drew. The slot is the tile's own box from the start, so nothing below it
+moves and the tile's box never changes.
+
+**R67** — **Drawing content** in `mocks/content.ts`, one story with R14 and R34:
+- one drawing, `SERVICE_MAP` (proposed title "Service map"), in Learn microservices, following
+  the Microservices milestone in plan order;
+- its diagram: the three start boxes in order, the note, and the arriving box with the box its
+  arrow leaves from. Proposed as R65 has them;
+- **guards** that throw at import: a box label empty or over 16 characters; the note over 28
+  characters; two boxes with the same label; the arriving arrow leaving from a box that isn't
+  among the start boxes; the milestone it follows not in `PLAN_MILESTONES`;
+- `PLAN_DRAWINGS`, the plan's drawings (today just `SERVICE_MAP`), whose length is the SEARCH
+  toolbar's Drawings count (R71), so the two tiles agree;
+- nothing copied from the owner's real plans or drawings. No step's `done` changes, and drawings
+  are never counted in progress (FS-KP5R3).
+
+**R68** — **S4 reveal contract.** R16–R18 and R36 hold exactly: transform and opacity only, hover
+and `:focus-visible`, once on touch, a static end state under reduced motion, the state on
+`data-reveal`, and no `delay` over `REVEAL_MS` minus `--reveal-ms` (500ms today). The drop is a
+`reveal.tsx` part: `RevealIn` with a direction (arriving from above as well as rising from below)
+or a new `RevealDrop`, keyframes in `bento.module.css`. No mock adds its own trigger, timer or
+media query.
+
+**R69** — **The milestone card** (D31), in every mock that draws one: PLAN (both cards), SEARCH
+(the Microservices card) and PLAN DRAWINGS (R66). After `ChecklistGrid`'s card and
+`ProgressMeter`, top to bottom:
+1. **Head row:** the checkbox, then the title (`text-base leading-6`, `font-medium` when the card
+   has steps), then, at the right, two small quiet glyphs drawn inline and `aria-hidden` (the
+   live card's small mark and its expand / actions glyph, `text-foreground/35`, about 14px).
+2. **Meter row:** the thin bar (`h-1`, `rounded-full`, `bg-foreground/[0.08]` track, `bg-primary`
+   fill), the "done/total" count in `text-sm tabular-nums text-foreground/45` (`text-primary/80`
+   when done equals total), and a chevron at the row's end, turned open (the card is unfolded).
+3. **Hairline**, `border-t border-foreground/[0.07]`, then the **step rows**, each a checkbox and
+   its label at `text-sm leading-5`, done ones struck and muted.
+
+The card itself is `rounded-xl bg-foreground/[0.04] px-4 py-4`. Each tile's content and reveal
+stay as they are (PLAN: a tick, 1/5 → 2/5 and arriving steps; SEARCH: the type-out and the wash).
+The new glyphs and the chevron never animate.
+
+**R70** — **MILESTONES, the step ribbon look** (D31, amends R57's items 1 and 3). Top to bottom:
+1. the plan title, as now;
+2. **the ribbon line**, after `MilestoneRibbon` unfolded: a chevron turned open, then the
+   headline "C of 14 milestones · D of S steps" in `text-sm tabular-nums text-foreground/50`, C the
+   closed milestones and D of S the task steps done of all, summed from `PLAN_MILESTONES`, never
+   typed (today "4 of 14 milestones · 24 of 64 steps");
+3. **the ribbon** right under it (it no longer sits on the mock's floor): one continuous
+   `rounded-full` `h-2` bar of 14 segments, each as wide as its milestone's step total
+   (`flex: total`) with production's small gaps, each filled to done/total;
+4. **the list** (R57, D27), from `md` only, taking the rest of the tile down to its floor.
+
+Reveal (R58 holds): each open segment fills and its list row with it at its `FILL_DELAYS` delay;
+at the last one the headline cross-fades to "14 of 14 milestones · 64 of 64 steps" (both halves
+swap together). Below `md` the tile is title, ribbon line and ribbon.
+
+**R71** — **SEARCH, the items toolbar** (D31, amends R33's SEARCH row). The header becomes the
+Items toolbar, after `Todo`'s items header and `ItemSearchBox`:
+- "Items" (`text-lg font-semibold`) on the left; on the right, wrapping as production's
+  `flex-wrap` does: the **search field**, then the **filter pills**, the **view toggle** and a
+  **settings cog**;
+- the search field is a glass and the placeholder over a plain 1px rule (`bg-foreground/20`)
+  across its width, `h-8 w-44`, no border and no box. On reveal the coral rule draws over the
+  neutral one from the left (`scaleX`, at delay 0) and the glass turns coral (cross-faded); the
+  query then types out and the wash follows, as R33 has them;
+- the pills, `text-xs`, `rounded-control`: **All** (active: a warm tint from tokens, e.g.
+  `bg-primary/15 text-primary`, or `bg-muted` in light), **Notes**, **Checklist**, **Drawings N**
+  (N from `PLAN_DRAWINGS`, R67, its count at reduced opacity), the others at `opacity-60`.
+  Production's `dark:bg-amber-*` is a palette colour, so the mock draws its look from tokens
+  (R24);
+- the view toggle: a `rounded-full` hairline pill holding the list and grid glyphs, grid active
+  (`bg-primary/15 text-primary`), list `text-foreground/40`; the cog `text-foreground/40`.
+
+All drawn with `span`s and inline `svg`s (R37). The card under it is R69's.
+
+**R72** — **MY DAY, compact rows** (D31), after commit 2a3844f: the My day card's list tightens to
+`space-y-2`, and its rows' step text stays `text-sm` with no `leading-6`; the FireIntelligence
+side's rows match the same density. Its content, its picked entry and its reveal don't change.
+
+**R73** — **No ™** (D32). No mock, caption, heading or string under
+`client/src/components/landing/` contains "™" or a `<sup>` mark beside "FireIntelligence". The
+MY DAY mock draws the plain name from `AI_NAME`. Already true since c89fdf9; the slice keeps a
+test that pins it across every mock.
+
+**R74** — **No empty band** (D33). At `md` and `lg`, in every section, no tile shows a large empty
+band between its mock and its label row (or, with `captionAt="top"`, between its mock and the
+tile's floor). A mock whose tile is set taller than its content by a neighbour fills the height:
+it renders `h-full` as a column, and its own content takes the slack (a list spreading, a block
+on the floor, a paper filling), never a stretched shape or a bigger font.
+- **FOCUS MODE** (beside TODAY in S2) is the known case: the counter, the current to-do and the
+  actions stay at the top, and **Up next** sits on the mock's floor (`mt-auto`), so the slack falls
+  inside the mock between the actions and the queue rather than under it. TODAY is not shrunk.
+- The slice checks every row of S1–S4 at 768 and 1280 and fixes any other tile the same way
+  (CALENDAR beside SEARCH and NOTES beside REVIEW are the ones to look at).
+
+**R75** — **Section rhythm** (D33). S1–S4 use the one `FeatureSection`: the same `h2` size, the
+same subhead, the same `mt-10 md:mt-12` before the grid, the same `gap-4`, and `Section`'s own
+`py-24 md:py-32` between beats. No section overrides any of them.
+
+**R76** — **Size holds** (R11, R38). No new or restyled tile's box changes between start and end.
+At 320px every mock scales down without clipping: the board toolbar's nine glyphs fit the paper's
+width (glyphs about 14px, buttons about 24px), the items toolbar wraps rather than overflows, the
+pills never squeeze the search field below its width, and the drawing tile's title wraps.
+
+**R77** — **Tests for the restyle**, in the existing suites' style:
+- the PLAN, SEARCH and (later) PLAN DRAWINGS cards each render R69's head glyphs, meter chevron,
+  hairline and step rows; PLAN's and SEARCH's start and end text is unchanged (`shown`);
+- `MilestonesTileMock.test.tsx`: the headline reads "4 of 14 milestones · 24 of 64 steps" at
+  start and "14 of 14 milestones · 64 of 64 steps" at end, computed from `PLAN_MILESTONES`; the
+  ribbon precedes the list in document order; each segment's `flex` grow equals its total; R59's
+  other checks still pass;
+- `SearchTileMock.test.tsx`: the toolbar renders "Items", the placeholder, the pills All, Notes,
+  Checklist and "Drawings N" with N equal to `PLAN_DRAWINGS.length`, and no `input`, `button` or
+  `[role]` (the mock contract); the coral rule is a `RevealFill` at delay 0;
+- `MyDayTileMock.test.tsx`: the list's `space-y-2`;
+- one test over every mock in `tileMocks.test.tsx`: no "™" in its text and no `sup`;
+- `FocusTileMock.test.tsx`: the mock is `h-full` as a column and Up next carries `mt-auto`.
+
+**R78** — **Tests for S4**, in the existing suites' style:
+- `BentoGrid.test.tsx`: four sections in order, S4 with its `h2` and subhead, its two tiles in
+  order with R61's span, R62's captions and R63's `captionAt`; no orphan cell in S4 at `md` (2
+  columns) or `lg` (3); the R35 caption rule over all eleven;
+- `LandingTour.test.tsx`: page order chrome, hero, S1, S2, S3, S4, close, and R63's tab order;
+- `DrawingBoardTileMock.test.tsx` and `PlanDrawingsTileMock.test.tsx`: start and end text
+  (`shown`), the box labels and note from `content.ts`, the arriving box and arrow only in the end
+  phase, the drawing tile only in the end phase with the open slot in the start phase, "Clipped
+  from your board" and the title; every part's delay within the R36 limit;
+- `content.ts` guards throw on each bad input R67 names;
+- `tileMocks.test.tsx` covers all eleven mocks (mock contract, no providers, no fetch); neither
+  new mock imports from `@/components` or `@/drawing`.
+
+**R79** — **Verification** (D35, re-runs R55). After the last slice merges, the orchestrator runs
+the client on a dev server and captures `/` logged out in light and dark at 1280 and 375. It
+checks R55's list for all four sections, plus: no empty band in any tile at 1280 (R74), the S4
+rows and captions per R61–R63, the board's paper and ink readable in both themes, and nothing
+clipping at 375 (the board toolbar and the items toolbar included). Findings go in the PR or the
+run report. No issue slice carries this.
+
+**R80** — **Unchanged** (D35). The hero, chrome bar and close; R44's nine captions; every tile's
+story, start and end state apart from the look R69–R72 name; the persona and the counts of R14
+and R34; the reveal contract. Bounds are D1/D18's: `client/src/components/landing/**` and landing
+tests (with `client/src/test/mockContract.ts`), and this FS. `client/docs/design-guideline.md` is
+not touched this time. Mocks still never import product components, from `@/components` or
+`@/drawing`.
 
 ## User Stories
 
@@ -1029,6 +1409,38 @@ Added by the third 2026-12-11 amendment:
 76. As a phone visitor, I want the Milestones tile kept to its header and strip, so that one
     decorative tile doesn't take a screen and a half of scrolling.
 
+Added by the fourth amendment, 2026-12-17:
+
+77. As a visitor, I want to see that Fireplace has a drawing board, so that I know I can think
+    on paper here, not only in lists.
+78. As a visitor, I want the board tile to look like the real board, dotted paper and its
+    toolbar, so that I know what I'd be drawing on.
+79. As a visitor, I want to see an arrow and a box appear on the board, so that I feel how a
+    diagram grows.
+80. As a visitor, I want to see a drawing sitting in a plan beside its milestone, so that I see
+    sketches and steps live together.
+81. As a visitor, I want the clipped drawing to be the same diagram as on the board, so that the
+    two tiles tell one story.
+82. As a visitor, I want "Clipped from your board" on the drawing, so that I get where it came
+    from without reading a manual.
+83. As a visitor, I want the milestone cards on the landing to look like the ones in the app, so
+    that what I sign up for matches what I saw.
+84. As a visitor, I want the search tile to show the real items toolbar with its filters, so that
+    I see search and filters work together.
+85. As a visitor, I want the Milestones tile to read like the app's step ribbon, so that the
+    numbers I see there are the ones I'll see in my plan.
+86. As a tablet or desktop visitor, I want no tile to look half-empty beside its neighbour, so
+    that the page looks finished.
+87. As a visitor, I want all four sections spaced the same, so that the page reads as one rhythm.
+88. As a keyboard visitor, I want the drawing section's tiles in the tab order after the day's
+    done, so that focus follows the page.
+89. As a phone visitor, I want the board and the items toolbar to fit my screen, so that nothing
+    is cut off.
+90. As a visitor with reduced motion on, I want the drawing tiles in their end state, so that I
+    see the finished diagram and the clipped drawing without motion.
+91. As a maintainer, I want the diagram's words and the drawing count in `content.ts` with
+    guards, so that the board, the clip and the Drawings pill can't disagree.
+
 ## Acceptance Criteria
 
 - [ ] Logged out, `/` renders chrome bar, hero, a grid of exactly five tiles (PLAN, TODAY, REVIEW,
@@ -1108,7 +1520,7 @@ Added by the third 2026-12-11 amendment:
       "Kafka review". Queue and counter are derived from `DAY_PLAN`.
 - [ ] MY DAY shows FireIntelligence™'s list from `DAY_PLAN` beside a My day card with two picked
       entries; its end state adds "Indexes and query plans" to My day. Every My day entry is an
-      open step of the plan, checked at import.
+      open step of the plan, checked at import. *(Amended: no ™, R73.)*
 - [ ] SEARCH starts with an empty "Search items" box over the Microservices card at 6/8; its end
       state shows "grpc" in the box and the match wash on exactly the steps the query matches,
       computed from `content.ts`.
@@ -1145,7 +1557,7 @@ Added by the third 2026-12-11 amendment:
 - [ ] Logged out, `/` renders chrome bar, hero, S1, S2, S3 and the close, in that order; each
       feature section is a `Section` that rises in, with an `h2` in `foreground` and a muted
       subhead per R47–R49. The page has one `h1` and the hero underline is its only coral text
-      decoration.
+      decoration. *(Amended: S4, R60.)*
 - [ ] S1 holds Plan, Milestones (`lg`), Search (`lg`), Calendar (no span), in that order, at 1 / 2
       / 3 columns; rows at `lg` Plan · Milestones (2) / Search (2) · Calendar, at `md` Plan ·
       Milestones / Search · Calendar.
@@ -1154,7 +1566,7 @@ Added by the third 2026-12-11 amendment:
 - [ ] S3 holds Review and Notes at 1 / 2 columns, one row from `md`.
 - [ ] No section has an empty cell at `md` or `lg`; no `grid-flow-dense`, no `order-*`.
 - [ ] Tab order runs badge, hero CTAs, Plan, Milestones, Search, Calendar, Today, Focus mode, My
-      day, Review, Notes, close CTAs. Headings are not tab stops.
+      day, Review, Notes, close CTAs. Headings are not tab stops. *(Amended: R63.)*
 - [ ] `BentoTile` with `captionAt="top"` renders the label row and caption before the mock; with
       `'bottom'` or no value, after it; the accessible name and description are identical either
       way.
@@ -1162,7 +1574,7 @@ Added by the third 2026-12-11 amendment:
 - [ ] `TileSpan` has `'full'` → `md:col-span-2`; `'md'` and `'lg'` keep their classes.
 - [ ] Mocks, `mocks/content.ts` and the reveal contract are unchanged (`git diff` shows no change
       under `mocks/`, in `reveal.tsx` or in `bento.module.css` beyond what `captionAt` needs, if
-      anything).
+      anything). *(Amended: R69–R72.)*
 - [ ] `npm run lint`, `npm test` and `npm run build` pass in `client/` after each slice.
 - [ ] Verified per R55 on :3010 (light and dark, 1280 and 375): no orphan cells, captions per R52,
       hover reveals play, nothing clips at 375px. Run by the orchestrator, not an issue slice.
@@ -1170,7 +1582,8 @@ Added by the third 2026-12-11 amendment:
 ### Amendment 3, 2026-12-11
 
 - [ ] MILESTONES shows, top to bottom, the header, a list of all 14 milestones in
-      `PLAN_MILESTONES` order, and the 14-segment strip on the mock's floor.
+      `PLAN_MILESTONES` order, and the 14-segment strip on the mock's floor. *(Amended: the
+      ribbon sits under the header, R70.)*
 - [ ] Each row shows its title, an `h-1` bar (`bg-foreground/[0.08]` track, `bg-primary` fill)
       filled to done/total, and a tabular "done/total"; closed rows' titles are muted, open rows'
       in `text-foreground`. Tokens only.
@@ -1184,6 +1597,47 @@ Added by the third 2026-12-11 amendment:
       is unchanged between start and end.
 - [ ] The mock stays `aria-hidden`, inert and free of product imports (`expectMockContract`).
 - [ ] R59's tests pass; `npm test`, `npm run lint` and a type check pass in `client/`.
+
+### Amendment 4, 2026-12-17
+
+- [ ] Logged out, `/` renders chrome bar, hero, S1, S2, S3, S4 and the close, in that order. S4
+      is a `FeatureSection` with the `h2` "Sketch it out." and R61's subhead, in the same
+      treatment and spacing as S1–S3.
+- [ ] S4 holds Drawing board (`lg`, `captionAt="bottom"`) then Plan drawings (no span,
+      `captionAt="top"`), at 1 / 2 / 3 columns; rows at `lg` Drawing board (2) · Plan drawings,
+      at `md` Drawing board · Plan drawings; no empty cell; no `grid-flow-dense`, no `order-*`.
+- [ ] Both S4 captions match R62 verbatim and pass R35's rule; all eleven captions pass it.
+- [ ] Tab order runs badge, hero CTAs, the nine tiles of S1–S3 as before, Drawing board, Plan
+      drawings, close CTAs.
+- [ ] DRAWING BOARD shows dotted paper from `--drawing-*` tokens, the centred toolbar of seven
+      tool glyphs, a divider, undo and redo (Arrow pressed), and the diagram "API gateway" →
+      "Plan service" → "Postgres" with the hand note; its end state adds the arrow and the
+      "Message queue" box. Readable in light and dark.
+- [ ] PLAN DRAWINGS shows the Microservices card (R69) over an open slot; its end state has the
+      drawing tile in the slot with the paper clip, the diagram's end state as thumbnail, its
+      title, "Edited just now" and "Clipped from your board".
+- [ ] The diagram's words, the drawing's title and `PLAN_DRAWINGS` come from `content.ts`, whose
+      guards throw on R67's bad inputs; SEARCH's Drawings count equals `PLAN_DRAWINGS.length`.
+- [ ] PLAN, SEARCH and PLAN DRAWINGS cards show R69's head glyphs, meter chevron, hairline and
+      step rows; PLAN's tick and SEARCH's type-out and wash play as before.
+- [ ] MILESTONES shows the title, the ribbon line "4 of 14 milestones · 24 of 64 steps" over a
+      continuous step-weighted ribbon, then (from `md`) the list down to the floor; its end
+      state reads "14 of 14 milestones · 64 of 64 steps".
+- [ ] SEARCH shows the items toolbar: "Items", the underlined search field, All (active),
+      Notes, Checklist, Drawings 1, the view toggle with grid active, the cog; the coral rule
+      draws, then "grpc" types out and the matches wash.
+- [ ] MY DAY's list uses the tighter rows; no "™" or `sup` appears in any mock.
+- [ ] At `md` and `lg` no tile shows a large empty band between its mock and its label row;
+      FOCUS MODE's Up next sits on its floor beside TODAY; TODAY's size is unchanged.
+- [ ] Every new reveal is transform and opacity only, within `REVEAL_MS` − `--reveal-ms`, with
+      a static end state under reduced motion; no tile's box changes between start and end.
+- [ ] At 320px nothing clips: the board toolbar fits, the items toolbar wraps, the drawing
+      tile's title wraps.
+- [ ] `expectMockContract` and the no-fetch check pass for all eleven mocks; no mock imports from
+      `@/components` or `@/drawing`; token-only colour (R24).
+- [ ] No file outside `client/src/components/landing/**`, landing tests and this FS changes.
+- [ ] `npm test`, `npm run lint` and `npm run build` pass in `client/` after each slice.
+- [ ] Verified per R79 by the orchestrator (light and dark, 1280 and 375), not an issue slice.
 
 ## Edge States
 
@@ -1227,9 +1681,22 @@ Added by the third 2026-12-11 amendment:
 | **JS off (second amendment)** | All headings, subheads, captions and tiles are present in their start state, in section order. |
 | **MILESTONES below `md`** | The list is hidden; the tile is header and strip, sized to its content as before amendment 3; nothing clips at 320px. |
 | **MILESTONES at `md`, half the section's width** | Two columns of seven; a long title truncates with an ellipsis rather than pushing its bar or count out. |
-| **MILESTONES row taller than the list** | The list's rows spread over the space between header and strip; the strip stays on the floor. |
+| **MILESTONES row taller than the list** | The list's rows spread over the space between header and strip; the strip stays on the floor. *(Amended: the ribbon sits at the top and the list runs to the floor, R70.)* |
 | **MILESTONES under reduced motion** | Static end state: every bar full, every count total/total, the header "14 of 14 milestones". |
 | **MILESTONES, pointer leaves mid-reveal** | Bars, counts and the header return to start together, as every reveal part does. |
+| **S4 at `lg`** | Drawing board takes two columns, Plan drawings one; the row's height is the taller tile's, and the board's paper fills its mock area to match (R64, R74). |
+| **S4 at `md`** | Drawing board and Plan drawings side by side, one column each; the board's paper fills its height. |
+| **S4 below `md`** | Drawing board, then Plan drawings, one column; the paper keeps its minimum height; the drawing tile follows the card. |
+| **Board toolbar at 320px** | Nine glyphs and the divider fit inside the paper's width; they never wrap or clip (R76). |
+| **Hand face not loaded yet** | The note shows in the Plain stack and swaps to Hand when the face arrives (`display: swap`); the note's box is sized to hold either. |
+| **Board in dark theme** | Dark warm paper, light ink, coral note: the tokens' dark values, as the canvas paints them. |
+| **PLAN DRAWINGS, pointer leaves mid-drop** | The drawing tile goes back above the slot, invisible, and the slot's outline returns, as every reveal part does. |
+| **PLAN DRAWINGS with JS off** | The card and the open slot show (start state); the drawing tile isn't shown. |
+| **S4 under reduced motion** | Board with the fourth box and its arrow; the drawing tile sitting in its slot, no outline. Static. |
+| **Items toolbar at `md` (SEARCH one column wide)** | The pills and toggle wrap under the search field; the search field keeps `w-44`; nothing overflows the tile. |
+| **MILESTONES below `md` after the restyle** | Title, the ribbon line and the ribbon; the list is hidden; the headline may wrap its steps half to a second line whole, as production's does. |
+| **A row whose tallest tile changes with theme or font load** | The filling mocks take the slack wherever it ends up; no fixed heights are set to match a neighbour. |
+| **Screen reader moving by heading (fourth amendment)** | Hears the `h1`, the three section headings, "Sketch it out.", then the close's `h2`. |
 
 ## Out of Scope
 
@@ -1255,6 +1722,11 @@ Added by the third 2026-12-11 amendment:
   `<head>` metadata (`client/src/app/layout.tsx`), which is outside the landing. Any other edit to
   `client/docs/design-guideline.md` (Merriweather, white page, coral `h1`). An issue slice for the
   verification pass (the orchestrator runs it, R55).
+- (Fourth amendment) The board's style panel, zoom control, paper picker and Save to plan / New
+  board chips in the mock; the margin reading (a card with the margin beside it) at any width;
+  any change to TODAY, CALENDAR, REVIEW or NOTES beyond a band fix; new hero badge or close
+  wording for drawings; editing `client/docs/design-guideline.md` or `client/CONTEXT.md`
+  (drawing terms are FS-KP5R3's to route); an issue slice for the verification pass (R79).
 
 ### Alternatives rejected
 
@@ -1279,3 +1751,10 @@ Added by the third 2026-12-11 amendment:
 | Filling the empty MILESTONES middle by stretching the strip or enlarging the header | Bigger shapes, still no content; the owner asked for something inside (D27) |
 | Row-major two-column milestone list | Reads across, zig-zagging plan order; down one column then the next keeps the road in order (R57) |
 | Ticking open MILESTONES rows in a separate stagger from the strip | List and strip would disagree mid-reveal; one delay per milestone keeps them in step (R58) |
+| Label "In your plan" for the second S4 tile | A working label, not the product's word; "Plan drawings" is what FS-KP5R3 calls them (D30) |
+| Label "Margin sketches" | Names the margin reading, which a one-column tile can't show (D30) |
+| The margin reading (card with a margin beside it) in the Plan drawings tile | At one column of a 3-column grid the card and a ~230px margin don't fit; production folds there too (D30, FS-KP5R3 R72) |
+| Showing the board's style panel and chips in the mock | Noise at tile size; the toolbar on dotted paper already says "board" (D29) |
+| Fixing Focus mode's band by shrinking TODAY or setting equal fixed heights | The owner asked for a nicer layout, not a smaller headline tile; fixed heights break when themes or fonts change (D33) |
+| Animating the arrow by stroke length | `stroke-dashoffset` isn't transform or opacity (R16); the arrow arrives by opacity (R65) |
+| Importing the board's toolbar or the drawing tile into the mocks | Mocks never import product components (R13, D1) |

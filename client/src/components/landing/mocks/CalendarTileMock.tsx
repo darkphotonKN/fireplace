@@ -2,10 +2,15 @@
 
 import { cn } from '@/lib/utils';
 import Mock from './Mock';
-import { CALENDAR_HIGHLIGHT, CALENDAR_ITEMS, CALENDAR_MONTH, type MockCalendarItem } from './content';
+import {
+  CALENDAR_AGENDA,
+  CALENDAR_HIGHLIGHT,
+  CALENDAR_ITEMS,
+  CALENDAR_MONTH,
+  WEEKDAYS,
+  type MockCalendarItem,
+} from './content';
 import { RevealGlow, RevealSwap } from '../bento/reveal';
-
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** A day's place in the grid: its row, and its column (0 = Sunday). */
 function cellOf(day: number) {
@@ -31,10 +36,16 @@ const WEEKS: (number | null)[][] = (() => {
  * The CALENDAR tile (FS-XCTMG R15): a month card styled like production's
  * compact calendar, with the plan's steps dated across it as bars. On reveal
  * one day lights up: the Tuesday the TODAY tile plans.
+ *
+ * Under the month, on the mock's floor, that Tuesday's agenda (R74): beside the
+ * taller SEARCH the slack falls between the month and the agenda, never as a
+ * band under the mock, and the month keeps its fixed-height days rather than
+ * stretching. Below `md` the tile sizes to its content and the agenda simply
+ * follows the month. Static: nothing in it moves, so the box holds (R11).
  */
 export default function CalendarTileMock() {
   return (
-    <Mock className="space-y-3 rounded-none border-0 border-transparent bg-transparent p-0 shadow-none">
+    <Mock className="flex h-full flex-col gap-3 rounded-none border-0 border-transparent bg-transparent p-0 shadow-none">
       <div className="flex items-baseline justify-between gap-3">
         <p className="text-lg font-medium leading-7 text-foreground">{CALENDAR_MONTH.name}</p>
         <p className="text-sm text-foreground/60">Schedule</p>
@@ -56,7 +67,38 @@ export default function CalendarTileMock() {
           />
         ))}
       </div>
+
+      <Agenda />
     </Mock>
+  );
+}
+
+/**
+ * The highlighted day's agenda, as production's quiet list rows: under a
+ * hairline, the day, then a row per step, one line each, a done one struck. Compact on
+ * purpose: it fills SEARCH's slack, and a taller block would grow the row and
+ * hand the band to SEARCH instead.
+ */
+function Agenda() {
+  return (
+    <div data-calendar-agenda className="mt-auto border-t border-foreground/[0.07] pt-2.5">
+      <p className="text-xs font-medium text-foreground/60">{CALENDAR_AGENDA.label}</p>
+      <ul className="mt-2 space-y-1.5">
+        {CALENDAR_AGENDA.rows.map((row) => (
+          <li key={row.step} data-agenda-row={row.milestone} className="flex items-center gap-2">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary/60" />
+            <span
+              className={cn(
+                'min-w-0 truncate text-sm leading-5',
+                row.done ? 'text-foreground/45 line-through' : 'text-foreground/80'
+              )}
+            >
+              {row.step}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
