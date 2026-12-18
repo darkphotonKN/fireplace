@@ -629,7 +629,7 @@ function NoteBody({
   }, [writing, draft]);
 
   const sheet =
-    'rounded-xl bg-note-paper p-5 font-normal text-note text-foreground/88 md:p-7';
+    'note-paper rounded-xl p-5 font-normal text-note text-foreground/88 md:p-7';
 
   return (
     <div className="space-y-2">
