@@ -1062,7 +1062,8 @@ keys for tools).
 - **R79.** **Zoom.** Ctrl+wheel, ⌘+wheel and a trackpad pinch (browsers report it as a wheel with
   Ctrl held) over the canvas zoom continuously about the pointer: the drawing point under the
   pointer stays under it. The zoom stops at 10% and 400%. The rate is about 10% per mouse-wheel
-  notch, proportional to the delta for a trackpad (a tunable). The canvas listens to the wheel
+  notch; a pinch (Ctrl without ⌘) zooms proportionally to its delta at its own, faster rate, a
+  100 px pinch doubling, with one event capped at a notch (tunables). The canvas listens to the wheel
   non-passively and prevents its default, so a wheel or pinch over the canvas never zooms or
   scrolls the page. *(charter default C1: Excalidraw/Figma habit; the rate is a gap default, a
   tunable)*

@@ -496,13 +496,13 @@ describe('DrawingEditor', () => {
   })
 
   describe('the view', () => {
-    const ctrlWheel = (canvas: HTMLCanvasElement, deltaY: number, at: [number, number]) =>
-      fireEvent.wheel(canvas, { ctrlKey: true, deltaY, clientX: at[0], clientY: at[1] })
+    const cmdWheel = (canvas: HTMLCanvasElement, deltaY: number, at: [number, number]) =>
+      fireEvent.wheel(canvas, { metaKey: true, deltaY, clientX: at[0], clientY: at[1] })
 
     it('should zoom and pan with the wheel, painting through the view, and never report a change or add an undo step', () => {
       const { onChange, canvas } = renderEditor([box])
 
-      ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
+      cmdWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
       expect(ctx.transform).toHaveBeenLastCalledWith(expect.closeTo(2), 0, 0, expect.closeTo(2), expect.closeTo(0), expect.closeTo(0))
       fireEvent.wheel(canvas, { deltaX: 20, deltaY: 40 })
 
@@ -515,7 +515,7 @@ describe('DrawingEditor', () => {
 
     it('should press and hit through the view: a drag at 200% moves a shape half as far in the drawing', () => {
       const { canvas, last } = renderEditor([box])
-      ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
+      cmdWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
 
       drag(canvas, [740, 580], [840, 580])
 
@@ -529,7 +529,7 @@ describe('DrawingEditor', () => {
       const right: BoxShape = { ...box, id: 'right', x: 500, y: 260, width: 100, height: 80 }
       const { onChange, canvas, last } = renderEditor([left, right])
       // 200% about the canvas centre: a drawing point d shows at (d − 400) × 2 + 400.
-      ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [400, 300])
+      cmdWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [400, 300])
       fireEvent.click(screen.getByRole('button', { name: 'Arrow' }))
 
       // 26 screen px (13 drawing px) right of the left box's outline: out of reach at 200%, so free.
@@ -550,7 +550,7 @@ describe('DrawingEditor', () => {
 
     it('should open the text overlay over its text at 200% at twice its size, and keep it open and focused through a pan', () => {
       const { onChange, canvas } = renderEditor()
-      ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
+      cmdWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
       fireEvent.click(screen.getByRole('button', { name: 'Text' }))
       fireEvent.pointerDown(canvas, { ...primary, clientX: 100, clientY: 60 })
       const text = screen.getByRole('textbox', { name: 'Text' }) as HTMLTextAreaElement
@@ -578,7 +578,7 @@ describe('DrawingEditor', () => {
 
       it('should open new text at the drawing point under the double-click at 200% after a pan, and save it once on a click away', () => {
         const { onChange, canvas, last } = renderEditor([box])
-        ctrlWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
+        cmdWheel(canvas, -Math.log(2) / WHEEL_ZOOM_RATE, [0, 0])
         fireEvent.wheel(canvas, { deltaX: 20, deltaY: 40 })
 
         doubleClick(canvas, [100, 60])
