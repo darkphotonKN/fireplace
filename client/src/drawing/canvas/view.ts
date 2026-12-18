@@ -114,21 +114,43 @@ export const WHEEL_LINE = 16
 const WHEEL_PAGE = 800
 
 /**
- * How fast a Ctrl/⌘ wheel zooms, per px of delta (R79, a tunable): the zoom is multiplied by
- * `exp(−delta × rate)`, so a 100 px mouse notch is about 10% and a trackpad pinch's few px a little.
+ * How fast a ⌘ wheel zooms, per px of delta (R79, a tunable): the zoom is multiplied by
+ * `exp(−delta × rate)`, so a 100 px mouse notch is about 10%.
  */
 export const WHEEL_ZOOM_RATE = Math.log(1.1) / 100
 
 /**
- * The view after `wheel` (R79, R80): Ctrl or ⌘ (a trackpad pinch arrives with Ctrl) zooms about the
- * pointer, a wheel up zooming in; otherwise the wheel pans by its delta, Shift sideways whichever
- * axis the browser reports it on. Line deltas count `WHEEL_LINE` px a line.
+ * How fast a Ctrl wheel, which is how a browser reports a trackpad pinch, zooms per px of delta
+ * (R79, a tunable): a 100 px pinch doubles the zoom. Chrome sends a pinch as about
+ * `−100 × ln(scale)` px, so this follows the fingers at about 70%, where the notch rate gave 10%.
+ */
+export const PINCH_ZOOM_RATE = Math.log(2) / 100
+
+/**
+ * The most one Ctrl wheel event zooms, as a factor: one mouse notch. A pinch event is a few px and
+ * never reaches it; Ctrl on a mouse wheel sends 100 px a notch, and stays about 10% a notch.
+ */
+const CTRL_ZOOM_MAX_STEP = 1.1
+
+/** The zoom factor one Ctrl or ⌘ wheel event of vertical delta `dy` px applies (R79). */
+function wheelZoomFactor(dy: number, pinch: boolean): number {
+  if (!pinch) return Math.exp(-dy * WHEEL_ZOOM_RATE)
+  const cap = Math.log(CTRL_ZOOM_MAX_STEP)
+  return Math.exp(Math.max(-cap, Math.min(cap, -dy * PINCH_ZOOM_RATE)))
+}
+
+/**
+ * The view after `wheel` (R79, R80): Ctrl or ⌘ zooms about the pointer, a wheel up zooming in, Ctrl
+ * alone (a trackpad pinch arrives so) at the pinch rate; otherwise the wheel pans by its delta,
+ * Shift sideways whichever axis the browser reports it on. Line deltas count `WHEEL_LINE` px a line.
  */
 export function wheelView(view: View, wheel: Wheel): View {
   const unit = wheel.deltaMode === 1 ? WHEEL_LINE : wheel.deltaMode === 2 ? WHEEL_PAGE : 1
   const dx = wheel.deltaX * unit
   const dy = wheel.deltaY * unit
-  if (wheel.ctrlKey || wheel.metaKey) return zoomAbout(view, wheel.at, view.zoom * Math.exp(-dy * WHEEL_ZOOM_RATE))
+  if (wheel.ctrlKey || wheel.metaKey) {
+    return zoomAbout(view, wheel.at, view.zoom * wheelZoomFactor(dy, !wheel.metaKey))
+  }
   if (wheel.shiftKey) return panBy(view, dx !== 0 ? dx : dy, 0)
   return panBy(view, dx, dy)
 }

@@ -100,16 +100,36 @@ describe('view', () => {
       expect(under.y).toBeCloseTo(200)
     })
 
-    it('should zoom a trackpad pinch in proportion to its small delta', () => {
-      const pinch = wheelView(START_VIEW, { ...wheel, ctrlKey: true, deltaY: -10 })
+    it('should zoom a trackpad pinch in proportion to its delta, a 100 px pinch doubling', () => {
+      const pinchIn = (deltaY: number) => wheelView(START_VIEW, { ...wheel, ctrlKey: true, deltaY })
 
-      expect(pinch.zoom).toBeGreaterThan(1)
-      expect(pinch.zoom).toBeLessThan(1.02)
+      expect(pinchIn(-10).zoom).toBeCloseTo(2 ** 0.1, 5)
+      expect(pinchIn(10).zoom).toBeCloseTo(2 ** -0.1, 5)
+      const steps = Array.from({ length: 10 }).reduce<View>(
+        (v) => wheelView(v, { ...wheel, ctrlKey: true, deltaY: -10 }),
+        START_VIEW,
+      )
+      expect(steps.zoom).toBeCloseTo(2, 5)
+    })
+
+    it('should keep ⌘ on a mouse wheel at the slower notch rate, a pinch being Ctrl alone', () => {
+      expect(wheelView(START_VIEW, { ...wheel, metaKey: true, deltaY: -10 }).zoom).toBeLessThan(1.02)
+      expect(wheelView(START_VIEW, { ...wheel, ctrlKey: true, metaKey: true, deltaY: -10 }).zoom).toBeLessThan(1.02)
+    })
+
+    it('should cap a Ctrl step at one notch, so Ctrl on a mouse wheel stays about 10% a notch', () => {
+      expect(wheelView(START_VIEW, { ...wheel, ctrlKey: true, deltaY: -300 }).zoom).toBeCloseTo(1.1, 5)
+      expect(wheelView(START_VIEW, { ...wheel, ctrlKey: true, deltaY: 3, deltaMode: 1 }).zoom).toBeCloseTo(1 / 1.1, 5)
     })
 
     it('should stop a long pinch at 10% and 400%', () => {
-      expect(wheelView(START_VIEW, { ...wheel, ctrlKey: true, deltaY: 100_000 }).zoom).toBe(MIN_ZOOM)
-      expect(wheelView(START_VIEW, { ...wheel, ctrlKey: true, deltaY: -100_000 }).zoom).toBe(MAX_ZOOM)
+      const pinch = (deltaY: number) =>
+        Array.from({ length: 100 }).reduce<View>((v) => wheelView(v, { ...wheel, ctrlKey: true, deltaY }), START_VIEW)
+
+      expect(pinch(10).zoom).toBe(MIN_ZOOM)
+      expect(pinch(-10).zoom).toBe(MAX_ZOOM)
+      expect(wheelView(START_VIEW, { ...wheel, metaKey: true, deltaY: 100_000 }).zoom).toBe(MIN_ZOOM)
+      expect(wheelView(START_VIEW, { ...wheel, metaKey: true, deltaY: -100_000 }).zoom).toBe(MAX_ZOOM)
     })
   })
 
