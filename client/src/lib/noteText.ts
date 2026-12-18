@@ -101,13 +101,13 @@ export function clampClass(lines: number): string {
  * the row. Size and colour are the row's own to add.
  */
 export const NOTE_ROW_CHIP = [
-  'w-fit max-w-full rounded-md bg-note-paper px-2 py-0.5 text-foreground/88',
+  'note-paper w-fit max-w-full rounded-md px-2 py-0.5 text-foreground/88',
   'whitespace-pre-line break-words',
   clampClass(NOTE_ROW_LINES),
 ].join(' ');
 
-/** The same chip as the way to the note's page (R13): a quiet ember edge on hover. */
+/** The same chip as the way to the note's page (R13): the paper dims a touch on hover. */
 export const NOTE_ROW_LINK = [
   NOTE_ROW_CHIP,
-  'outline-none transition-shadow hover:shadow-[0_0_0_1px_hsl(var(--primary)/0.35)] focus-visible:ring-2 focus-visible:ring-ring/60',
+  'outline-none transition-[filter] hover:brightness-[.97] focus-visible:ring-2 focus-visible:ring-ring/60',
 ].join(' ');

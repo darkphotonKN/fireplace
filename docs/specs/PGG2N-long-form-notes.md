@@ -626,3 +626,36 @@ Storage:
 - **Restyling tasks, milestones, the composer or the add-bar.**
 - **Search over note bodies.**
 - **Events** for summary or body changes.
+
+## Change: off-white paper
+Status: work-order
+Date: 2026-12-18
+
+Notes read as the theme's yellow and orange: a cream fill and the same ember glow as a milestone.
+Users wanted paper. Chosen by variants (round 2, "C1 · Cotton rag"). Client only: tokens and
+surface classes in `globals.css`, the note card in `ChecklistGrid.tsx`, the row chip in
+`lib/noteText.ts`, the note page's sheet, and the landing's notes tile. No API. R46 and R47's
+fill, shape and glow are replaced by R51–R54; R48–R50 stand (a chip's radius and padding, the
+sheet, nothing else restyled).
+
+### Requirements
+
+51. R51 `--note-paper` is an off-white: light ≈ `hsl(48 38% 97%)`, dark ≈ `hsl(45 5% 17%)`. New
+    tokens in both themes: `--note-edge`, `--note-rule`, `--note-fold`, `--note-fold-shadow` and
+    `--note-grain`, documented in `client/docs/design-guideline.md`.
+52. R52 The note card, a note row's chip and the note page's sheet carry the paper with a fine
+    grain and a hairline edge (the `note-paper` class).
+53. R53 A note card is an index card: squarer corners (6px), a turned-down top-right corner, and,
+    when its card text runs past one line, the first line set at medium weight over a hairline
+    rule. This is only the look: no headline field (D2 stands), the card text is unchanged, and
+    a one-line note has no rule.
+54. R54 No ember on a note: hovering a card or a chip link dims the paper a touch instead of the
+    glow or the ember edge. A traced ring and the card's focus ring are drawn inside the card.
+
+### Acceptance Criteria
+
+- [ ] Note cards, chips and the note sheet are off-white with grain and a hairline, in both
+      themes; tasks and milestones look as before.
+- [ ] A multi-line note card shows its first line over a rule; a one-line note shows none.
+- [ ] Hovering a note card or chip shows no ember glow or edge.
+- [ ] A traced note card shows its ring, unclipped by the folded corner.

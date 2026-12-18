@@ -36,7 +36,7 @@ export default function NotesTileMock() {
         </span>
         <p
           data-note-sheet
-          className="whitespace-pre-wrap break-words rounded-xl bg-note-paper p-4 text-base leading-7 text-foreground/88"
+          className="whitespace-pre-wrap break-words note-paper rounded-xl p-4 text-base leading-7 text-foreground/88"
         >
           {NOTE.body}
         </p>

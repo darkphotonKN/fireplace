@@ -480,6 +480,11 @@ export default function ChecklistGrid({
     const size = place === 'card' ? 'text-base leading-6' : 'text-sm leading-5';
     if (editingId === item.id) return renderInput(item, cn(size, 'text-foreground/88'));
     if (place === 'card') {
+      // An index card: when the text runs past one line, its first line sits
+      // over a rule (FS-PGG2N, Change: off-white paper). Only the look: the
+      // text is the same card text, a single line gets no rule.
+      const text = cardText(item);
+      const cut = text.indexOf('\n');
       return (
         <span
           data-note-text={item.id}
@@ -489,7 +494,19 @@ export default function ChecklistGrid({
             clampClass(NOTE_CARD_LINES)
           )}
         >
-          {cardText(item)}
+          {cut < 0 ? (
+            text
+          ) : (
+            <>
+              <span
+                data-note-head
+                className="inline-block w-full border-b border-[hsl(var(--note-rule))] pb-1 font-medium text-foreground"
+              >
+                {text.slice(0, cut)}
+              </span>
+              {text.slice(cut)}
+            </>
+          )}
         </span>
       );
     }
@@ -609,23 +626,25 @@ export default function ChecklistGrid({
             data-traced={traced || undefined}
             data-actions-anchor
             className={cn(
-              'group/card relative rounded-xl px-4 py-4 backdrop-blur-sm',
-              'transition-[background-color,box-shadow] duration-300',
+              'group/card relative px-4 py-4 backdrop-blur-sm',
+              'transition-[background-color,box-shadow,filter] duration-300',
               // No border to thicken on hover — the fill lifts instead, and
               // an ember glow sits under it, the same one the Add button
-              // wears once there is something to add. A note is paper: the
-              // same tile and glow, its own fill (FS-PGG2N R47).
+              // wears once there is something to add. A note is an index
+              // card of off-white paper instead: a squarer corner, its fold,
+              // and a hover that only dims the paper a touch, no ember
+              // (FS-PGG2N, Change: off-white paper).
               isNote(item)
-                ? 'bg-note-paper'
-                : 'bg-foreground/[0.04] hover:bg-foreground/[0.06]',
-              'hover:shadow-[0_2px_18px_-12px_rgba(247,111,83,0.55)]',
+                ? 'note-paper note-fold rounded-md hover:brightness-[.985]'
+                : 'rounded-xl bg-foreground/[0.04] hover:bg-foreground/[0.06] hover:shadow-[0_2px_18px_-12px_rgba(247,111,83,0.55)]',
               // Complete: the hover glow, held, with a hairline of ember so
               // it reads as a state rather than a hover.
               complete &&
                 'shadow-[0_0_0_1px_rgba(247,111,83,0.28),0_4px_24px_-10px_rgba(247,111,83,0.6)]',
               item.done && 'opacity-60',
-              // Traced: a ring of ember, composing with any glow above.
-              traced && 'ring-2 ring-primary/60',
+              // Traced: a ring of ember, composing with any glow above. Inside
+              // on a note, whose folded corner clips anything outside it.
+              traced && cn('ring-2 ring-primary/60', isNote(item) && 'ring-inset'),
               arriving[item.id] && 'animate-fadeIn'
             )}
           >
@@ -637,7 +656,7 @@ export default function ChecklistGrid({
               <Link
                 href={noteOpenHref}
                 aria-label={`Open note: ${itemName(item)}`}
-                className="absolute inset-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                className="absolute inset-0 rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
               />
             )}
             {/* Head: what the block is, and how far along it is. */}

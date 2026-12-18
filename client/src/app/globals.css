@@ -56,11 +56,19 @@
   --scrim: 0 0% 18% / 0.4; /* rgba(46, 46, 46, 0.4) */
 
   /*
-   * A note's paper (FS-PGG2N R46, variant A): the surface of a note and
-   * nothing else. The note card, a note row's chip, the note page's sheet.
-   * Warm enough to read as paper against the ivory tiles.
+   * A note's paper (FS-PGG2N R46; "Cotton rag", Change: off-white paper): the
+   * surface of a note and nothing else. The note card, a note row's chip, the
+   * note page's sheet. An off-white, not the theme's warmth: a fine grain and
+   * a hairline edge set it apart from the ivory tiles. The fold is the card's
+   * turned-down corner; the rule sits under a card's first line. Edge, rule
+   * and fold shadow carry their own alpha.
    */
-  --note-paper: 42 70% 95%;
+  --note-paper: 48 38% 97%; /* #fbfaf6 */
+  --note-edge: 36 12% 42% / 0.12;
+  --note-rule: 36 12% 42% / 0.18;
+  --note-fold: 42 24% 90%; /* #ebe7de */
+  --note-fold-shadow: 30 20% 20% / 0.12;
+  --note-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.4 0 0 0 0 0.35 0 0 0 0 0.3 0 0 0 .12 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
 
   /*
    * The drawing canvas's fire look (FS-KP5R3 R7, R8). Hex, not channel
@@ -114,8 +122,13 @@
   /* --primary is identical in dark, so its text pair is too. */
   --primary-foreground: 0 0% 18%;
   --scrim: 0 0% 12% / 0.7; /* rgba(31, 31, 31, 0.7) */
-  /* Paper in the dark: a warm brown just above the card, never a light sheet. */
-  --note-paper: 38 22% 17%;
+  /* Paper in the dark: a neutral warm grey just above the card, never a light sheet. */
+  --note-paper: 45 5% 17%; /* #2c2b28 */
+  --note-edge: 0 0% 100% / 0.06;
+  --note-rule: 0 0% 100% / 0.09;
+  --note-fold: 43 6% 23%; /* #3d3b36 */
+  --note-fold-shadow: 0 0% 0% / 0.4;
+  --note-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 0.95 0 0 0 0 0.9 0 0 0 .05 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
   /* The drawing canvas in the dark: near-black warm paper. The ink paints warm off-white; the halo is only for other too-dark colours. */
   --drawing-paper: #1B1714;
   --drawing-grid: #EC9B5F38;
@@ -134,6 +147,39 @@
   --fp-radius-control: calc(var(--radius) - 2px);
   --fp-radius-tile: var(--radius);
   --fp-shadow-tile: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+
+/*
+ * A note's paper as a surface (FS-PGG2N, Change: off-white paper): the fill,
+ * its grain, and a hairline edge. The edge rides Tailwind's shadow variable,
+ * so a ring (focus, traced) still composes with it and a shadow utility
+ * replaces it. In the components layer, so utilities win over it.
+ */
+@layer components {
+  .note-paper {
+    background-color: hsl(var(--note-paper));
+    background-image: var(--note-grain);
+    --tw-shadow: inset 0 0 0 1px hsl(var(--note-edge));
+    box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  /* The note card's turned-down top-right corner. Needs a positioned box. */
+  .note-fold {
+    clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
+  }
+  .note-fold::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+    border-bottom-left-radius: 4px;
+    background: linear-gradient(225deg, transparent 50%, hsl(var(--note-fold)) 50%);
+    filter: drop-shadow(-1px 1px 1px hsl(var(--note-fold-shadow)));
+  }
 }
 
 /*

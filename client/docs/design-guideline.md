@@ -113,17 +113,32 @@ authoritative**; hex values below are for reference/approximation.
 
 ### Note paper (FS-PGG2N)
 
+Off-white "cotton rag" paper (FS-PGG2N, Change: off-white paper), not the theme's warmth. Edge,
+rule and fold shadow carry their own alpha, like `--scrim`.
+
 | Role | Token | Light HSL | Dark HSL |
 |---|---|---|---|
-| Note surface | `--note-paper` / `note-paper` | `42 70% 95%` (≈ `#FBF6E9`) | `38 22% 17%` (≈ `#352E22`) |
+| Note surface | `--note-paper` | `48 38% 97%` (≈ `#FBFAF6`) | `45 5% 17%` (≈ `#2C2B28`) |
+| Hairline edge | `--note-edge` | `36 12% 42% / 0.12` | `0 0% 100% / 0.06` |
+| Rule under a card's first line | `--note-rule` | `36 12% 42% / 0.18` | `0 0% 100% / 0.09` |
+| Folded corner | `--note-fold` | `42 24% 90%` (≈ `#EBE7DE`) | `43 6% 23%` (≈ `#3D3B36`) |
+| Fold shadow | `--note-fold-shadow` | `30 20% 20% / 0.12` | `0 0% 0% / 0.4` |
+| Grain | `--note-grain` | SVG noise at 12% | SVG noise at 5%, light ink |
 
 - **Usage rule: the surface of a note, and nothing else.** The note card's fill, the small chip a
   note row's text sits in, and the sheet the body is written on, on the note page. Never a task,
-  a milestone, a panel or a highlight, so the warmth keeps meaning "this is a note".
-- Notes are set **upright**: no italics on a note anywhere. The paper sets them apart from tasks,
-  where a slant and an icon used to. Text on paper is `foreground/88` on the card and the sheet.
-- Shapes: the card keeps the milestone tile's radius and hover glow; a row's chip is `rounded-md`
-  (6px) with `px-2 py-0.5`; the page's sheet is `rounded-xl` (12px) with `p-7` (`p-5` below `md`).
+  a milestone, a panel or a highlight, so the paper keeps meaning "this is a note".
+- Use the **`note-paper`** class (fill, grain and hairline edge in one) for those three. Its edge
+  rides Tailwind's shadow variable, so rings still compose with it. `bg-note-paper` (the fill
+  alone) is for small marks: the drawing's clipped note and the minimap cell.
+- Notes are set **upright**: no italics on a note anywhere. Text on paper is `foreground/88` on the
+  card and the sheet.
+- Shapes: the card is an **index card**: `rounded-md`, a turned-down top-right corner
+  (`note-fold`, 18px), and when its text runs past one line, its first line sits over a
+  `--note-rule` hairline at medium weight. No ember glow on a note: hover dims the paper a touch
+  (`brightness-[.985]`), and anything drawn around it (traced, focus) is drawn inset, since the
+  fold clips outside it. A row's chip is `rounded-md` with `px-2 py-0.5`; as a link it dims on
+  hover. The page's sheet is `rounded-xl` (12px) with `p-7` (`p-5` below `md`).
 - The sheet's text is `text-note` (17px on a 1.75 line), the one reading size off the scale: long
   writing wants a little less than `text-base` and more room between lines.
 
