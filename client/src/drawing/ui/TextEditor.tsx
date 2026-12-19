@@ -6,6 +6,7 @@ import type { TextEdit } from '../editor/editorState'
 import { faceSize, fontOf, measureTextBox, textLineHeight, type TextMeasurer } from '../model/text'
 import { FinishHint } from './FinishHint'
 import { isComposing, isFinishKey } from './finishKey'
+import { isIndentKey, typeIndent } from './tabIndent'
 import { useFinishHint } from './useFinishHint'
 
 export interface TextEditorProps {
@@ -28,7 +29,8 @@ export interface TextEditorProps {
  * the editor, whose top-left is the canvas's), in the text's face at its size times the zoom and
  * its colour, sized to its content so it never scrolls. A pan or zoom only moves it: it stays
  * open and focused (FS-KP5R3 R86). The caret, selection, IME and paste
- * are the browser's. Enter is a new line; Enter with ⌘, Ctrl, Alt or Shift finishes, as Escape does
+ * are the browser's. Enter is a new line and Tab four spaces (R206); Enter with ⌘, Ctrl, Alt or
+ * Shift finishes, as Escape does
  * (R127–R129), and a hint below the text says so on a first edit or when the user seems stuck
  * (R130, R147–R150).
  */
@@ -56,6 +58,13 @@ export function TextEditor({ edit, measurer, backdrop, onChange, onCommit, userI
     }
     // Keys that belong to an IME composition are the IME's; plain Enter is the textarea's new line.
     if (isComposing(event.nativeEvent)) return
+    // Tab indents and keeps the edit open, rather than moving focus away and finishing it (R206).
+    if (isIndentKey(event.nativeEvent)) {
+      event.preventDefault()
+      event.stopPropagation()
+      typeIndent(event.currentTarget)
+      return
+    }
     // A modified Enter and Escape both finish the edit.
     if (!isFinishKey(event.nativeEvent) && event.key !== 'Escape') return
     event.preventDefault()

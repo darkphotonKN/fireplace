@@ -3550,3 +3550,14 @@ The font is a default for every drawing, not per diagram.
 
 - **R205.** The Fireplace face's button reads **Fire**, named "Font Fire". Only the word changes:
   it is still Lora, stored as `font: "fireplace"`.
+
+## Change: Tab indents
+
+Tab in a text or a Label moved focus off the editor, which finished the edit.
+
+- **R206.** **Tab types four spaces.** In the text editor and the Label editor, a plain Tab
+  outside an IME composition types four spaces over the selection, caret after them, and the edit
+  stays open; the page's shortcuts never see it. Spaces, not a tab character, because the canvas
+  paints a tab as one space. The textarea's own undo takes it back. Tab with ⌘, Ctrl, Alt or
+  Shift stays the browser's (Shift+Tab moves focus back, which finishes the edit, as before).
+  Adds to R127–R129: Enter, modified Enter and Escape are unchanged.
