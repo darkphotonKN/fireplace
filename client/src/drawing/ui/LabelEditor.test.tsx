@@ -126,6 +126,23 @@ describe('LabelEditor', () => {
     expect(onChange).toHaveBeenCalledWith('a\nb')
   })
 
+  it('should type four spaces at the caret on Tab, the edit staying open and the page never seeing it (FS-KP5R3 R206)', () => {
+    const { textarea, onChange, onCommit, onCancel } = renderEditor({ text: 'hi' })
+    textarea.setSelectionRange(2, 2)
+
+    expect(press(textarea, { key: 'Tab' })).toEqual({ notCancelled: false, reachedPage: false })
+    expect(onChange).toHaveBeenCalledWith('hi    ')
+    expect(onCommit).not.toHaveBeenCalled()
+    expect(onCancel).not.toHaveBeenCalled()
+  })
+
+  it('should leave Shift+Tab to the browser (R206)', () => {
+    const { textarea, onChange } = renderEditor()
+
+    expect(press(textarea, { key: 'Tab', shiftKey: true }).notCancelled).toBe(true)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('should leave plain Enter to the textarea, as a new line, the edit staying open (FS-KP5R3 R127)', () => {
     const { textarea, onCommit, onCancel } = renderEditor()
 

@@ -6,6 +6,7 @@ import type { LabelEditorLayout } from '../model/label'
 import { faceSize, type Font } from '../model/text'
 import { FinishHint } from './FinishHint'
 import { isComposing, isFinishKey } from './finishKey'
+import { isIndentKey, typeIndent } from './tabIndent'
 import { useFinishHint } from './useFinishHint'
 
 export interface LabelEditorProps {
@@ -36,7 +37,8 @@ export interface LabelEditorProps {
  * canvas's; a pan or zoom only moves it, FS-KP5R3 R86), its lines centred and, when the layout wraps (a box, not a line), wrapped at the layout's size, in the
  * shape's ink and halo. It scrolls only when
  * the layout says so, and never shows past its box. Where it sits is the caller's: this only
- * shows and keys the text. Enter is a new line and Enter with ⌘, Ctrl, Alt or Shift finishes, as in
+ * shows and keys the text. Enter is a new line, Tab four spaces (R206), and Enter with ⌘, Ctrl,
+ * Alt or Shift finishes, as in
  * the text overlay, but Escape cancels (FS-KP5R3 R127–R129); a hint below the box says so on a first edit or when
  * the user seems stuck (R130, R147–R151).
  */
@@ -76,6 +78,13 @@ export function LabelEditor({
     }
     // Keys that belong to an IME composition are the IME's; plain Enter is the textarea's new line.
     if (isComposing(event.nativeEvent)) return
+    // Tab indents and keeps the edit open, rather than moving focus away and finishing it (R206).
+    if (isIndentKey(event.nativeEvent)) {
+      event.preventDefault()
+      event.stopPropagation()
+      typeIndent(event.currentTarget)
+      return
+    }
     const finish = isFinishKey(event.nativeEvent) ? onCommit : event.key === 'Escape' ? onCancel : null
     if (!finish) return
     event.preventDefault()

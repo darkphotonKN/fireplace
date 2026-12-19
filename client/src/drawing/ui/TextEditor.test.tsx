@@ -198,6 +198,28 @@ describe('TextEditor', () => {
     })
   }
 
+  it('should type four spaces at the caret on Tab, the edit staying open and the page never seeing it (FS-KP5R3 R206)', () => {
+    const { textarea, onChange, onCommit } = renderEditor({ text: 'ab' })
+    textarea.setSelectionRange(1, 1)
+    const onDocument = vi.fn()
+    document.addEventListener('keydown', onDocument)
+
+    const notCancelled = fireEvent.keyDown(textarea, { key: 'Tab' })
+
+    document.removeEventListener('keydown', onDocument)
+    expect(notCancelled).toBe(false)
+    expect(onDocument).not.toHaveBeenCalled()
+    expect(onChange).toHaveBeenCalledWith('a    b')
+    expect(onCommit).not.toHaveBeenCalled()
+  })
+
+  it('should leave Shift+Tab to the browser (R206)', () => {
+    const { textarea, onChange } = renderEditor({ text: 'ab' })
+
+    expect(fireEvent.keyDown(textarea, { key: 'Tab', shiftKey: true })).toBe(true)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('should leave plain Enter to the textarea, as a new line, the edit staying open (FS-KP5R3 R127)', () => {
     const { textarea, onCommit } = renderEditor()
 
