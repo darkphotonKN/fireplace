@@ -74,7 +74,7 @@ var features = []feature{
 	{PlanLayout, "The plan layout", []string{"getPlanLayout", "setPlanLayout"}},
 	{DayPlan, "The day plan", []string{
 		"getDayPlan", "planMyDay", "tickDayPlanEntry", "untickDayPlanEntry", "setItemRevisions",
-		"setDayPlanSettings", "setDayPlanReset", "skipDayPlanEntry", "setFocusStyle",
+		"setDayPlanSettings", "setDayPlanReset", "skipDayPlanEntry", "removeDayPlanEntry", "setFocusStyle",
 	}},
 	{CustomDayPlan, "The custom day plan", []string{
 		"getCustomDayPlan", "addCustomDayPlanEntry", "orderCustomDayPlan",

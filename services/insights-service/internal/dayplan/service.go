@@ -73,6 +73,13 @@ type Store interface {
 	// false when the draw no longer holds the entry or is no longer current,
 	// and then nothing is written.
 	SkipEntry(ctx context.Context, key guided.DayKey, drawID, entryID uuid.UUID) (skippedAt time.Time, ok bool, err error)
+	// RemoveEntry deletes entry entryID from the draw key's generated plan
+	// serves and closes the gap, in one step holding the generated row's lock
+	// (FS-9UZD3 R12). removed is false when that draw does not hold it (a
+	// custom entry, or one only in a replaced draw), and then nothing is
+	// written. The row stays, emptied or not; day ticks, the draw id and the
+	// tick version are not touched.
+	RemoveEntry(ctx context.Context, key guided.DayKey, entryID uuid.UUID) (removed bool, err error)
 
 	// CarryForward copies the user's latest stored plan of kind dated before
 	// key's date to key, in one step, if key holds no plan of kind (FS-KK5FT

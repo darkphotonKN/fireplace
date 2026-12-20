@@ -36,6 +36,7 @@ const (
 	InsightsService_ListDayPlanCandidates_FullMethodName    = "/insights.InsightsService/ListDayPlanCandidates"
 	InsightsService_OrderCustomDayPlan_FullMethodName       = "/insights.InsightsService/OrderCustomDayPlan"
 	InsightsService_SkipDayPlanEntry_FullMethodName         = "/insights.InsightsService/SkipDayPlanEntry"
+	InsightsService_RemoveDayPlanEntry_FullMethodName       = "/insights.InsightsService/RemoveDayPlanEntry"
 	InsightsService_SetFocusStyle_FullMethodName            = "/insights.InsightsService/SetFocusStyle"
 )
 
@@ -197,6 +198,17 @@ type InsightsServiceClient interface {
 	// plan the caller cannot access; the entry's date outside the date rule is
 	// BRIEF_DATE_OUT_OF_RANGE.
 	SkipDayPlanEntry(ctx context.Context, in *SkipDayPlanEntryRequest, opts ...grpc.CallOption) (*SkipDayPlanEntryResponse, error)
+	// RemoveDayPlanEntry deletes an entry from the caller's current generated
+	// day plan and closes the gap it leaves (FS-9UZD3 R12-R13), as
+	// RemoveCustomDayPlanEntry does for a custom plan. The plan stays, emptied
+	// or not, and a group left with no entries is no longer served. It writes
+	// nothing else: the day tick on the entry's item stays, and there is no
+	// counter, ladder or ledger row and no model call. Refusals: an entry that
+	// is not in the caller's current generated plan (unknown, another user's, a
+	// custom plan's, or only in a replaced draw) is NotFound, as is a plan the
+	// caller cannot access; the entry's date outside the date rule is
+	// BRIEF_DATE_OUT_OF_RANGE.
+	RemoveDayPlanEntry(ctx context.Context, in *RemoveDayPlanEntryRequest, opts ...grpc.CallOption) (*RemoveDayPlanEntryResponse, error)
 	// SetFocusStyle saves the caller's focus style (FS-BQ6GA R23-R26): one per
 	// user, for every plan, returned on every DayPlanSettings. It takes no plan
 	// and makes no plan-service call, and writes nothing else. A later save
@@ -383,6 +395,16 @@ func (c *insightsServiceClient) SkipDayPlanEntry(ctx context.Context, in *SkipDa
 	return out, nil
 }
 
+func (c *insightsServiceClient) RemoveDayPlanEntry(ctx context.Context, in *RemoveDayPlanEntryRequest, opts ...grpc.CallOption) (*RemoveDayPlanEntryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveDayPlanEntryResponse)
+	err := c.cc.Invoke(ctx, InsightsService_RemoveDayPlanEntry_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *insightsServiceClient) SetFocusStyle(ctx context.Context, in *SetFocusStyleRequest, opts ...grpc.CallOption) (*SetFocusStyleResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetFocusStyleResponse)
@@ -551,6 +573,17 @@ type InsightsServiceServer interface {
 	// plan the caller cannot access; the entry's date outside the date rule is
 	// BRIEF_DATE_OUT_OF_RANGE.
 	SkipDayPlanEntry(context.Context, *SkipDayPlanEntryRequest) (*SkipDayPlanEntryResponse, error)
+	// RemoveDayPlanEntry deletes an entry from the caller's current generated
+	// day plan and closes the gap it leaves (FS-9UZD3 R12-R13), as
+	// RemoveCustomDayPlanEntry does for a custom plan. The plan stays, emptied
+	// or not, and a group left with no entries is no longer served. It writes
+	// nothing else: the day tick on the entry's item stays, and there is no
+	// counter, ladder or ledger row and no model call. Refusals: an entry that
+	// is not in the caller's current generated plan (unknown, another user's, a
+	// custom plan's, or only in a replaced draw) is NotFound, as is a plan the
+	// caller cannot access; the entry's date outside the date rule is
+	// BRIEF_DATE_OUT_OF_RANGE.
+	RemoveDayPlanEntry(context.Context, *RemoveDayPlanEntryRequest) (*RemoveDayPlanEntryResponse, error)
 	// SetFocusStyle saves the caller's focus style (FS-BQ6GA R23-R26): one per
 	// user, for every plan, returned on every DayPlanSettings. It takes no plan
 	// and makes no plan-service call, and writes nothing else. A later save
@@ -617,6 +650,9 @@ func (UnimplementedInsightsServiceServer) OrderCustomDayPlan(context.Context, *O
 }
 func (UnimplementedInsightsServiceServer) SkipDayPlanEntry(context.Context, *SkipDayPlanEntryRequest) (*SkipDayPlanEntryResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SkipDayPlanEntry not implemented")
+}
+func (UnimplementedInsightsServiceServer) RemoveDayPlanEntry(context.Context, *RemoveDayPlanEntryRequest) (*RemoveDayPlanEntryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RemoveDayPlanEntry not implemented")
 }
 func (UnimplementedInsightsServiceServer) SetFocusStyle(context.Context, *SetFocusStyleRequest) (*SetFocusStyleResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetFocusStyle not implemented")
@@ -948,6 +984,24 @@ func _InsightsService_SkipDayPlanEntry_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InsightsService_RemoveDayPlanEntry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveDayPlanEntryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightsServiceServer).RemoveDayPlanEntry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightsService_RemoveDayPlanEntry_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightsServiceServer).RemoveDayPlanEntry(ctx, req.(*RemoveDayPlanEntryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _InsightsService_SetFocusStyle_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetFocusStyleRequest)
 	if err := dec(in); err != nil {
@@ -1040,6 +1094,10 @@ var InsightsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SkipDayPlanEntry",
 			Handler:    _InsightsService_SkipDayPlanEntry_Handler,
+		},
+		{
+			MethodName: "RemoveDayPlanEntry",
+			Handler:    _InsightsService_RemoveDayPlanEntry_Handler,
 		},
 		{
 			MethodName: "SetFocusStyle",

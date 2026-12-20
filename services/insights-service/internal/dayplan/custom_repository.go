@@ -136,6 +136,26 @@ func (r *Repository) FindCustomByEntry(ctx context.Context, entryID, userID uuid
 // (FS-QVWTD R4, R12); removed is false when the plan does not hold it. The
 // plan's row stays, emptied or not (S3), and day ticks are not touched (D7).
 func (r *Repository) RemoveCustomEntry(ctx context.Context, key guided.DayKey, entryID uuid.UUID) (bool, error) {
+	return r.removeEntry(ctx, key, KindCustom, entryID)
+}
+
+// RemoveEntry deletes entry entryID from the draw key's generated plan
+// serves and moves every later entry up one, in one transaction holding the
+// generated row's lock (FS-9UZD3 R12), as RemoveCustomEntry does for the
+// custom plan; removed is false when that draw does not hold it (a custom
+// entry, or one only in a replaced draw). The row, its draw id and its tick
+// version stay, and day ticks are not touched.
+func (r *Repository) RemoveEntry(ctx context.Context, key guided.DayKey, entryID uuid.UUID) (bool, error) {
+	return r.removeEntry(ctx, key, KindGenerated, entryID)
+}
+
+// removeEntry deletes entry entryID from the draw key's row of kind serves
+// and closes the gap, holding that row's lock (FOR UPDATE), so it runs one
+// after the other with the row's adds, orders, saves and ticks. Read under
+// the lock, the draw is the current one: a redraw that committed first has
+// replaced it, and the entry is then not found. removed is false when there
+// is no row of kind or its draw does not hold the entry.
+func (r *Repository) removeEntry(ctx context.Context, key guided.DayKey, kind Kind, entryID uuid.UUID) (bool, error) {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return false, commonhelpers.WrapDBErr("day_plans", "begin", err)
@@ -145,13 +165,13 @@ func (r *Repository) RemoveCustomEntry(ctx context.Context, key guided.DayKey, e
 	var drawID uuid.UUID
 	err = tx.GetContext(ctx, &drawID, `
 		SELECT draw_id FROM day_plans
-		WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind = 'custom'
-		FOR UPDATE`, key.PlanID, key.UserID, key.Date.Format(guided.DateLayout))
+		WHERE plan_id = $1 AND user_id = $2 AND plan_date = $3::date AND kind = $4
+		FOR UPDATE`, key.PlanID, key.UserID, key.Date.Format(guided.DateLayout), string(kind))
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
-		return false, commonhelpers.WrapDBErr("day_plans", "lock custom", err)
+		return false, commonhelpers.WrapDBErr("day_plans", "lock "+string(kind), err)
 	}
 	removed, err := removeAndClose(ctx, tx, drawID, entryID)
 	if err != nil || !removed {
@@ -165,7 +185,9 @@ func (r *Repository) RemoveCustomEntry(ctx context.Context, key guided.DayKey, e
 
 // removeAndClose deletes the entry from the draw and closes the gap it
 // leaves. The shift is one UPDATE: the draw's unique position is deferrable,
-// so it is checked once the statement has moved every row.
+// so it is checked once the statement has moved every row. A generated
+// entry's group position is left as it is: the read starts a group wherever
+// that changes, so a group whose last entry went is simply not read.
 func removeAndClose(ctx context.Context, tx *sqlx.Tx, drawID, entryID uuid.UUID) (bool, error) {
 	var position int
 	err := tx.GetContext(ctx, &position, `
@@ -174,7 +196,7 @@ func removeAndClose(ctx context.Context, tx *sqlx.Tx, drawID, entryID uuid.UUID)
 		return false, nil
 	}
 	if err != nil {
-		return false, commonhelpers.WrapDBErr("day_plan_entries", "delete custom", err)
+		return false, commonhelpers.WrapDBErr("day_plan_entries", "delete", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE day_plan_entries SET position = position - 1

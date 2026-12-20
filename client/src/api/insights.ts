@@ -278,6 +278,23 @@ export const removeCustomDayPlanEntry = async (
 };
 
 /**
+ * Removes an entry from the caller's current FireIntelligence (generated) day
+ * plan (FS-9UZD3 R12). A group left with no entries is no longer served, and
+ * the day tick on its item stays. A My day entry goes through
+ * `removeCustomDayPlanEntry` instead.
+ *
+ * THROWS an `ApiError`: `NOT_FOUND` (404) means the entry is already gone,
+ * such as one a redraw replaced, which a caller may treat as removed (R6).
+ */
+export const removeDayPlanEntry = async (entryId: string): Promise<void> => {
+  const { error, response } = await api.DELETE(
+    "/api/insights/day-plan/entries/{id}",
+    { params: { path: { id: entryId } } },
+  );
+  if (error) throw apiErrorFrom(error, response.status);
+};
+
+/**
  * Every item of the plan that can be added to a custom day plan, in tree
  * order, each child with its parent's id and text (FS-QVWTD R16, R17). `q`
  * filters on the server, case-insensitively, up to 200 characters; the picker

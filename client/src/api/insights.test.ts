@@ -15,6 +15,7 @@ import {
   listDayPlanCandidates,
   orderCustomDayPlan,
   removeCustomDayPlanEntry,
+  removeDayPlanEntry,
   setDayPlanReset,
   setDayPlanSettings,
   setFocusStyle,
@@ -109,6 +110,21 @@ describe('removeCustomDayPlanEntry', () => {
     expect(api.DELETE).toHaveBeenCalledWith('/api/insights/day-plan/custom/entries/{id}', {
       params: { path: { id: 'entry-1' } },
     });
+  });
+});
+
+describe('removeDayPlanEntry', () => {
+  it('should delete the generated entry by id', async () => {
+    api.DELETE.mockResolvedValue({ data: undefined, error: undefined, response: { status: 204 } });
+    await expect(removeDayPlanEntry('entry-1')).resolves.toBeUndefined();
+    expect(api.DELETE).toHaveBeenCalledWith('/api/insights/day-plan/entries/{id}', {
+      params: { path: { id: 'entry-1' } },
+    });
+  });
+
+  it('should throw the problem code when the entry is gone', async () => {
+    api.DELETE.mockResolvedValue({ data: undefined, error: { code: 'NOT_FOUND' }, response: { status: 404 } });
+    await expect(removeDayPlanEntry('entry-1')).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
   });
 });
 

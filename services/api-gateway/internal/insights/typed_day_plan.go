@@ -26,6 +26,7 @@ type DayPlanService interface {
 	SetDayPlanSettings(ctx context.Context, planID, userID uuid.UUID, dailyMinutes *int) (DayPlanSettingsResponse, error)
 	SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (DayPlanSettingsResponse, error)
 	SkipDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) (DayPlanEntryResponse, error)
+	RemoveDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error
 	SetFocusStyle(ctx context.Context, userID uuid.UUID, style string) (string, error)
 }
 
@@ -173,6 +174,12 @@ type SetDayPlanResetInput struct {
 // SkipDayPlanEntryInput: no body. A malformed id is a shape failure (422)
 // decided here, never forwarded.
 type SkipDayPlanEntryInput struct {
+	ID uuid.UUID `path:"id" format:"uuid" doc:"Entry id"`
+}
+
+// RemoveDayPlanEntryInput: no body. A malformed id is a shape failure (422)
+// decided here, never forwarded.
+type RemoveDayPlanEntryInput struct {
 	ID uuid.UUID `path:"id" format:"uuid" doc:"Entry id"`
 }
 
@@ -439,6 +446,40 @@ func RegisterDayPlanOperations(api huma.API, dayPlans DayPlanService, access Pla
 			return nil, apierr.ProblemFor(op, err)
 		}
 		return &DayPlanEntryOutput{Body: e}, nil
+	})
+
+	// Remove is entry-scoped, like Skip for now: insights-service finds the
+	// entry through the caller's current draws, answers 404 for one that is not
+	// in the generated plan, and checks the plan against plan-service as the
+	// caller, so no plan id is needed here (FS-9UZD3 R13, R14).
+	huma.Register(api, huma.Operation{
+		OperationID: "removeDayPlanEntry", Method: http.MethodDelete,
+		Path:        "/api/insights/day-plan/entries/{id}",
+		Middlewares: huma.Middlewares{protect}, Security: secured,
+		DefaultStatus: http.StatusNoContent,
+		Summary:       "Remove an entry from the day plan",
+		Description: "Takes the entry off the caller's current day plan, the one Plan my day drew, and moves the " +
+			"entries after it up. A group left with no entries is no longer returned, and the plan stays " +
+			"planned, even when emptied. The day tick on the entry's item is left as it is. It writes nothing " +
+			"else: no counter, no model call. A custom day plan's entry is removed with " +
+			"removeCustomDayPlanEntry instead. An entry that is not in the caller's current day plan (unknown, " +
+			"already removed, another user's, a custom day plan's, or replaced by a redraw), or whose plan the " +
+			"caller cannot access, is 404. A day plan date more than one day from the server's UTC date is " +
+			"refused with BRIEF_DATE_OUT_OF_RANGE.",
+		Errors: []int{
+			http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
+			http.StatusUnprocessableEntity, http.StatusServiceUnavailable,
+		},
+	}, func(ctx context.Context, in *RemoveDayPlanEntryInput) (*struct{}, error) {
+		const op = "insights: remove day plan entry"
+		userID, ok := auth.UserIDFromCtx(ctx)
+		if !ok {
+			return nil, apierr.ProblemFor(op, apierr.ErrNoIdentity())
+		}
+		if err := dayPlans.RemoveDayPlanEntry(ctx, in.ID, userID); err != nil {
+			return nil, apierr.ProblemFor(op, err)
+		}
+		return &struct{}{}, nil
 	})
 
 	// The focus style is the caller's, for every plan (ADR-0020): no plan, so

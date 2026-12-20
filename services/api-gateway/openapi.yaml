@@ -2762,6 +2762,67 @@ paths:
       security:
         - bearerAuth: []
       summary: Order my day
+  /api/insights/day-plan/entries/{id}:
+    delete:
+      description: "Takes the entry off the caller's current day plan, the one Plan my day drew, and moves the entries after it up. A group left with no entries is no longer returned, and the plan stays planned, even when emptied. The day tick on the entry's item is left as it is. It writes nothing else: no counter, no model call. A custom day plan's entry is removed with removeCustomDayPlanEntry instead. An entry that is not in the caller's current day plan (unknown, already removed, another user's, a custom day plan's, or replaced by a redraw), or whose plan the caller cannot access, is 404. A day plan date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE."
+      operationId: removeDayPlanEntry
+      parameters:
+        - description: Entry id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Entry id
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - bearerAuth: []
+      summary: Remove an entry from the day plan
   /api/insights/day-plan/entries/{id}/skip:
     put:
       description: "Stamps an entry of the caller's current day plan, generated or custom, skipped now and returns it with skippedAt set. Focus mode serves unticked entries not skipped first, by position, then skipped ones by skippedAt, oldest first, so a skip sends the entry to the end of the queue. Skipping a skipped entry stamps it again, sending it to the end again; skipping a ticked entry only stamps it. It writes nothing else: no tick, no counter, no model call. An order of the custom day plan clears the skips of the entries it orders. An entry that is not in a current day plan of the caller, or whose plan the caller cannot access, is 404. A day plan date more than one day from the server's UTC date is refused with BRIEF_DATE_OUT_OF_RANGE."

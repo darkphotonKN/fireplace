@@ -782,3 +782,11 @@ drawn). Everything else stands.
 - Any insights-service change: Plan my day still stores an empty plan if called on such a plan.
 - Reading a deleted task's leftover My day entries; they are hidden as before (§Change: My day
   keeps its own state).
+
+## Change: Day entries follow their to-do → FS-9UZD3
+Status: shipped
+Date: 2026-12-20
+
+A My day row shows its to-do's current title again (R42's text clause is superseded; its own tick
+and R43 stand), and an archived or deleted to-do's entries are removed after a confirmation
+instead of only hidden, so an unarchive no longer brings them back. Carried by FS-9UZD3.

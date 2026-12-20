@@ -139,6 +139,8 @@ type memStore struct {
 	// skips counts SkipEntry stamps, the fake's clock for skipped_at
 	// (FS-BQ6GA R16).
 	skips int
+	// removes counts the generated entries RemoveEntry deleted (FS-9UZD3).
+	removes int
 }
 
 type settingsKey struct{ planID, userID uuid.UUID }
@@ -363,6 +365,38 @@ func (m *memStore) RemoveCustomEntry(ctx context.Context, key guided.DayKey, ent
 	c.Entries = slices.DeleteFunc(slices.Clone(c.Entries), func(e Entry) bool { return e.ID == entryID })
 	m.custom[key] = c
 	return len(c.Entries) < n, nil
+}
+
+// RemoveEntry deletes the entry from key's generated plan, leaving its draw
+// id, tick version and ticks, as the repository's remove does. A group left
+// with no entries goes, as the repository's read starts a group only where
+// an entry is (FS-9UZD3 R12); removes counts the deletes.
+func (m *memStore) RemoveEntry(ctx context.Context, key guided.DayKey, entryID uuid.UUID) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plans[key]
+	if !ok {
+		return false, nil
+	}
+	var groups []Group
+	removed := false
+	for _, g := range p.Groups {
+		entries := slices.DeleteFunc(slices.Clone(g.Entries), func(e Entry) bool { return e.ID == entryID })
+		removed = removed || len(entries) < len(g.Entries)
+		if len(entries) > 0 {
+			groups = append(groups, Group{Label: g.Label, Entries: entries})
+		}
+	}
+	if !removed {
+		return false, nil
+	}
+	if groups == nil {
+		groups = []Group{}
+	}
+	p.Groups = groups
+	m.plans[key] = p
+	m.removes++
+	return true, nil
 }
 
 // Tick moves the key's tick version first, as the repository does, then

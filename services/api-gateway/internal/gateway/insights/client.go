@@ -275,6 +275,21 @@ func (c *Client) SkipDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID
 	return toDayPlanEntry(resp.GetEntry())
 }
 
+// RemoveDayPlanEntry deletes an entry from the caller's current generated day
+// plan (FS-9UZD3 R12). NotFound (not in the caller's current generated plan,
+// or the plan out of reach) and BRIEF_DATE_OUT_OF_RANGE are returned untouched
+// for apierr to map.
+func (c *Client) RemoveDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error {
+	conn, err := c.ensureConn(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = pb.NewInsightsServiceClient(conn).RemoveDayPlanEntry(ctx, &pb.RemoveDayPlanEntryRequest{
+		EntryId: entryID.String(), UserId: userID.String(),
+	})
+	return err
+}
+
 // SetFocusStyle saves the caller's account-level focus style and returns it
 // as stored (FS-BQ6GA R24). It names no plan. InvalidArgument (a style
 // outside the four, which the gateway never forwards) is returned untouched

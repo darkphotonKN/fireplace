@@ -25,6 +25,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import ItemDateChip from '@/components/ItemDateChip';
 import ItemActions, { type ItemActionsHandle } from '@/components/ItemActions';
 import DeleteConfirm from '@/components/DeleteConfirm';
+import { findDayEntries, removeDayEntries, type DayEntryRef } from '@/lib/dayPlanLinks';
+import { announcePlanItemsChanged } from '@/lib/planItemsChanged';
 import BackLink from '@/components/BackLink';
 import CompletionNudge, { useCompletionNudges } from '@/components/CompletionNudge';
 import ProgressMeter from '@/components/ProgressMeter';
@@ -88,10 +90,16 @@ interface MilestoneActions {
   /**
    * Not optimistic: the page leaves once these land, and a milestone taken
    * out from under it first would flash "not here" on the way (R18). Each
-   * resolves true once done, false once the failure is shown.
+   * resolves true once done, false once the failure is shown. Once done,
+   * the `found` entries come off today's plans (FS-9UZD3 R9).
    */
-  archive: (id: string) => Promise<boolean>;
-  remove: (id: string) => Promise<boolean>;
+  archive: (id: string, found?: DayEntryRef[]) => Promise<boolean>;
+  remove: (id: string, found?: DayEntryRef[]) => Promise<boolean>;
+  /**
+   * The caller's entries about the item or its steps on today's plans
+   * (FS-9UZD3 R7, D7); none when the look-up fails (R11).
+   */
+  lookUp: (id: string) => Promise<DayEntryRef[]>;
   /**
    * Not optimistic either (FS-F6AEE R16): the copy needs the server's ids.
    * The page stays on the source (R20); the copy goes into the loaded list
@@ -148,6 +156,13 @@ function useMilestone(planId: string, milestoneId: string) {
     );
   const itemOf = (id: string) =>
     load.state === 'ready' ? load.items.find((i) => i.id === id) : undefined;
+
+  // After an archive or a delete lands (FS-9UZD3 R9): its entries off
+  // today's plans, then the Day plan card told, should it be listening.
+  const takeOffDay = async (found: DayEntryRef[]) => {
+    await removeDayEntries(found);
+    announcePlanItemsChanged(planId);
+  };
 
   const actions: MilestoneActions = {
     toggleDone: async (id) => {
@@ -230,28 +245,31 @@ function useMilestone(planId: string, milestoneId: string) {
         setError('Failed to save the dates. Please try again.');
       }
     },
-    archive: async (id) => {
+    archive: async (id, found = []) => {
       setError(null);
       try {
         await archiveChecklistItem(id, planId, 'longterm');
-        return true;
       } catch (err) {
         console.error('Error archiving todo:', err);
         setError('Failed to archive task. Please try again.');
         return false;
       }
+      await takeOffDay(found);
+      return true;
     },
-    remove: async (id) => {
+    remove: async (id, found = []) => {
       setError(null);
       try {
         await deleteChecklistItem(id, planId);
-        return true;
       } catch (err) {
         console.error('Error deleting task:', err);
         setError('Failed to delete task');
         return false;
       }
+      await takeOffDay(found);
+      return true;
     },
+    lookUp: (id) => findDayEntries(planId, id, load.state === 'ready' ? load.items : []),
     duplicate: async (id) => {
       setError(null);
       try {
@@ -326,7 +344,12 @@ function MilestoneView({
   useDocumentTitle(milestone.title);
   const nudges = useCompletionNudges([milestone]);
   const [composing, setComposing] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // The open confirmation, with what today's plans hold of the milestone
+  // (FS-9UZD3 R8): a delete always asks; an archive only when found.
+  const [confirming, setConfirming] = useState<{
+    action: 'archive' | 'delete';
+    found: DayEntryRef[];
+  } | null>(null);
   const titleRef = useRef<InlineTextHandle>(null);
   const menuRef = useRef<ItemActionsHandle>(null);
   // A closed milestone has no next step; its closed state speaks (G11).
@@ -367,9 +390,16 @@ function MilestoneView({
               item={item}
               onEdit={() => titleRef.current?.edit()}
               onArchive={async () => {
+                const found = await actions.lookUp(milestone.id);
+                if (found.length > 0) {
+                  setConfirming({ action: 'archive', found });
+                  return;
+                }
                 if (await actions.archive(milestone.id)) onLeave();
               }}
-              onDelete={() => setConfirmingDelete(true)}
+              onDelete={async () => {
+                setConfirming({ action: 'delete', found: await actions.lookUp(milestone.id) });
+              }}
               onSetDates={(start, due) => actions.setDates(milestone.id, start, due)}
               onDuplicate={() => actions.duplicate(milestone.id)}
               triggerClassName="opacity-100"
@@ -379,13 +409,31 @@ function MilestoneView({
         <MilestoneDates item={item} onPick={() => menuRef.current?.openDates()} />
       </header>
 
-      {confirmingDelete && (
+      {confirming && (
         <DeleteConfirm
           description={milestone.title}
-          onCancel={() => setConfirmingDelete(false)}
+          {...(confirming.action === 'archive'
+            ? {
+                title: `Archive '${milestone.title}'?`,
+                body: "It's on today's plan, so archiving it also takes it off there.",
+                confirmLabel: 'Archive',
+                tone: 'calm' as const,
+              }
+            : confirming.found.length > 0
+              ? {
+                  title: `Delete '${milestone.title}'?`,
+                  body: "This can't be undone, and it also comes off today's plan.",
+                }
+              : {})}
+          onCancel={() => setConfirming(null)}
           onConfirm={async () => {
-            setConfirmingDelete(false);
-            if (await actions.remove(milestone.id)) onLeave();
+            const { action, found } = confirming;
+            setConfirming(null);
+            const done =
+              action === 'archive'
+                ? await actions.archive(milestone.id, found)
+                : await actions.remove(milestone.id, found);
+            if (done) onLeave();
           }}
         />
       )}

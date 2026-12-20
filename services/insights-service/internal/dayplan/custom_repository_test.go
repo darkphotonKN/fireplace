@@ -210,6 +210,92 @@ func TestRepositoryIntegration_RemoveClosesTheGapAndLeavesTheTick(t *testing.T) 
 	}
 }
 
+// FS-9UZD3 R12: a generated plan's remove deletes the entry from the current
+// draw and closes the gap across groups; a group left with no entries is not
+// read. The row's draw id and tick version and the item's day tick stay. A
+// custom entry, a replaced draw's entry or another key's is not removed.
+func TestRepositoryIntegration_RemoveEntryFromTheGeneratedPlanClosesTheGapAndDropsAnEmptyGroup(t *testing.T) {
+	db := openTickDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	key := testKey(t, db)
+	generated := testPlan(key, "Graphs")
+	if _, won, err := repo.Save(ctx, generated, DrawRef{}); err != nil || !won {
+		t.Fatalf("Save: won %v err %v", won, err)
+	}
+	first, second := generated.Groups[0].Entries[0], generated.Groups[0].Entries[1]
+	newStep := generated.Groups[1].Entries[0]
+	if _, _, err := repo.Tick(ctx, Tick{Key: key, ItemID: *first.ItemID, EntryID: first.ID, DrawID: generated.DrawID}); err != nil {
+		t.Fatal(err)
+	}
+	custom := customEntry(uuid.New(), "Step")
+	if _, err := repo.AddCustomEntry(ctx, key, custom); err != nil {
+		t.Fatal(err)
+	}
+	before, _, _ := repo.Find(ctx, key)
+
+	removed, err := repo.RemoveEntry(ctx, key, first.ID)
+
+	if err != nil || !removed {
+		t.Fatalf("RemoveEntry = %v, %v; want removed", removed, err)
+	}
+	var positions []int
+	if err := db.Select(&positions, `SELECT position FROM day_plan_entries WHERE draw_id = $1 ORDER BY position`, generated.DrawID); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(positions) != "[0 1]" {
+		t.Fatalf("positions = %v, want the gap closed", positions)
+	}
+	got, ok, err := repo.Find(ctx, key)
+	if err != nil || !ok || len(got.Groups) != 2 || len(got.Groups[0].Entries) != 1 || got.Groups[0].Entries[0].ID != second.ID ||
+		got.Groups[1].Entries[0].ID != newStep.ID {
+		t.Fatalf("after remove = %+v ok %v err %v, want the other two in their groups", got.Groups, ok, err)
+	}
+	if got.DrawID != before.DrawID || got.TickVersion != before.TickVersion {
+		t.Fatalf("ref %+v -> %+v, want unmoved", before.Ref(), got.Ref())
+	}
+	var ticks int
+	if err := db.Get(&ticks, `SELECT count(*) FROM day_ticks WHERE plan_id = $1 AND item_id = $2`, key.PlanID, *first.ItemID); err != nil || ticks != 1 {
+		t.Fatalf("ticks on the removed entry's item = %d (%v), want it kept", ticks, err)
+	}
+
+	// The group's last entry goes: the group is not read, and the plan stays.
+	if removed, err := repo.RemoveEntry(ctx, key, second.ID); err != nil || !removed {
+		t.Fatalf("remove second = %v, %v", removed, err)
+	}
+	got, ok, err = repo.Find(ctx, key)
+	if err != nil || !ok || len(got.Groups) != 1 || got.Groups[0].Label != "Dynamic programming" || got.Groups[0].Entries[0].ID != newStep.ID {
+		t.Fatalf("after emptying Graphs = %+v ok %v err %v, want only Dynamic programming", got.Groups, ok, err)
+	}
+
+	for name, entryID := range map[string]uuid.UUID{
+		"already removed": first.ID,
+		"a custom entry":  custom.ID,
+		"an unknown one":  uuid.New(),
+	} {
+		if removed, err := repo.RemoveEntry(ctx, key, entryID); err != nil || removed {
+			t.Fatalf("%s: removed %v err %v, want nothing removed", name, removed, err)
+		}
+	}
+	if c, _, _ := repo.FindCustom(ctx, key); len(c.Entries) != 1 {
+		t.Fatalf("custom plan = %+v, want its entry kept", c.Entries)
+	}
+	other := key
+	other.UserID = uuid.New()
+	if removed, err := repo.RemoveEntry(ctx, other, newStep.ID); err != nil || removed {
+		t.Fatalf("another key: removed %v err %v, want nothing removed", removed, err)
+	}
+
+	// A redraw replaces the draw: the old draw's entry is no longer removable.
+	redraw := testPlan(key, "Again")
+	if _, won, err := repo.Save(ctx, redraw, got.Ref()); err != nil || !won {
+		t.Fatalf("redraw: won %v err %v", won, err)
+	}
+	if removed, err := repo.RemoveEntry(ctx, key, newStep.ID); err != nil || removed {
+		t.Fatalf("replaced draw: removed %v err %v, want nothing removed", removed, err)
+	}
+}
+
 func TestRepositoryIntegration_FindCustomByEntryFindsOnlyTheUsersCustomEntries(t *testing.T) {
 	db := openTestDB(t)
 	repo := NewRepository(db)

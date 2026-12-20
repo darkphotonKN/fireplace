@@ -26,6 +26,7 @@ import MyDay from '@/components/MyDay';
 import OrderMyDay, { AllowanceLine } from '@/components/OrderMyDay';
 import { PillSwitch } from '@/components/PillSwitch';
 import {
+  REMOVE_DRAWN_FAILED,
   useDayPlans,
   type Allowance,
   type PlanNotice,
@@ -211,7 +212,8 @@ export default function DayPlanSection({ planId }: { planId: string }) {
 
   // Focus mode's view of a plan's entries (FS-BQ6GA R42): the same actions on
   // either plan, held while a redraw or the entry's own request is in flight.
-  const focusOn = (entries: readonly ResolvedEntry[]) => (
+  // Done for good asks about the plan it was pressed in only (FS-9UZD3 R5).
+  const focusOn = (entries: readonly ResolvedEntry[], on: DayPlanView) => (
     <FocusView
       entries={entries}
       style={plans.focusStyle.readout(dayPlan?.settings)}
@@ -227,8 +229,13 @@ export default function DayPlanSection({ planId }: { planId: string }) {
       }}
       itemDone={plans.itemDone}
       onDoneForToday={plans.doneForToday}
-      onDoneForGood={plans.doneForGood}
+      onDoneForGood={(entry) => plans.doneForGood(entry, on)}
       onSkip={plans.skip}
+      removeAsk={plans.removeAsk?.plan === on ? plans.removeAsk : null}
+      // My day's Remove waits on an order, as its row's X does (FS-BQ6GA R54).
+      removeDisabled={planning || (on === 'myDay' && plans.ordering)}
+      onRemove={plans.removeAsked}
+      onKeep={plans.dropAsk}
     />
   );
 
@@ -389,8 +396,8 @@ export default function DayPlanSection({ planId }: { planId: string }) {
               }}
               // Only Build it myself gets here with no plan at all (S16).
               onBack={isPlanned || hasMyDay ? undefined : back}
-              removeFailed={plans.removeFailed}
-              focus={inFocus && focusOn(plans.myDayEntries)}
+              removeFailed={plans.removeFailed === 'myDay'}
+              focus={inFocus && focusOn(plans.myDayEntries, 'myDay')}
               order={
                 <OrderMyDay
                   entries={plans.myDayEntries}
@@ -424,7 +431,9 @@ export default function DayPlanSection({ planId }: { planId: string }) {
                     : 'Start a milestone in your plan and the day plan will help you push it forward.'}
                 </p>
               ) : inFocus ? (
-                <div className={QUIET_CARD}>{focusOn(drawn)}</div>
+                <div className={QUIET_CARD}>
+                  {focusOn(drawn, 'fireIntelligence')}
+                </div>
               ) : (
                 <>
                 <DayProgress entries={drawn} />
@@ -449,6 +458,11 @@ export default function DayPlanSection({ planId }: { planId: string }) {
                   ))}
                 </div>
                 </>
+              )}
+              {plans.removeFailed === 'fireIntelligence' && (
+                <p aria-live="polite" className="text-sm text-foreground/50">
+                  {REMOVE_DRAWN_FAILED}
+                </p>
               )}
               <PlanBar
                 label={isBasic ? 'Plan my day' : 'Plan again'}

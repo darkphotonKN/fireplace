@@ -1,7 +1,7 @@
 'use client';
 
 import { X } from 'lucide-react';
-import type { ResolvedEntry } from '@/lib/dayPlan';
+import type { DayPlanView, ResolvedEntry } from '@/lib/dayPlan';
 import { cn } from '@/lib/utils';
 import { Checkbox } from '@/components/ui/checkbox';
 
@@ -14,6 +14,18 @@ import { Checkbox } from '@/components/ui/checkbox';
 
 /** The open "Also mark '<item>' done?": at most one, on the entry just ticked. */
 export type DoneAsk = { entryId: string; itemId: string; text: string };
+
+/**
+ * The open "'<text>' is done for good. Remove it from today's plan too?"
+ * (FS-9UZD3 R5): on the entry Done for good was pressed on, in the plan it
+ * was pressed in. It shares the one ask with `DoneAsk`, so there is one at most.
+ */
+export type RemoveAsk = {
+  kind: 'remove';
+  entryId: string;
+  text: string;
+  plan: DayPlanView;
+};
 
 /** A group's card: FireIntelligence's groups and My day's one card. */
 export const GROUP_CARD = cn(

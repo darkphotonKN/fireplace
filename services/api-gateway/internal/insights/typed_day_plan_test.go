@@ -52,6 +52,8 @@ type fakeDayPlans struct {
 	skipped  bool
 	style    string
 	gotStyle string
+
+	removed bool
 }
 
 func (f *fakeDayPlans) SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error {
@@ -360,6 +362,7 @@ func TestDayPlanEntryOperations_ShapeFailuresAre422AtTheBoundary(t *testing.T) {
 		},
 		"untick malformed entry id": func(api humatest.TestAPI) *httptest.ResponseRecorder { return api.Delete(tickPath("nope")) },
 		"skip malformed entry id":   func(api humatest.TestAPI) *httptest.ResponseRecorder { return api.Put(skipPath("nope")) },
+		"remove malformed entry id": func(api humatest.TestAPI) *httptest.ResponseRecorder { return api.Delete(entryPath("nope")) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := &fakeDayPlans{}
@@ -398,6 +401,10 @@ func TestDayPlanEntryOperations_DomainFailuresCarryTheirCode(t *testing.T) {
 		// FS-BQ6GA R18, R34: skip answers as tick and untick do.
 		"skipDayPlanEntry": func(api humatest.TestAPI) *httptest.ResponseRecorder {
 			return api.Put(skipPath(uuid.NewString()))
+		},
+		// FS-9UZD3 R13: remove answers as skip does.
+		"removeDayPlanEntry": func(api humatest.TestAPI) *httptest.ResponseRecorder {
+			return api.Delete(entryPath(uuid.NewString()))
 		},
 	}
 	for _, tt := range tests {
@@ -1123,5 +1130,55 @@ func TestPlanMyDay_TheGiveBackIsBounded(t *testing.T) {
 	}
 	if left := a.giveBackDeadline.Sub(start); left > 5*time.Second {
 		t.Fatalf("give-back deadline is %v away, want a short bound", left)
+	}
+}
+
+func (f *fakeDayPlans) RemoveDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error {
+	f.calls++
+	f.removed = true
+	f.gotEntry, f.gotUser = entryID, userID
+	return f.err
+}
+
+func entryPath(entryID string) string { return dayPlanPath + "/entries/" + entryID }
+
+// FS-9UZD3 R13, R14: remove is entry-scoped like skip, with no plan access
+// check at the gateway; insights-service answers 404 for an entry that is not
+// in the caller's current generated plan, and the date rule for a stale one.
+func TestRemoveDayPlanEntry_ForwardsIdentityAndAnswers204(t *testing.T) {
+	caller, entryID := uuid.New(), uuid.New()
+	d := &fakeDayPlans{}
+
+	resp := newDayPlanAPIWith(t, d, nil, caller).Delete(entryPath(entryID.String()))
+
+	if resp.Code != http.StatusNoContent || resp.Body.Len() != 0 {
+		t.Fatalf("status = %d body %q, want 204 with no body", resp.Code, resp.Body.String())
+	}
+	if !d.removed || d.gotEntry != entryID || d.gotUser != caller {
+		t.Fatalf("service removed %v entry %s user %s", d.removed, d.gotEntry, d.gotUser)
+	}
+}
+
+func TestRemoveDayPlanEntry_DomainFailuresCarryTheirCode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err        error
+		wantStatus int
+		wantCode   errcode.Code
+	}{
+		"not the caller's":  {status.Error(codes.NotFound, "no entry"), http.StatusNotFound, errcode.NotFound},
+		"date out of range": {commongrpc.WithCode(codes.InvalidArgument, errcode.BriefDateOutOfRange, "too far"), http.StatusBadRequest, errcode.BriefDateOutOfRange},
+		"insights down":     {status.Error(codes.Unavailable, "down"), http.StatusServiceUnavailable, errcode.ServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := newDayPlanAPIWith(t, &fakeDayPlans{err: tc.err}, nil, uuid.New()).Delete(entryPath(uuid.NewString()))
+
+			var p struct {
+				Code errcode.Code `json:"code"`
+			}
+			json.Unmarshal(resp.Body.Bytes(), &p)
+			if resp.Code != tc.wantStatus || p.Code != tc.wantCode {
+				t.Fatalf("status %d code %q, want %d %q: %s", resp.Code, p.Code, tc.wantStatus, tc.wantCode, resp.Body.String())
+			}
+		})
 	}
 }

@@ -4,12 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DayPlanSettings } from '@/api/insights';
 import {
   nextBoundary,
-  parseCachedReset,
   planDate,
   resetOf,
   sameReset,
   type ResetDay,
 } from '@/lib/dayPlan';
+import { cacheReset, readCachedReset } from '@/lib/dailyResetCache';
 
 /**
  * A plan's daily reset as the Day plan card holds it (FS-KK5FT R33–R36): the
@@ -27,27 +27,6 @@ import {
  * after it fires and whenever the setting changes; `onBoundary` decides what
  * a boundary does (S13).
  */
-
-/** Where a plan's daily reset is cached (R34). */
-const resetKey = (planId: string) => `dayPlanReset:${planId}`;
-
-/** The plan's cached daily reset; the default if absent, bad or blocked. */
-function readCachedReset(planId: string): ResetDay {
-  try {
-    return parseCachedReset(window.localStorage.getItem(resetKey(planId)));
-  } catch {
-    return parseCachedReset(null);
-  }
-}
-
-/** Caches a plan's daily reset; storage blocked, it is just not kept. */
-function cacheReset(planId: string, { enabled, hour }: ResetDay) {
-  try {
-    window.localStorage.setItem(resetKey(planId), JSON.stringify({ enabled, hour }));
-  } catch {
-    // As above.
-  }
-}
 
 export function useDailyReset(
   planId: string,

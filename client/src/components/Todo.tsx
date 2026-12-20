@@ -104,6 +104,7 @@ import ItemActions from '@/components/ItemActions';
 import { ItemSearchBox } from '@/components/ItemSearchBox';
 import ItemDateChip from '@/components/ItemDateChip';
 import DeleteConfirm from '@/components/DeleteConfirm';
+import { findDayEntries, removeDayEntries, type DayEntryRef } from '@/lib/dayPlanLinks';
 import { loadCollapsedIds, saveCollapsedIds } from '@/lib/collapsedGroups';
 import { loadMarginHidden, saveMarginHidden } from '@/lib/marginVisibility';
 import { format } from 'date-fns';
@@ -388,6 +389,13 @@ export default function Todo({
   // Delete confirmation state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [todoToDelete, setTodoToDelete] = useState<ChecklistItem | null>(null);
+  // An archive or a delete of an item on today's plan, waiting on its
+  // dialog (FS-9UZD3 R8), with the entries it will take off.
+  const [dayPlanAsk, setDayPlanAsk] = useState<{
+    action: 'archive' | 'delete';
+    item: ChecklistItem;
+    found: DayEntryRef[];
+  } | null>(null);
 
   // Fetch todos on component mount and when planId or taskType changes.
   //
@@ -443,6 +451,18 @@ export default function Todo({
   // "Also mark done" or Add, FS-02JBZ R77): re-read quietly, no loading
   // state, so the progress strip moves. A failed re-read keeps what is shown.
   const announcingRef = useRef(false);
+  // Tells the page this plan's items changed, once a write from this list has
+  // landed (FS-02JBZ R77, FS-9UZD3 R1): the Day plan card re-reads, so a rename,
+  // a done, an archive or a delete shows there without a refocus. The dispatch
+  // is synchronous: the flag keeps this list from re-reading its own write.
+  const announceItems = () => {
+    announcingRef.current = true;
+    try {
+      announcePlanItemsChanged(planId);
+    } finally {
+      announcingRef.current = false;
+    }
+  };
   useEffect(() => {
     if (taskType === 'archived') return;
     let cancelled = false;
@@ -528,6 +548,7 @@ export default function Todo({
         planId,
         'longterm'
       );
+      announceItems();
     } catch (error) {
       console.error('Error toggling todo:', error);
       // Revert if exception
@@ -667,7 +688,7 @@ export default function Todo({
         planId,
         'longterm'
       );
-
+      announceItems();
     } catch (error) {
       console.error('Error updating todo description:', error);
       // Revert if exception
@@ -717,17 +738,8 @@ export default function Todo({
     setPendingJumpId(created.id);
     markArriving(created.id);
     // The Day plan card shows "nothing to plan from" until a plan has a task
-    // (FS-QVWTD §Change: Nothing to plan from), so tell it one landed. The
-    // dispatch is synchronous: the flag keeps this list from re-reading
-    // its own add.
-    if (type === 'task') {
-      announcingRef.current = true;
-      try {
-        announcePlanItemsChanged(planId);
-      } finally {
-        announcingRef.current = false;
-      }
-    }
+    // (FS-QVWTD §Change: Nothing to plan from), so tell it one landed.
+    if (type === 'task') announceItems();
     return created;
   };
 
@@ -798,7 +810,19 @@ export default function Todo({
   // no `response.ok` to check here.
   const deleteTodo = async (todoId: string) => {
     if (!planId) return;
+    const target = todos?.find((todo) => todo.id === todoId);
+    if (!target) return;
 
+    // Today's plans first (FS-9UZD3 R7): only an item on them gets a dialog.
+    const found = await findDayEntries(planId, todoId, [...todos, ...archivedTodos]);
+    if (found.length > 0) {
+      setDayPlanAsk({ action: 'delete', item: target, found });
+      return;
+    }
+    await runDelete(todoId, []);
+  };
+
+  const runDelete = async (todoId: string, found: DayEntryRef[]) => {
     setIsUpdating(true);
     try {
       await deleteChecklistItem(todoId, planId);
@@ -808,34 +832,57 @@ export default function Todo({
     } catch (error) {
       console.error('Error deleting task:', error);
       setError('Failed to delete task');
+      return;
     } finally {
       setIsUpdating(false);
     }
+    await removeDayEntries(found);
+    announceItems();
   };
 
   // Archive a todo
   const archiveTodo = async (id: string) => {
-    // Find the original todo before archiving it
     const todoToArchive = todos?.find((todo) => todo.id === id);
     if (!todoToArchive) return;
 
+    // As for a delete (FS-9UZD3 R7): look first, ask only when it's on today's plan.
+    const found = await findDayEntries(planId, id, [...todos, ...archivedTodos]);
+    if (found.length > 0) {
+      setDayPlanAsk({ action: 'archive', item: todoToArchive, found });
+      return;
+    }
+    await runArchive(todoToArchive, []);
+  };
+
+  // Functional updaters throughout: the look-up above means `todos` may be
+  // older than the list by the time this runs.
+  const runArchive = async (todoToArchive: ChecklistItem, found: DayEntryRef[]) => {
+    const id = todoToArchive.id;
     // Optimistic archive
-    setTodos(todos?.filter((todo) => todo.id !== id));
-    setArchivedTodos([...archivedTodos, todoToArchive]);
+    setTodos((prev) => prev?.filter((todo) => todo.id !== id));
+    setArchivedTodos((prev) => [...prev, todoToArchive]);
 
     try {
-      const response = await archiveChecklistItem(
-        id,
-        planId,
-        'longterm'
-      );
+      await archiveChecklistItem(id, planId, 'longterm');
     } catch (error) {
       console.error('Error archiving todo:', error);
       // Restore if exception
       setTodos((prevTodos) => [...prevTodos, todoToArchive]);
-      setArchivedTodos(archivedTodos?.filter((todo) => todo.id !== id));
+      setArchivedTodos((prev) => prev?.filter((todo) => todo.id !== id));
       setError('Failed to archive task. Please try again.');
+      return;
     }
+    await removeDayEntries(found);
+    announceItems();
+  };
+
+  // The R8 dialog's answer: Cancel changes nothing; confirm runs the action
+  // and then takes the found entries off today's plans (R9).
+  const confirmDayPlanAsk = () => {
+    if (!dayPlanAsk) return;
+    const { action, item, found } = dayPlanAsk;
+    setDayPlanAsk(null);
+    void (action === 'archive' ? runArchive(item, found) : runDelete(item.id, found));
   };
 
   // Flip type between 'task' and 'note'. A drawing has no flip (FS-KP5R3 D12).
@@ -1732,6 +1779,27 @@ export default function Todo({
     }
   };
 
+  // The rename field: Enter saves and Escape cancels, as Save and Cancel do
+  // (FS-9UZD3 R3); Tab still nests the row. Neither reaches the row's own
+  // handler, and Enter mid-composition (an IME) is the IME's.
+  const handleEditKeyDown = (e: React.KeyboardEvent, id: string) => {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      void updateTodoDescription(id);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelEditing();
+      return;
+    }
+    // The row's own handler would nest it a second time.
+    if (e.key === 'Tab') e.stopPropagation();
+    handleRowKeyDown(e, id);
+  };
+
   // Load archived todos
   const loadArchivedTodos = async () => {
     try {
@@ -1768,6 +1836,13 @@ export default function Todo({
       setArchivedTodos((prevTodos) =>
         prevTodos.filter((todo) => todo.id !== todoToDelete.id)
       );
+      // Its own confirm already asked; any entry it still has on today's
+      // plans goes quietly (FS-9UZD3 R9), and a failed look-up leaves them
+      // hidden by existence.
+      await removeDayEntries(
+        await findDayEntries(planId, todoToDelete.id, [...todos, ...archivedTodos])
+      );
+      announceItems();
     } catch (error) {
       console.error('Error deleting task:', error);
       setError('Failed to delete task');
@@ -2062,6 +2137,27 @@ export default function Todo({
         />
       )}
 
+      {/* An archive or a delete of an item on today's plan (FS-9UZD3 R8) */}
+      {dayPlanAsk && (
+        <DeleteConfirm
+          description={itemName(dayPlanAsk.item)}
+          {...(dayPlanAsk.action === 'archive'
+            ? {
+                title: `Archive '${itemName(dayPlanAsk.item)}'?`,
+                body: "It's on today's plan, so archiving it also takes it off there.",
+                confirmLabel: 'Archive',
+                tone: 'calm' as const,
+              }
+            : {
+                title: `Delete '${itemName(dayPlanAsk.item)}'?`,
+                body: "This can't be undone, and it also comes off today's plan.",
+                confirmLabel: 'Delete',
+              })}
+          onCancel={() => setDayPlanAsk(null)}
+          onConfirm={confirmDayPlanAsk}
+        />
+      )}
+
       {/* Main Tasks View */}
       {!showArchived && (
         <div className="space-y-4">
@@ -2327,7 +2423,7 @@ export default function Todo({
                           type="text"
                           value={editText}
                           onChange={(e) => setEditText(e.target.value)}
-                          onKeyDown={(e) => handleRowKeyDown(e, todo.id)}
+                          onKeyDown={(e) => handleEditKeyDown(e, todo.id)}
                           className="flex-1 px-0 py-0 text-base bg-transparent border-b border-gray-300 dark:border-gray-600 focus:border-orange-500 dark:focus:border-orange-500 focus:outline-none"
                           style={{
                             color: todo.done ? 'rgb(247, 111, 83)' : '',
@@ -2401,6 +2497,8 @@ export default function Todo({
                               type="checkbox"
                               checked={todo.done}
                               onChange={() => toggleTodo(todo.id)}
+                              // The row's click toggles too; one click, one toggle.
+                              onClick={(e) => e.stopPropagation()}
                               className="w-4 h-4 rounded border-gray-300 dark:border-gray-600"
                               style={{
                                 color: 'rgb(247, 111, 83)',
