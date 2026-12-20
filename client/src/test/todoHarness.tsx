@@ -35,6 +35,11 @@ export const api = {
   scheduleChecklistItem: apiFn({}),
   duplicateChecklistItem: apiFn([]),
   getChecklistSuggestion: apiFn(''),
+  // Today's two day plans, read before an archive or a delete (FS-9UZD3 R7): neither holds anything.
+  getDayPlan: apiFn({ groups: [] }),
+  getCustomDayPlan: apiFn({ entries: [] }),
+  removeDayPlanEntry: apiFn(),
+  removeCustomDayPlanEntry: apiFn(),
   getPlan: apiFn({ id: 'plan-1', dailyReset: false }),
   listPlanMembers: apiFn([]),
   addPlanMember: apiFn(),
@@ -85,6 +90,10 @@ vi.mock('@/api/checklists', async (importOriginal) => ({
 
 vi.mock('@/api/insights', () => ({
   getChecklistSuggestion: (...a: unknown[]) => api.getChecklistSuggestion(...a),
+  getDayPlan: (...a: unknown[]) => api.getDayPlan(...a),
+  getCustomDayPlan: (...a: unknown[]) => api.getCustomDayPlan(...a),
+  removeDayPlanEntry: (...a: unknown[]) => api.removeDayPlanEntry(...a),
+  removeCustomDayPlanEntry: (...a: unknown[]) => api.removeCustomDayPlanEntry(...a),
 }));
 
 vi.mock('@/api/plans', () => ({

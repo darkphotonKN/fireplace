@@ -17,6 +17,15 @@ vi.mock('@/api/checklists', () => ({
   duplicateChecklistItem: (...a: unknown[]) => duplicateChecklistItem(...a),
 }));
 
+// Today's two day plans, read before an archive or a delete (FS-9UZD3 R7).
+const insights = vi.hoisted(() => ({
+  getDayPlan: vi.fn(),
+  getCustomDayPlan: vi.fn(),
+  removeDayPlanEntry: vi.fn(),
+  removeCustomDayPlanEntry: vi.fn(),
+}));
+vi.mock('@/api/insights', () => insights);
+
 import MilestonePage from './MilestonePage';
 
 const {
@@ -45,6 +54,11 @@ beforeEach(() => {
   archiveChecklistItem.mockResolvedValue({});
   updateChecklistDates.mockResolvedValue({});
   duplicateChecklistItem.mockReset();
+  // Neither of today's plans holds anything, unless a test says so.
+  insights.getDayPlan.mockReset().mockResolvedValue({ groups: [] });
+  insights.getCustomDayPlan.mockReset().mockResolvedValue({ entries: [] });
+  insights.removeDayPlanEntry.mockReset().mockResolvedValue(undefined);
+  insights.removeCustomDayPlanEntry.mockReset().mockResolvedValue(undefined);
 });
 
 const serve = (items: ChecklistItem[]) => fetchChecklist.mockResolvedValue(items);
@@ -639,5 +653,92 @@ describe('MilestonePage why it matters (R22–R25, G10)', () => {
     expect(
       screen.getByText('Failed to update task. Please try again.')
     ).toBeInTheDocument();
+  });
+});
+
+describe("MilestonePage — archive and delete on today's plan (FS-9UZD3 R7–R11)", () => {
+  const entry = (id: string, fields: Record<string, unknown>) => ({
+    id,
+    kind: 'existing_item',
+    reason: '',
+    text: id,
+    ticked: false,
+    ...fields,
+  });
+  const dialog = (name: string) => screen.findByRole('dialog', { name });
+  const press = (dlg: HTMLElement, name: string) =>
+    act(async () => fireEvent.click(within(dlg).getByRole('button', { name })));
+
+  it("should look up today's plans and ask before archiving when a step is on them; Cancel changes nothing", async () => {
+    insights.getCustomDayPlan.mockResolvedValue({ entries: [entry('c1', { itemId: 's2', parentItemId: 'm1' })] });
+    await open();
+    await choose('Archive');
+
+    expect(insights.getDayPlan).toHaveBeenCalledWith('plan-1', expect.any(String));
+    const ask = await dialog("Archive 'Learn Go'?");
+    expect(within(ask).getByText("It's on today's plan, so archiving it also takes it off there.")).toBeInTheDocument();
+    expect(archiveChecklistItem).not.toHaveBeenCalled();
+
+    await press(ask, 'Cancel');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(archiveChecklistItem).not.toHaveBeenCalled();
+    expect(insights.removeCustomDayPlanEntry).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('should archive on confirm, take the entry off, announce, then leave', async () => {
+    const { onPlanItemsChanged } = await import('@/lib/planItemsChanged');
+    const heard = vi.fn();
+    const off = onPlanItemsChanged('plan-1', heard);
+    insights.getCustomDayPlan.mockResolvedValue({ entries: [entry('c1', { itemId: 's2', parentItemId: 'm1' })] });
+    await open();
+    await choose('Archive');
+    await press(await dialog("Archive 'Learn Go'?"), 'Archive');
+
+    expect(archiveChecklistItem).toHaveBeenCalledWith('m1', 'plan-1', 'longterm');
+    expect(insights.removeCustomDayPlanEntry).toHaveBeenCalledWith('c1');
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith('/plan/plan-1');
+    off();
+  });
+
+  it("should word the delete for today's plan, and remove a new step's entry under a step on confirm (D7)", async () => {
+    insights.getDayPlan.mockResolvedValue({
+      groups: [{ label: 'Today', entries: [entry('n1', { kind: 'new_step', parentItemId: 's2' })] }],
+    });
+    await open();
+    await choose('Delete');
+
+    const ask = await dialog("Delete 'Learn Go'?");
+    expect(within(ask).getByText("This can't be undone, and it also comes off today's plan.")).toBeInTheDocument();
+    await press(ask, 'Delete');
+
+    expect(deleteChecklistItem).toHaveBeenCalledWith('m1', 'plan-1');
+    expect(insights.removeDayPlanEntry).toHaveBeenCalledWith('n1');
+    expect(push).toHaveBeenCalledWith('/plan/plan-1');
+  });
+
+  it('should remove nothing when the archive fails', async () => {
+    quietErrors();
+    archiveChecklistItem.mockRejectedValue(new Error('nope'));
+    insights.getCustomDayPlan.mockResolvedValue({ entries: [entry('c1', { itemId: 'm1' })] });
+    await open();
+    await choose('Archive');
+    await press(await dialog("Archive 'Learn Go'?"), 'Archive');
+
+    expect(screen.getByText('Failed to archive task. Please try again.')).toBeInTheDocument();
+    expect(insights.removeCustomDayPlanEntry).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('should archive with no ask when the look-up fails (R11)', async () => {
+    quietErrors();
+    insights.getDayPlan.mockRejectedValue(new ApiError(undefined, 503));
+    insights.getCustomDayPlan.mockRejectedValue(new ApiError(undefined, 503));
+    await open();
+    await choose('Archive');
+
+    await vi.waitFor(() => expect(archiveChecklistItem).toHaveBeenCalledWith('m1', 'plan-1', 'longterm'));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
