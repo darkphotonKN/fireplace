@@ -1795,6 +1795,8 @@ export default function Todo({
       cancelEditing();
       return;
     }
+    // The row's own handler would nest it a second time.
+    if (e.key === 'Tab') e.stopPropagation();
     handleRowKeyDown(e, id);
   };
 
@@ -2495,6 +2497,8 @@ export default function Todo({
                               type="checkbox"
                               checked={todo.done}
                               onChange={() => toggleTodo(todo.id)}
+                              // The row's click toggles too; one click, one toggle.
+                              onClick={(e) => e.stopPropagation()}
                               className="w-4 h-4 rounded border-gray-300 dark:border-gray-600"
                               style={{
                                 color: 'rgb(247, 111, 83)',

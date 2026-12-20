@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { api, chooseAction, item, renderTodo } from '@/test/todoHarness';
+import { api, chooseAction, item, renderTodo, rowOf } from '@/test/todoHarness';
 import { onPlanItemsChanged } from '@/lib/planItemsChanged';
 
 /**
@@ -182,5 +182,30 @@ describe('Todo — the rename field keys (FS-9UZD3 R3)', () => {
     await waitFor(() =>
       expect(updateChecklistItem).toHaveBeenCalledWith('P1', { parentId: 'P0' }, 'plan-1', 'longterm')
     );
+  });
+
+  // Regression: the field's Tab also bubbled to the row's own Tab handler,
+  // so one press nested the row twice.
+  it('should nest the row once for one Tab', async () => {
+    await renderList();
+    chooseAction('item P1', 'Rename');
+    fireEvent.keyDown(screen.getByDisplayValue('item P1'), { key: 'Tab' });
+
+    await waitFor(() => expect(updateChecklistItem).toHaveBeenCalled());
+    const nests = updateChecklistItem.mock.calls.filter((c) => 'parentId' in (c[1] as object));
+    expect(nests).toHaveLength(1);
+  });
+});
+
+// Regression: the checkbox's change and its click bubbling to the row both
+// toggled, so one click marked the item done and straight back.
+describe('Todo — the list checkbox', () => {
+  it('should toggle once for one click', async () => {
+    await renderList();
+    fireEvent.click(within(rowOf('P0')).getByRole('checkbox'));
+
+    await waitFor(() => expect(heard).toHaveBeenCalled());
+    expect(updateChecklistItem).toHaveBeenCalledTimes(1);
+    expect(updateChecklistItem).toHaveBeenCalledWith('P0', { done: true }, 'plan-1', 'longterm');
   });
 });
