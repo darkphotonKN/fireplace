@@ -696,3 +696,10 @@ defaults in R23 and R25: a user who never saved a style is served `up_next` (ins
 `DefaultFocusStyle`, and the gateway's guard for a missing style). R70's fallback for a style the
 client doesn't know also renders Up next. Nothing is migrated: no row was ever written for the
 default, so everyone who never picked a style moves to Up next, and saved choices are kept.
+
+## Change: Day entries follow their to-do → FS-9UZD3
+Status: work-order
+Date: 2026-12-20
+
+Done for good, once it lands, asks inline whether to take the entry off today's plan too (R48
+gains the ask; the press itself is unchanged). Carried by FS-9UZD3.

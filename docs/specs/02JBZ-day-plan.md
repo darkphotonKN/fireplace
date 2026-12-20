@@ -1126,3 +1126,12 @@ Date: 2026-12-10
 The draw prompt asks for entries in flow order (prerequisites first) and a reason that says why each
 entry sits where it does, so Focus mode can use the drawn plan's order and reasons as they are.
 Carried by FS-BQ6GA (§Amendments to FS-02JBZ there).
+
+## Change: Day entries follow their to-do → FS-9UZD3
+Status: work-order
+Date: 2026-12-20
+
+FireIntelligence's entries can be removed for good (`removeDayPlanEntry`), from Done for good's
+ask and from an archive or delete of their to-do; dismiss (R74) is unchanged. R77's nudge now
+fires on every item write in the plan's list, and the card re-reads both day plans on it.
+Carried by FS-9UZD3.
