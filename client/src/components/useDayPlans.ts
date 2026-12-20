@@ -700,10 +700,12 @@ export function useDayPlans(
     [items]
   );
 
-  // The middle card added a task: read the items again, quietly, so "nothing
-  // to plan from" gives way at once. Under the same guards as any read: a
-  // newer read or a new day drops it. The section's own announcements are
-  // skipped (the dispatch is synchronous); it already holds what it wrote.
+  // The middle card wrote an item (a task added, a rename, a done, an archive
+  // or a delete: FS-02JBZ R77, FS-9UZD3 R1-R2): re-read both day plans and the
+  // items, quietly, so "nothing to plan from" gives way and a renamed or
+  // removed to-do shows at once. `refresh` carries the guards of any quiet
+  // read: a newer read or a new day drops it. The section's own announcements
+  // are skipped (the dispatch is synchronous); it already holds what it wrote.
   const announcingRef = useRef(false);
   const announce = () => {
     announcingRef.current = true;
@@ -713,19 +715,13 @@ export function useDayPlans(
       announcingRef.current = false;
     }
   };
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
   useEffect(
     () =>
       onPlanItemsChanged(planId, () => {
         if (announcingRef.current) return;
-        const read = readRef.current;
-        const day = dayRef.current;
-        fetchChecklist(planId, 'longterm')
-          .then((nextItems) => {
-            if (read === readRef.current && day === dayRef.current) {
-              setItems(nextItems);
-            }
-          })
-          .catch((err) => console.error('Failed to re-read the items:', err));
+        void refreshRef.current();
       }),
     [planId]
   );
@@ -737,9 +733,9 @@ export function useDayPlans(
       ),
     [customPlan]
   );
-  // My day's entries: snapshots with their own state. An archived or deleted
-  // to-do's entry is hidden; the to-do's done and later edits never show
-  // (FS-QVWTD §Change: My day keeps its own state).
+  // My day's entries: their own state, the to-do's current title. An archived
+  // or deleted to-do's entry is hidden; the to-do's done never shows
+  // (FS-QVWTD §Change: My day keeps its own state, FS-9UZD3 R4).
   const myDayEntries = useMemo(
     () => resolveMyDay(customPlan?.entries ?? [], items),
     [customPlan, items]

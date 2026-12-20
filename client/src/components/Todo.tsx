@@ -443,6 +443,18 @@ export default function Todo({
   // "Also mark done" or Add, FS-02JBZ R77): re-read quietly, no loading
   // state, so the progress strip moves. A failed re-read keeps what is shown.
   const announcingRef = useRef(false);
+  // Tells the page this plan's items changed, once a write from this list has
+  // landed (FS-02JBZ R77, FS-9UZD3 R1): the Day plan card re-reads, so a rename,
+  // a done, an archive or a delete shows there without a refocus. The dispatch
+  // is synchronous: the flag keeps this list from re-reading its own write.
+  const announceItems = () => {
+    announcingRef.current = true;
+    try {
+      announcePlanItemsChanged(planId);
+    } finally {
+      announcingRef.current = false;
+    }
+  };
   useEffect(() => {
     if (taskType === 'archived') return;
     let cancelled = false;
@@ -528,6 +540,7 @@ export default function Todo({
         planId,
         'longterm'
       );
+      announceItems();
     } catch (error) {
       console.error('Error toggling todo:', error);
       // Revert if exception
@@ -667,7 +680,7 @@ export default function Todo({
         planId,
         'longterm'
       );
-
+      announceItems();
     } catch (error) {
       console.error('Error updating todo description:', error);
       // Revert if exception
@@ -717,17 +730,8 @@ export default function Todo({
     setPendingJumpId(created.id);
     markArriving(created.id);
     // The Day plan card shows "nothing to plan from" until a plan has a task
-    // (FS-QVWTD §Change: Nothing to plan from), so tell it one landed. The
-    // dispatch is synchronous: the flag keeps this list from re-reading
-    // its own add.
-    if (type === 'task') {
-      announcingRef.current = true;
-      try {
-        announcePlanItemsChanged(planId);
-      } finally {
-        announcingRef.current = false;
-      }
-    }
+    // (FS-QVWTD §Change: Nothing to plan from), so tell it one landed.
+    if (type === 'task') announceItems();
     return created;
   };
 
@@ -805,6 +809,7 @@ export default function Todo({
 
       // Remove the deleted todo from the state
       setTodos((prevTodos) => prevTodos?.filter((todo) => todo.id !== todoId));
+      announceItems();
     } catch (error) {
       console.error('Error deleting task:', error);
       setError('Failed to delete task');
@@ -829,6 +834,7 @@ export default function Todo({
         planId,
         'longterm'
       );
+      announceItems();
     } catch (error) {
       console.error('Error archiving todo:', error);
       // Restore if exception
@@ -1732,6 +1738,25 @@ export default function Todo({
     }
   };
 
+  // The rename field: Enter saves and Escape cancels, as Save and Cancel do
+  // (FS-9UZD3 R3); Tab still nests the row. Neither reaches the row's own
+  // handler, and Enter mid-composition (an IME) is the IME's.
+  const handleEditKeyDown = (e: React.KeyboardEvent, id: string) => {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      void updateTodoDescription(id);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelEditing();
+      return;
+    }
+    handleRowKeyDown(e, id);
+  };
+
   // Load archived todos
   const loadArchivedTodos = async () => {
     try {
@@ -1768,6 +1793,7 @@ export default function Todo({
       setArchivedTodos((prevTodos) =>
         prevTodos.filter((todo) => todo.id !== todoToDelete.id)
       );
+      announceItems();
     } catch (error) {
       console.error('Error deleting task:', error);
       setError('Failed to delete task');
@@ -2327,7 +2353,7 @@ export default function Todo({
                           type="text"
                           value={editText}
                           onChange={(e) => setEditText(e.target.value)}
-                          onKeyDown={(e) => handleRowKeyDown(e, todo.id)}
+                          onKeyDown={(e) => handleEditKeyDown(e, todo.id)}
                           className="flex-1 px-0 py-0 text-base bg-transparent border-b border-gray-300 dark:border-gray-600 focus:border-orange-500 dark:focus:border-orange-500 focus:outline-none"
                           style={{
                             color: todo.done ? 'rgb(247, 111, 83)' : '',

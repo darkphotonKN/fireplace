@@ -84,7 +84,7 @@ describe('hoursInWords (FS-02JBZ R115)', () => {
   });
 });
 
-describe('resolveMyDay (FS-QVWTD §Change: My day keeps its own state)', () => {
+describe('resolveMyDay (FS-QVWTD §Change: My day keeps its own state, FS-9UZD3 R4)', () => {
   const mine = (id: string, itemId: string, text: string, ticked = false): DayPlanEntrySource => ({
     id,
     kind: 'existing_item',
@@ -94,15 +94,18 @@ describe('resolveMyDay (FS-QVWTD §Change: My day keeps its own state)', () => {
     ticked,
   });
 
-  it("should keep each entry's own text and tick, never the to-do's done", () => {
+  // The text the entry was added with ('Fix login') gave way to the to-do's
+  // current title (R4 supersedes FS-QVWTD R42); the tick and the never-done
+  // stay the entry's own (FS-QVWTD R43).
+  it("should show the to-do's current title with the entry's own tick, never the to-do's done", () => {
     const got = resolveMyDay(
       [mine('c1', 'S2', 'Fix login'), mine('c2', 'S1', 'Write the notes', true)],
       ITEMS
     );
 
     expect(got.map((e) => [e.text, e.done, e.ticked, e.milestoneTitle])).toEqual([
-      ['Fix login', false, false, 'Ship the beta'],
-      ['Write the notes', false, true, 'Ship the beta'],
+      ['Fix the login bug', false, false, 'Ship the beta'],
+      ['Write the release notes', false, true, 'Ship the beta'],
     ]);
   });
 

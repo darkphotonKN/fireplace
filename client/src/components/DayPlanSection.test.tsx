@@ -1108,7 +1108,37 @@ describe('DayPlanSection', () => {
       expect(planMyDay).not.toHaveBeenCalled();
     });
 
-    describe('a snapshot with its own state (FS-QVWTD §Change: My day keeps its own state)', () => {
+    describe('its own state, the to-do\'s current title (FS-QVWTD §Change: My day keeps its own state, FS-9UZD3 R4)', () => {
+      it('should show the to-do\'s current title, not the text it was added with', async () => {
+        getDayPlan.mockResolvedValue(notPlanned());
+        getCustomDayPlan.mockResolvedValue(myDay([{ ...MINE, text: 'Write the notes' }]));
+        mount();
+        await screen.findByRole('list', { name: 'My day' });
+
+        expect(rowTexts()).toEqual(['Write the release notes']);
+        expect(
+          within(myDayList()).getByRole('checkbox', { name: 'Done for today: Write the release notes' })
+        ).toBeTruthy();
+        expect(screen.queryByText('Write the notes')).toBeNull();
+      });
+
+      it('should show a rename the middle card announces on the My day row', async () => {
+        getDayPlan.mockResolvedValue(notPlanned());
+        getCustomDayPlan.mockResolvedValue(myDay([MINE]));
+        mount();
+        await screen.findByRole('list', { name: 'My day' });
+
+        fetchChecklist.mockResolvedValue(
+          ITEMS.map((i) => (i.id === 'S1' ? { ...i, description: 'Write the launch notes' } : i))
+        );
+        await act(async () => {
+          announcePlanItemsChanged('plan-1');
+        });
+
+        await waitFor(() => expect(rowTexts()).toEqual(['Write the launch notes']));
+        expect(screen.queryByText('Write the release notes')).toBeNull();
+      });
+
       it("should tick a done to-do's row for today without offering to mark it done again", async () => {
         getDayPlan.mockResolvedValue(notPlanned());
         getCustomDayPlan.mockResolvedValue(myDay([MINE_DONE]));
@@ -1377,6 +1407,82 @@ describe('DayPlanSection', () => {
 
       expect(await cookUp()).toBeTruthy();
       expect(screen.queryByText(NOTHING)).toBeNull();
+    });
+  });
+
+  describe("the middle card's announce re-reads the day (FS-9UZD3 R2)", () => {
+    it('should re-read both day plans and the items, and show a changed plan', async () => {
+      await renderSection();
+      expect(screen.getByText('Book a demo slot')).toBeTruthy();
+      const before = [getDayPlan, getCustomDayPlan, fetchChecklist].map((f) => f.mock.calls.length);
+
+      getDayPlan.mockResolvedValue(planned([{ label: 'Release', entries: [STEP] }]));
+      await act(async () => {
+        announcePlanItemsChanged('plan-1');
+      });
+
+      await waitFor(() => expect(screen.queryByText('Book a demo slot')).toBeNull());
+      expect(screen.getByText('Write the release notes')).toBeTruthy();
+      expect([getDayPlan, getCustomDayPlan, fetchChecklist].map((f) => f.mock.calls.length)).toEqual(
+        before.map((n) => n + 1)
+      );
+      expect(getDayPlan).toHaveBeenLastCalledWith('plan-1', today());
+      expect(planMyDay).not.toHaveBeenCalled();
+    });
+
+    it("should not re-read on the card's own announce (Also mark done's Yes)", async () => {
+      updateChecklistItem.mockResolvedValue({ ...ITEMS[1], done: true });
+      await renderSection();
+      const before = [getDayPlan, getCustomDayPlan, fetchChecklist].map((f) => f.mock.calls.length);
+
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Done for today: Write the release notes' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Yes' }));
+      await waitFor(() => expect(updateChecklistItem).toHaveBeenCalled());
+      await settle();
+
+      expect([getDayPlan, getCustomDayPlan, fetchChecklist].map((f) => f.mock.calls.length)).toEqual(before);
+    });
+
+    it("should ignore another plan's announce", async () => {
+      await renderSection();
+      const before = getDayPlan.mock.calls.length;
+
+      await act(async () => {
+        announcePlanItemsChanged('plan-2');
+      });
+
+      expect(getDayPlan.mock.calls.length).toBe(before);
+    });
+
+    it('should drop the re-read when a newer read started meanwhile', async () => {
+      await renderSection();
+      const stale = deferred<unknown>();
+      getDayPlan.mockReturnValueOnce(stale.promise);
+      await act(async () => {
+        announcePlanItemsChanged('plan-1');
+      });
+
+      // A draw starts a newer read; what it brings is what shows.
+      planMyDay.mockResolvedValue(planned([{ label: 'Bugs', entries: [DONE] }]));
+      await userEvent.click(planAgain());
+      await waitFor(() => expect(screen.queryByText('Book a demo slot')).toBeNull());
+
+      await act(async () => stale.resolve(PLAN));
+      await settle();
+      expect(screen.queryByText('Book a demo slot')).toBeNull();
+    });
+
+    it('should keep what is shown when the re-read fails', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      await renderSection();
+      getDayPlan.mockRejectedValueOnce(unavailable());
+
+      await act(async () => {
+        announcePlanItemsChanged('plan-1');
+      });
+      await settle();
+
+      expect(screen.getByText('Book a demo slot')).toBeTruthy();
     });
   });
 
