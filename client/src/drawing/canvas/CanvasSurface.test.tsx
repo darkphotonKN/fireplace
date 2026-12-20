@@ -141,7 +141,7 @@ describe('CanvasSurface pointer input', () => {
     vi.unstubAllGlobals()
   })
 
-  function setup(tool: 'select' | 'rectangle') {
+  function setup(tool: 'select' | 'rectangle' | 'pen') {
     const dispatch = vi.fn()
     const { container } = render(
       <CanvasSurface paint={() => {}} tool={tool} dispatch={dispatch} newId={() => 'id-1'} />,
@@ -295,13 +295,13 @@ describe('CanvasSurface pointer input', () => {
     expect(dispatch).not.toHaveBeenCalled()
   })
 
-  it('should dispatch drawCancel on pointercancel', () => {
+  it('should dispatch drawLost on pointercancel', () => {
     const { canvas, dispatch } = setup('rectangle')
 
     fireEvent.pointerDown(canvas, { ...primary, clientX: 10, clientY: 20 })
     fireEvent.pointerCancel(canvas, primary)
 
-    expect(dispatch).toHaveBeenLastCalledWith({ type: 'drawCancel' })
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'drawLost', id: 'id-1' })
   })
 
   const ignoredPresses: { name: string; init: Record<string, unknown> }[] = [
@@ -410,7 +410,7 @@ describe('CanvasSurface pointer input', () => {
   describe('a lost release', () => {
     const mouse = { ...primary, pointerType: 'mouse' }
     const tools: { tool: 'select' | 'rectangle'; cancel: string }[] = [
-      { tool: 'rectangle', cancel: 'drawCancel' },
+      { tool: 'rectangle', cancel: 'drawLost' },
       { tool: 'select', cancel: 'moveCancel' },
     ]
 
@@ -425,7 +425,7 @@ describe('CanvasSurface pointer input', () => {
         fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
         fireEvent.pointerUp(canvas, { ...mouse, clientX: 30, clientY: 40 })
 
-        expect(dispatch.mock.calls.map((c) => c[0])).toEqual([{ type: tc.cancel }])
+        expect(dispatch.mock.calls.map((c) => c[0])).toEqual([tc.cancel === 'drawLost' ? { type: tc.cancel, id: 'id-1' } : { type: tc.cancel }])
       })
 
       it(`should treat a buttonless move of the owning mouse as ${tc.cancel}`, () => {
@@ -437,7 +437,7 @@ describe('CanvasSurface pointer input', () => {
         fireEvent.pointerMove(canvas, { ...mouse, buttons: 0, clientX: 35, clientY: 45 })
         fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
 
-        expect(dispatch.mock.calls.map((c) => c[0])).toEqual([{ type: tc.cancel }])
+        expect(dispatch.mock.calls.map((c) => c[0])).toEqual([tc.cancel === 'drawLost' ? { type: tc.cancel, id: 'id-1' } : { type: tc.cancel }])
       })
 
       it(`should ignore the lostpointercapture that follows a normal release under ${tc.tool}`, () => {
@@ -462,6 +462,42 @@ describe('CanvasSurface pointer input', () => {
         expect(dispatch).not.toHaveBeenCalled()
       })
     }
+
+    it('should end a draw whose release never arrived as a lost one when the next press starts a draw', () => {
+      const { canvas, dispatch } = setup('rectangle')
+      fireEvent.pointerDown(canvas, { ...mouse, buttons: 1, clientX: 15, clientY: 25 })
+
+      fireEvent.pointerDown(canvas, { ...mouse, buttons: 1, clientX: 60, clientY: 80 })
+      fireEvent.pointerDown(canvas, { ...mouse, pointerId: 2, isPrimary: false, buttons: 1, clientX: 90, clientY: 90 })
+
+      expect(dispatch.mock.calls.map((c) => c[0])).toEqual([
+        { type: 'drawStart', point: { x: 15, y: 25 }, shift: false },
+        { type: 'drawLost', id: 'id-1' },
+        { type: 'drawStart', point: { x: 60, y: 80 }, shift: false },
+      ])
+    })
+
+    // isPrimary is per kind of pointer: a palm's touch is a primary press while the pen still draws.
+    it('should keep a live Pen stroke drawing through a touch press and its moves, making no touch stroke', () => {
+      const { canvas, dispatch } = setup('pen')
+      const pencil = { ...primary, pointerType: 'pen' }
+      const palm = { pointerId: 2, button: 0, isPrimary: true, pointerType: 'touch' }
+      fireEvent.pointerDown(canvas, { ...pencil, buttons: 1, clientX: 10, clientY: 20 })
+
+      fireEvent.pointerDown(canvas, { ...palm, buttons: 1, clientX: 90, clientY: 90 })
+      fireEvent.pointerMove(canvas, { ...palm, buttons: 1, clientX: 95, clientY: 95 })
+      fireEvent.pointerMove(canvas, { ...pencil, buttons: 1, clientX: 30, clientY: 40 })
+      fireEvent.pointerCancel(canvas, palm)
+      fireEvent.pointerMove(canvas, { ...pencil, buttons: 1, clientX: 40, clientY: 50 })
+      fireEvent.pointerUp(canvas, { ...pencil, buttons: 0, clientX: 40, clientY: 50 })
+
+      expect(dispatch.mock.calls.map((c) => c[0])).toEqual([
+        { type: 'drawStart', point: { x: 10, y: 20 }, shift: false },
+        { type: 'drawMove', point: { x: 30, y: 40 }, shift: false },
+        { type: 'drawMove', point: { x: 40, y: 50 }, shift: false },
+        { type: 'drawEnd', point: { x: 40, y: 50 }, shift: false, id: 'id-1' },
+      ])
+    })
 
     it('should keep drafting on a move that still reports the button held', () => {
       const { canvas, dispatch } = setup('rectangle')
@@ -732,6 +768,18 @@ describe('CanvasSurface view', () => {
       expect(views.slice(1)).toEqual([{ x: -105, y: 50, zoom: 2 }])
       expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual(['drawStart', 'drawMove'])
       expect(canvas.style.cursor).toBe('crosshair')
+    })
+
+    it('should end a draw whose release was lost when its pointer presses the right button alone, and pan', () => {
+      const { canvas, dispatch, views } = setup('pen')
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 300, clientY: 200 })
+
+      // The left release never arrived; the same mouse now presses the right alone.
+      fireEvent.pointerDown(canvas, { ...right, buttons: 2, clientX: 300, clientY: 200 })
+      fireEvent.pointerMove(canvas, { ...right, buttons: 2, clientX: 320, clientY: 240 })
+
+      expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual(['drawStart', 'drawLost'])
+      expect(views.slice(1)).toEqual([{ x: -110, y: 30, zoom: 2 }])
     })
 
     it('should do nothing on a press without movement, and open no context menu, nor from the menu key', () => {

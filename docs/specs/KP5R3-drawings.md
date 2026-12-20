@@ -3122,7 +3122,7 @@ shape types (adds `pen`, R190). R137, R8, R49 and R83 apply to Pen strokes uncha
 
 ## Change: Margin drags that land, and a margin toggle
 Status: shipped
-Date: 2026-12-14
+Date: 2026-12-20
 
 The owner: "fix the fact that dragging a drawing in the margin to another card doesnt work so
 smoothly, it doesnt snap or show on the UX clearly which one its going to clip too, and there no
@@ -3319,7 +3319,7 @@ Drawings filter ignores the toggle. G27, G30 and R57 hold as written.
 
 ## Change: Create a drawing from a card
 Status: shipped
-Date: 2026-12-14
+Date: 2026-12-20
 
 The owner: "we wanna be able to click the '...' on the milestone cards and choose 'Create Drawing
 For...' or something along those lines, and its clipped automatically vs having to create one on
@@ -3561,3 +3561,97 @@ Tab in a text or a Label moved focus off the editor, which finished the edit.
   paints a tab as one space. The textarea's own undo takes it back. Tab with ⌘, Ctrl, Alt or
   Shift stays the browser's (Shift+Tab moves focus back, which finishes the edit, as before).
   Adds to R127–R129: Enter, modified Enter and Escape are unchanged.
+
+## Change: Pen keeps a stroke with no release
+Status: work-order
+Date: 2026-12-20
+
+Shipped, R187 ends with "A cancel or lost pointer capture discards the stroke, as any draft", and
+§Change: Pen's edge table has "Pointer lost or cancelled mid-stroke | The stroke is discarded". On
+fast freehand writing the browser sometimes never delivers a clean release: it cancels the pointer,
+drops the capture, reports the next move with no buttons down, or the next press arrives while the
+stroke is still open. Each of those threw the stroke away, and the owner reported it: "not every
+stroke is saved … make it tighter". Ink the user put down should not vanish. This section amends
+R187's last sentence and that edge row, for the Pen only; the rest of §Change: Pen (sampling, the
+point cap, simplifying, painting, storing, Pen stays Pen) is unchanged, and boxes, lines and Select
+moves keep today's discard-or-revert on a lost release. Client only: `editor/editorState.ts`
+(`drawCancel`), `canvas/CanvasSurface.tsx` (the gesture's end paths), `DrawingEditor.tsx` (passing
+the zoom), and their tests. No document or backend change. *Owner report* marks the owner's words;
+*gap default* a detail picked here, with its reason.
+
+### Requirements
+
+- **R207.** **A Pen stroke with no release is kept as drawn.** A Pen stroke whose gesture ends
+  without a clean release is finished as a release finishes it (R188), not discarded. The ends
+  with no release are: the browser cancels the pointer (`pointercancel`); the canvas loses pointer
+  capture before the release; a move from a hovering pointer (mouse or pen, not touch) reports no
+  buttons down; or a new **primary** press arrives while the stroke is still open. A press of a
+  second, non-primary pointer doesn't end the stroke. Replaces R187's "A cancel or lost pointer
+  capture discards the stroke, as any draft" for the Pen. *(owner report: "not every stroke is
+  saved … make it tighter")*
+- **R208.** **Where it ends.** The kept stroke ends at its **last kept point**: the position of a
+  buttonless move isn't added, since the button was already up when it was reported, and a new
+  press's position belongs to the next stroke. Its points are simplified at the zoom in force when
+  it ended (0.5 screen px, R188), rounded and merged as on release. A press with no movement that is
+  cancelled becomes a **dot**, as a click does (R188). *(gap defaults: a buttonless move may be far
+  from where the pen lifted, and the zoom at the end is the one the user drew at last)*
+- **R209.** **Same result as a release.** A stroke kept by R207 is one Pen stroke added on top in
+  the Current style: **one shape, one undo step, one change** for autosave. The Tool stays Pen with
+  nothing selected (R185), and on a new press the next stroke starts at that press as usual. *(gap
+  default: a stroke that ended without a release should be indistinguishable from one that had
+  one)*
+- **R210.** **Other gestures unchanged.** A box or line draft whose gesture ends without a release
+  is still discarded, and a Select move or scale still reverts (R193), exactly as before this
+  section. *(gap default: a box or line half-drawn is a preview of a guess, and a move that lost its
+  release has no committed position; freehand ink is the only draft whose shape is already what
+  the user meant)*
+
+**Trade-off recorded.** A stray palm or touch that the browser cancels mid-contact now leaves a
+mark on the canvas instead of nothing. The user removes it with one undo. Keeping every real stroke
+is worth an occasional stray mark; losing ink silently was the reported fault.
+
+### Acceptance Criteria
+
+- [ ] A Pen stroke whose `pointercancel` fires mid-stroke is kept: one `pen` shape with the points
+      drawn up to the cancel, Tool still Pen, nothing selected.
+- [ ] A Pen stroke whose pointer capture is lost before the release is kept as drawn.
+- [ ] A Pen stroke followed by a mouse move reporting `buttons === 0` is kept, ending at the last
+      point before that move; the buttonless move's position isn't in its points.
+- [ ] A primary press while a Pen stroke is still open keeps the open stroke and starts a new one
+      at the press; a press of a second, non-primary pointer leaves the open stroke drawing.
+- [ ] A Pen press with no movement that is cancelled stores a one-point dot.
+- [ ] A kept stroke is simplified at the zoom it ended at (a straight drag at 200% simplifies to
+      its two ends, coordinates at most one decimal).
+- [ ] Each kept stroke is one shape, one undo step and one autosave change; many quick strokes in a
+      row each leave one shape and one undo step.
+- [ ] A press, one move and a release in the same frame, a press and a far release with no move
+      between, and every coalesced position of one fast move are all kept; a stroke released
+      outside the canvas is kept by the captured release.
+- [ ] A Rectangle, Ellipse, Line or Arrow draft whose pointer is cancelled or loses capture adds
+      no shape; a Select move or corner scale cancelled mid-drag reverts.
+- [ ] Tests in `editor/editorState.test.ts`, `canvas/CanvasSurface.test.tsx`,
+      `DrawingEditor.test.tsx` and `useDrawingAutosave.test.ts` (a change made while a save is in
+      flight is still sent) cover the above; `npm test`, `npm run lint` and `npm run build` pass.
+
+### Edge States
+
+| Situation | Behaviour |
+|---|---|
+| Pointer lost or cancelled mid-stroke (Pen) | The stroke is kept as drawn, ending at its last kept point (R207, R208; was discarded under R187). |
+| Mouse or pen move with no buttons mid-stroke | Stroke kept; that move's position not added (R207, R208). |
+| Touch move | Touch only moves while in contact; the buttonless rule doesn't apply to it (R207). |
+| New primary press before the release arrived | Open stroke kept; the press starts the next stroke (R207). |
+| Second, non-primary pointer pressed mid-stroke | Ignored; the stroke goes on (R207). |
+| Press with no movement, then cancelled | A one-point dot (R208, R188). |
+| Zoom changed mid-stroke, then lost | Simplified at the zoom it ended at (R208). |
+| Stroke at the 5,000-point cap, then lost | Kept with its capped points (R187, R207). |
+| Palm or stray touch the browser cancels | Leaves a mark; one undo removes it (trade-off). |
+| Undo right after a kept stroke | The stroke goes; Tool stays Pen (R209, R185). |
+| Box or line draft lost or cancelled | Discarded, as before (R210). |
+| Select move or scale lost or cancelled | Reverts, as before (R210, R193). |
+
+### Out of Scope
+
+- Keeping a box or line draft that lost its release, or committing a Select move that did.
+- Palm rejection, or telling a stray touch from a real stroke.
+- Any change to sampling, the point cap, simplifying, painting or storing a stroke.
