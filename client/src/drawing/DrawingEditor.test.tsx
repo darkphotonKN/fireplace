@@ -451,6 +451,130 @@ describe('DrawingEditor', () => {
     expect(groups()).toContain('Arrowheads')
   })
 
+  describe('a fast Pen stroke is never dropped', () => {
+    const ink = { stroke: DEFAULT_CURRENT_STYLE.stroke, strokeWidth: DEFAULT_CURRENT_STYLE.strokeWidth }
+
+    /** The editor on Pen, at 100% with (0, 0) top-left. */
+    function onPen() {
+      const editor = renderEditor()
+      act(() => editor.canvas.focus())
+      fireEvent.keyDown(editor.canvas, { key: '7' })
+      return editor
+    }
+
+    const strokes = (drawing: Drawing | undefined) => (drawing ?? []).filter((shape) => shape.type === 'pen').map((shape) => (shape as PenShape).points)
+
+    /** A move whose browser coalesced these screen positions into it, as a fast move does. */
+    const coalescedMove = (canvas: HTMLCanvasElement, positions: [number, number][], init: Record<string, unknown> = primary) => {
+      const [clientX, clientY] = positions[positions.length - 1]
+      const event = new PointerEvent('pointermove', { ...init, buttons: 1, clientX, clientY, bubbles: true })
+      Object.defineProperty(event, 'getCoalescedEvents', { value: () => positions.map(([x, y]) => ({ clientX: x, clientY: y })) })
+      fireEvent(canvas, event)
+    }
+
+    it('should keep a press, one move and a release in the same frame', () => {
+      const { canvas, last } = onPen()
+      drag(canvas, [100, 100], [180, 140])
+      expect(strokes(last())).toEqual([[100, 100, 180, 140]])
+    })
+
+    it('should keep a press and a release far from it with no move between (the release came before the frame)', () => {
+      const { canvas, last } = onPen()
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 100, clientY: 100 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 250, clientY: 120 })
+      expect(strokes(last())).toEqual([[100, 100, 250, 120]])
+    })
+
+    it('should keep every coalesced position of one fast move', () => {
+      const { canvas, last } = onPen()
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 100, clientY: 100 })
+      coalescedMove(canvas, [[120, 140], [160, 100], [200, 140]])
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 200, clientY: 140 })
+      expect(strokes(last())).toEqual([[100, 100, 120, 140, 160, 100, 200, 140]])
+    })
+
+    it('should keep a stroke released outside the canvas (the capture delivers the release)', () => {
+      const { canvas, last } = onPen()
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 700, clientY: 300 })
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 780, clientY: 340 })
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 900, clientY: 300 })
+      expect(strokes(last())).toEqual([[700, 300, 780, 340, 900, 300]])
+    })
+
+    it.each(['mouse', 'pen'])(
+      'should keep, as drawn, a stroke whose release a %s reports only as a buttonless move',
+      (pointerType) => {
+        const { canvas, onChange, last } = onPen()
+        const pointer = { ...primary, pointerType }
+        fireEvent.pointerDown(canvas, { ...pointer, buttons: 1, clientX: 100, clientY: 100 })
+        fireEvent.pointerMove(canvas, { ...pointer, buttons: 1, clientX: 200, clientY: 150 })
+        fireEvent.pointerMove(canvas, { ...pointer, buttons: 0, clientX: 260, clientY: 170 })
+        fireEvent.pointerUp(canvas, { ...pointer, clientX: 260, clientY: 170 })
+        fireEvent.lostPointerCapture(canvas, pointer)
+
+        expect(onChange).toHaveBeenCalledTimes(1)
+        expect(last()).toEqual([{ id: expect.any(String), type: 'pen', points: [100, 100, 200, 150], ...ink }])
+      },
+    )
+
+    it('should keep, as drawn, a stroke whose capture is lost before its release', () => {
+      const { canvas, onChange, last } = onPen()
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 100, clientY: 100 })
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 200, clientY: 150 })
+      fireEvent.lostPointerCapture(canvas, primary)
+      fireEvent.pointerUp(canvas, { ...primary, clientX: 260, clientY: 170 })
+
+      expect(onChange).toHaveBeenCalledTimes(1)
+      expect(strokes(last())).toEqual([[100, 100, 200, 150]])
+    })
+
+    it('should keep, as drawn, a stroke the browser cancels', () => {
+      const { canvas, onChange, last } = onPen()
+      const touch = { ...primary, pointerType: 'touch' }
+      fireEvent.pointerDown(canvas, { ...touch, buttons: 1, clientX: 100, clientY: 100 })
+      fireEvent.pointerMove(canvas, { ...touch, buttons: 1, clientX: 200, clientY: 150 })
+      fireEvent.pointerCancel(canvas, touch)
+
+      expect(onChange).toHaveBeenCalledTimes(1)
+      expect(strokes(last())).toEqual([[100, 100, 200, 150]])
+    })
+
+    it('should keep a stroke whose release never arrived when the next stroke starts', () => {
+      const { canvas, last } = onPen()
+      fireEvent.pointerDown(canvas, { ...primary, buttons: 1, clientX: 100, clientY: 100 })
+      fireEvent.pointerMove(canvas, { ...primary, buttons: 1, clientX: 200, clientY: 150 })
+      // The same pointer presses again: its release never arrived.
+      drag(canvas, [300, 300], [350, 320])
+
+      expect(strokes(last())).toEqual([
+        [100, 100, 200, 150],
+        [300, 300, 350, 320],
+      ])
+    })
+
+    it('should not end a stroke on a press of a second, non-primary pointer', () => {
+      const { canvas, onChange, last } = onPen()
+      const touch = { ...primary, pointerType: 'touch' }
+      fireEvent.pointerDown(canvas, { ...touch, buttons: 1, clientX: 100, clientY: 100 })
+      fireEvent.pointerDown(canvas, { ...touch, pointerId: 2, isPrimary: false, buttons: 1, clientX: 500, clientY: 500 })
+      fireEvent.pointerMove(canvas, { ...touch, buttons: 1, clientX: 200, clientY: 150 })
+      fireEvent.pointerUp(canvas, { ...touch, clientX: 200, clientY: 150 })
+
+      expect(onChange).toHaveBeenCalledTimes(1)
+      expect(strokes(last())).toEqual([[100, 100, 200, 150]])
+    })
+
+    it('should keep each of many quick strokes in a row, one change and one undo step each', () => {
+      const { canvas, onChange, last } = onPen()
+      for (let i = 0; i < 20; i++) drag(canvas, [100 + i * 10, 100], [105 + i * 10, 160])
+
+      expect(onChange).toHaveBeenCalledTimes(20)
+      expect(strokes(last())).toHaveLength(20)
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+      expect(strokes(last())).toHaveLength(19)
+    })
+  })
+
   it('should select a Pen stroke by a press near its path, scale it by a corner handle, open nothing on a double-click, and delete it (FS-KP5R3 R191–R193)', () => {
     // Centred on the 800 × 600 canvas, so the editor opens fitted at 100% with (0, 0) top-left (R83).
     const stroke: PenShape = { id: 'p', type: 'pen', points: [350, 250, 400, 300, 450, 350], stroke: '#2B211C', strokeWidth: 1 }

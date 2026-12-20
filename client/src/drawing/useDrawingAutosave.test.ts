@@ -78,6 +78,26 @@ describe('useDrawingAutosave — one save in flight', () => {
     expect(save).toHaveBeenLastCalledWith({ version: 3, shapes: two }, 5)
     expect(result.current.version).toBe(6)
   })
+
+  it('should keep a change made during a save whose response lands before that change is due, and send it when due', async () => {
+    const first = deferred<number>()
+    const { result, save } = setup()
+    save.mockImplementationOnce(() => first.promise)
+
+    act(() => result.current.change(one))
+    await wait(800)
+    act(() => result.current.change(two))
+    await act(async () => first.resolve(5))
+    await wait(0)
+    expect(result.current.unsaved).toBe(true)
+    expect(result.current.drawing).toBe(two)
+    expect(save).toHaveBeenCalledTimes(1)
+
+    await wait(800)
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(save).toHaveBeenLastCalledWith({ version: 3, shapes: two }, 5)
+    expect(result.current.unsaved).toBe(false)
+  })
 })
 
 describe('useDrawingAutosave — an unchanged drawing', () => {

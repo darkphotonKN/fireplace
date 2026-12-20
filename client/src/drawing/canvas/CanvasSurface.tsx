@@ -15,7 +15,7 @@ export type CanvasAction = Extract<
       | 'drawStart'
       | 'drawMove'
       | 'drawEnd'
-      | 'drawCancel'
+      | 'drawLost'
       | 'setShift'
       | 'pressAt'
       | 'moveUpdate'
@@ -113,8 +113,8 @@ export function CanvasSurface({
   const [hoverCursor, setHoverCursor] = useState<string | null>(null)
   const sizeRef = useRef<CanvasSize | null>(null)
   const paintRef = useRef(paint)
-  // The pointer that owns the in-progress draft, if any.
-  const draftPointer = useRef<number | null>(null)
+  // The pointer that owns the in-progress draft, if any, and its kind (mouse, pen, touch).
+  const draftPointer = useRef<{ id: number; type: string } | null>(null)
   // The pointer that owns the Select press-and-move gesture, if any.
   const movingPointer = useRef<number | null>(null)
   // Where, on screen, the gesture's pointer last was, and whether Shift is held (kept current by the
@@ -231,11 +231,31 @@ export function CanvasSurface({
     return toDrawing(view, screen)
   }
 
-  const isDrafting = (event: PointerEvent<HTMLCanvasElement>) => draftPointer.current === event.pointerId
+  const isDrafting = (event: PointerEvent<HTMLCanvasElement>) => draftPointer.current?.id === event.pointerId
   const isMoving = (event: PointerEvent<HTMLCanvasElement>) => movingPointer.current === event.pointerId
 
+  /**
+   * Whether this press means the open draw's release never arrived. isPrimary is per kind of pointer:
+   * a primary press of the draw's own kind says no other pointer of that kind is down, the draw's
+   * included (a mouse or pen presses again, a first finger lands). A press of another kind, such as a
+   * palm's touch while the pen draws, says nothing about the draw. The draw's own pointer pressing
+   * another button with the primary still held is a chord, not a fresh press (R167).
+   */
+  const releasesLostDraft = (event: PointerEvent<HTMLCanvasElement>) => {
+    const draft = draftPointer.current
+    if (!draft || !event.isPrimary || event.pointerType !== draft.type) return false
+    const chord = event.pointerId === draft.id && event.button !== 0 && (event.buttons & PRIMARY_HELD) !== 0
+    return !chord
+  }
+
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (draftPointer.current === null && movingPointer.current === null && pan.onPointerDown(event)) return
+    // A draw whose release never arrived ends here, as a lost one does (a Pen stroke is kept, R207),
+    // and the press is taken afresh: it may pan, or start the next draw.
+    if (releasesLostDraft(event)) loseDraft()
+    // While a draw is live, a press of any other pointer neither ends it nor starts anything: a palm
+    // resting under the pen leaves the stroke drawing.
+    if (draftPointer.current !== null) return
+    if (movingPointer.current === null && pan.onPointerDown(event)) return
     if (event.button !== 0 || !event.isPrimary) return
     if (onFinishEdit) {
       onFinishEdit()
@@ -256,14 +276,15 @@ export function CanvasSurface({
       dispatch({ type: 'pressAt', shift: event.shiftKey, point })
       return
     }
-    draftPointer.current = event.pointerId
+    draftPointer.current = { id: event.pointerId, type: event.pointerType }
     // Shift held before the press applies from the first preview frame.
     dispatch({ type: 'drawStart', point, shift: event.shiftKey })
   }
 
   /**
-   * Ends the owning pointer's gesture without committing: a draft is discarded
-   * and a move reverts. Clearing ownership first makes any later event a no-op.
+   * Ends the owning pointer's gesture with no release: a move reverts, and a draw ends as one with no
+   * release, which keeps a Pen stroke as drawn and discards any other draft (FS-KP5R3 R207, R210).
+   * Clearing ownership first makes any later event a no-op.
    */
   const cancelGesture = (event: PointerEvent<HTMLCanvasElement>) => {
     if (pan.onPointerEnd(event)) return
@@ -273,16 +294,20 @@ export function CanvasSurface({
       dispatch({ type: 'moveCancel' })
       return
     }
-    if (!isDrafting(event)) return
+    if (isDrafting(event)) loseDraft()
+  }
+
+  /** The open draw ends with no release. */
+  const loseDraft = () => {
     draftPointer.current = null
     lastPointer.current = null
-    dispatch({ type: 'drawCancel' })
+    dispatch({ type: 'drawLost', id: newId() })
   }
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     if (pan.onPointerMove(event)) return
-    // A hovering pointer reporting no button means its release never arrived: the gesture is lost
-    // and keeps nothing. Touch only moves while in contact.
+    // A hovering pointer reporting no button means its release never arrived: the gesture ends as a
+    // lost one, a Pen stroke kept as drawn up to here. Touch only moves while in contact.
     if (event.buttons === 0 && HOVERING_POINTERS.has(event.pointerType)) {
       cancelGesture(event)
       const wanted = cursorAt?.(pointOf(event)) ?? null
@@ -365,8 +390,8 @@ export function CanvasSurface({
         onPointerUp={onPointerUp}
         onPointerCancel={cancelGesture}
         onDoubleClick={onDoubleClick}
-        // Capture lost with no release, e.g. the browser dropped it. After a normal pointer-up
-        // ownership is already cleared, so the lostpointercapture that follows is a no-op.
+        // Capture lost with no release, e.g. the browser dropped it: ended as a cancel is. After a
+        // normal pointer-up ownership is already cleared, so the lostpointercapture that follows is a no-op.
         onLostPointerCapture={cancelGesture}
       />
     </div>

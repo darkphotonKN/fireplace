@@ -297,6 +297,7 @@ function Editor({ initial, onChange, userId }: Pick<DrawingEditorProps, 'initial
         case 'drawStart':
         case 'drawMove':
         case 'drawEnd':
+        case 'drawLost':
         case 'setShift':
           return dispatch({ ...action, zoom })
         default:

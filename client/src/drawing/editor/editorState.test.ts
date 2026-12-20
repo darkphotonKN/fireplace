@@ -124,11 +124,11 @@ describe.each(BOX_TYPES)('editorReducer drawing with %s', (type) => {
     })
   }
 
-  it('should discard the draft on drawCancel and keep the tool', () => {
+  it('should discard the draft on drawLost and keep the tool', () => {
     const next = run(drawing(type), [
       { type: 'drawStart', point: { x: 10, y: 10 }, shift: false },
       { type: 'drawMove', point: { x: 90, y: 90 }, shift: false },
-      { type: 'drawCancel' },
+      { type: 'drawLost', id: 'x' },
     ])
 
     expect(next.shapes).toEqual([existing])
@@ -156,7 +156,7 @@ describe.each(BOX_TYPES)('editorReducer drawing with %s', (type) => {
       { type: 'drawMove', point: { x: 100, y: 100 }, shift: false },
       { type: 'setShift', shift: true },
       { type: 'drawEnd', point: { x: 100, y: 100 }, shift: false, id: 'new' },
-      { type: 'drawCancel' },
+      { type: 'drawLost', id: 'x' },
     ])
 
     expect(next).toBe(start)
@@ -1184,13 +1184,13 @@ describe('editorReducer drawing with line', () => {
     })
   }
 
-  it('should discard the line on drawCancel and keep the tool', () => {
+  it('should discard the line on drawLost and keep the tool', () => {
     const start = lineTool()
 
     const next = run(start, [
       { type: 'drawStart', point: { x: 10, y: 10 }, shift: false },
       { type: 'drawMove', point: { x: 90, y: 90 }, shift: false },
-      { type: 'drawCancel' },
+      { type: 'drawLost', id: 'x' },
     ])
 
     expect(next.shapes).toBe(start.shapes)
@@ -1329,16 +1329,40 @@ describe('editorReducer drawing with pen (FS-KP5R3 R185, R187, R188)', () => {
     expect(editorReducer(drawn, { type: 'drawEnd', point: { x: 10, y: 10 }, shift: true, id: 'p' }).shapes[1]).toEqual(pen('p', [0, 0, 10, 0, 10, 10]))
   })
 
-  it('should discard the stroke on cancel', () => {
+  it('should keep the stroke as drawn, to its last point, when it ends with no release: one shape, one undo step', () => {
     const next = run(penTool(), [
       { type: 'drawStart', point: { x: 0, y: 0 }, shift: false },
       { type: 'drawMove', point: { x: 10, y: 3 }, shift: false },
-      { type: 'drawCancel' },
+      { type: 'drawMove', point: { x: 20.04, y: 0 }, shift: false },
+      { type: 'drawLost', id: 'lost' },
     ])
 
-    expect(next.shapes).toEqual([existingOutOfReach])
+    expect(next.shapes).toEqual([existingOutOfReach, pen('lost', [0, 0, 10, 3, 20, 0])])
     expect(next.draft).toBeNull()
     expect(next.tool).toBe('pen')
+    expect(next.selectedIds).toEqual(new Set())
+    expect(run(next, [{ type: 'undo' }]).shapes).toEqual([existingOutOfReach])
+  })
+
+  it('should keep a press with no movement that ends with no release as a dot', () => {
+    const next = run(penTool(), [
+      { type: 'drawStart', point: { x: 5, y: 7 }, shift: false },
+      { type: 'drawLost', id: 'dot' },
+    ])
+
+    expect(next.shapes[1]).toEqual(pen('dot', [5, 7]))
+  })
+
+  it('should simplify a stroke with no release at the zoom it ends at', () => {
+    const next = run(penTool(), [
+      { type: 'drawStart', point: { x: 0, y: 0 }, shift: false, zoom: 2 },
+      { type: 'drawMove', point: { x: 5, y: 0.2 }, shift: false, zoom: 2 },
+      { type: 'drawMove', point: { x: 10, y: 0 }, shift: false, zoom: 2 },
+      { type: 'drawLost', id: 'z', zoom: 2 },
+    ])
+
+    // 0.2 drawing px off the chord is under 0.5 screen px at 200%: simplified away.
+    expect(next.shapes[1]).toEqual(pen('z', [0, 0, 10, 0]))
   })
 
   it('should keep a stroke of 6,000 moves, grown to 5,000 points and no further', () => {
@@ -3799,7 +3823,7 @@ describe.each(['line', 'arrow'] as const)('editorReducer: a drawn %s’s ends sn
 
     const left = editorReducer(snapping, { type: 'drawMove', point: { x: 200, y: 200 }, shift: false, zoom: 1 })
     expect(snapTarget(left.draft, left.shapes)).toBeNull()
-    expect(snapTarget(editorReducer(snapping, { type: 'drawCancel' }).draft, snapping.shapes)).toBeNull()
+    expect(snapTarget(editorReducer(snapping, { type: 'drawLost', id: 'x' }).draft, snapping.shapes)).toBeNull()
     const released = editorReducer(snapping, { type: 'drawEnd', point: { x: 340, y: 60 }, shift: false, id: 'new', zoom: 1 })
     expect(snapTarget(released.draft, released.shapes)).toBeNull()
   })
