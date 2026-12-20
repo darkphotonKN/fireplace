@@ -698,7 +698,7 @@ client doesn't know also renders Up next. Nothing is migrated: no row was ever w
 default, so everyone who never picked a style moves to Up next, and saved choices are kept.
 
 ## Change: Day entries follow their to-do → FS-9UZD3
-Status: work-order
+Status: shipped
 Date: 2026-12-20
 
 Done for good, once it lands, asks inline whether to take the entry off today's plan too (R48

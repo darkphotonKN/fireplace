@@ -1,6 +1,6 @@
 # FS-9UZD3: Day entries follow their to-do
 
-> Status: work-order · SPECIFICATION.md: none (a change across shipped capabilities; stubs `## Change: Day entries follow their to-do → FS-9UZD3` in FS-02JBZ, FS-QVWTD and FS-BQ6GA) · Amends: FS-02JBZ (R74's dismiss stays; R77's nudge widened), FS-QVWTD (§Change: My day keeps its own state, R42 and R44's unarchive row), FS-BQ6GA (R48) · Related ADRs: docs/adr/0019-generation-is-explicit-and-bounded.md, docs/adr/0015-plan-access-is-a-relation.md, docs/adr/0004-error-representation-rfc9457.md, docs/adr/0001-grpc-identity-via-metadata-rs256.md, docs/adr/0002-contract-planes-code-first-openapi.md
+> Status: shipped · SPECIFICATION.md: none (a change across shipped capabilities; stubs `## Change: Day entries follow their to-do → FS-9UZD3` in FS-02JBZ, FS-QVWTD and FS-BQ6GA) · Amends: FS-02JBZ (R74's dismiss stays; R77's nudge widened), FS-QVWTD (§Change: My day keeps its own state, R42 and R44's unarchive row), FS-BQ6GA (R48) · Related ADRs: docs/adr/0019-generation-is-explicit-and-bounded.md, docs/adr/0015-plan-access-is-a-relation.md, docs/adr/0004-error-representation-rfc9457.md, docs/adr/0001-grpc-identity-via-metadata-rs256.md, docs/adr/0002-contract-planes-code-first-openapi.md
 
 ## Summary
 

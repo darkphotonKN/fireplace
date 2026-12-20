@@ -1128,7 +1128,7 @@ entry sits where it does, so Focus mode can use the drawn plan's order and reaso
 Carried by FS-BQ6GA (§Amendments to FS-02JBZ there).
 
 ## Change: Day entries follow their to-do → FS-9UZD3
-Status: work-order
+Status: shipped
 Date: 2026-12-20
 
 FireIntelligence's entries can be removed for good (`removeDayPlanEntry`), from Done for good's

@@ -784,7 +784,7 @@ drawn). Everything else stands.
   keeps its own state).
 
 ## Change: Day entries follow their to-do → FS-9UZD3
-Status: work-order
+Status: shipped
 Date: 2026-12-20
 
 A My day row shows its to-do's current title again (R42's text clause is superseded; its own tick
