@@ -31,13 +31,14 @@ type InsightsService interface {
 // (FS-KK5FT); and the custom day plan beside it (FS-QVWTD): its read, add,
 // remove and pickable items, and Order my day (FS-BQ6GA); and the caller's
 // account-level focus style (FS-BQ6GA R24) and Skip for now on an entry of
-// either plan (R16).
+// either plan (R16); and the remove of a generated plan's entry (FS-9UZD3).
 type DayPlanService interface {
 	GetDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.DayPlan, error)
 	PlanMyDay(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.DayPlan, error)
 	TickEntry(ctx context.Context, entryID, userID uuid.UUID, itemID *uuid.UUID) (dayplan.Entry, error)
 	UntickEntry(ctx context.Context, entryID, userID uuid.UUID) error
 	SkipDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) (dayplan.Entry, error)
+	RemoveDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error
 	SetItemRevisions(ctx context.Context, planID, userID, itemID uuid.UUID, enabled bool) error
 	SetDayPlanSettings(ctx context.Context, planID, userID uuid.UUID, dailyMinutes *int) (dayplan.Settings, error)
 	SetDayPlanReset(ctx context.Context, planID, userID uuid.UUID, enabled bool, hour int, keep bool) (dayplan.Settings, error)
@@ -344,6 +345,22 @@ func (h *Handler) RemoveCustomDayPlanEntry(ctx context.Context, req *pb.RemoveCu
 		return nil, commongrpc.Fail(ctx, op, customDayPlanStatus(err))
 	}
 	return &pb.RemoveCustomDayPlanEntryResponse{}, nil
+}
+
+// RemoveDayPlanEntry serves FS-9UZD3's remove of an entry from the
+// caller's current generated day plan (R12, R13). An entry that is not in it,
+// and a plan the caller cannot reach, are NotFound; the date rule is the day
+// plan's. Its refusals are the custom remove's, so the wire answers match.
+func (h *Handler) RemoveDayPlanEntry(ctx context.Context, req *pb.RemoveDayPlanEntryRequest) (*pb.RemoveDayPlanEntryResponse, error) {
+	const op = "insights: remove day plan entry"
+	entryID, userID, err := parseEntryIDs(req.GetEntryId(), req.GetUserId())
+	if err != nil {
+		return nil, commongrpc.Fail(ctx, op, err)
+	}
+	if err := h.dayPlans.RemoveDayPlanEntry(ctx, entryID, userID); err != nil {
+		return nil, commongrpc.Fail(ctx, op, dayPlanStatus(err))
+	}
+	return &pb.RemoveDayPlanEntryResponse{}, nil
 }
 
 // OrderCustomDayPlan serves FS-BQ6GA's Order my day (R1-R13): the outcome,

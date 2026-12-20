@@ -46,6 +46,8 @@ var rpcClasses = map[string]string{
 	"OrderCustomDayPlan": rpcGenerate,
 	"SkipDayPlanEntry":   rpcWrite,
 	"SetFocusStyle":      rpcWrite,
+	// FS-9UZD3 R12: removing a generated entry never draws.
+	"RemoveDayPlanEntry": rpcWrite,
 }
 
 // FS-02JBZ R92, A2: the daily brief's RPCs are gone; every RPC left is

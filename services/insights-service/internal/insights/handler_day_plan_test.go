@@ -51,6 +51,8 @@ type fakeDayPlans struct {
 	setFocusStyle bool
 
 	skipped bool
+
+	removedGenerated bool
 }
 
 func (f *fakeDayPlans) OrderCustomDayPlan(ctx context.Context, planID, userID uuid.UUID, date string) (dayplan.OrderOutcome, dayplan.CustomDayPlan, error) {
@@ -920,6 +922,63 @@ func TestHandlerSkipDayPlanEntry_MapsErrors(t *testing.T) {
 			}
 			if tt.wantErr == "" && ok {
 				t.Fatalf("unexpected domain code %q", code)
+			}
+		})
+	}
+}
+
+func (f *fakeDayPlans) RemoveDayPlanEntry(ctx context.Context, entryID, userID uuid.UUID) error {
+	f.removedGenerated = true
+	f.gotEntry, f.gotUser = entryID, userID
+	return f.err
+}
+
+// FS-9UZD3 R12: the caller's entry and user id are forwarded, and nothing
+// comes back.
+func TestHandlerRemoveDayPlanEntry_ForwardsTheCall(t *testing.T) {
+	entryID, userID := uuid.New(), uuid.New()
+	plans := &fakeDayPlans{}
+
+	_, err := NewHandler(nil, plans, nil).RemoveDayPlanEntry(context.Background(), &pb.RemoveDayPlanEntryRequest{EntryId: entryID.String(), UserId: userID.String()})
+
+	if err != nil || !plans.removedGenerated || plans.removed || plans.gotEntry != entryID || plans.gotUser != userID {
+		t.Fatalf("err %v; service removed %v (custom %v) entry %s user %s", err, plans.removedGenerated, plans.removed, plans.gotEntry, plans.gotUser)
+	}
+}
+
+// FS-9UZD3 R13: the refusals are the custom remove's on the wire.
+func TestHandlerRemoveDayPlanEntry_MapsErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		svcErr   error
+		entryID  string
+		userID   string
+		wantCode codes.Code
+		wantErr  errcode.Code
+	}{
+		{"entry not found", fmt.Errorf("x: %w", dayplan.ErrEntryNotFound), uuid.NewString(), uuid.NewString(), codes.NotFound, ""},
+		{"plan not reachable", fmt.Errorf("x: %w", commonconstants.ErrNotFound), uuid.NewString(), uuid.NewString(), codes.NotFound, ""},
+		{"date out of range", fmt.Errorf("x: %w", guided.ErrDateOutOfRange), uuid.NewString(), uuid.NewString(), codes.InvalidArgument, errcode.BriefDateOutOfRange},
+		{"malformed entry id", nil, "nope", uuid.NewString(), codes.InvalidArgument, ""},
+		{"malformed user id", nil, uuid.NewString(), "nope", codes.InvalidArgument, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plans := &fakeDayPlans{err: tt.svcErr}
+			_, err := NewHandler(nil, plans, nil).RemoveDayPlanEntry(context.Background(), &pb.RemoveDayPlanEntryRequest{EntryId: tt.entryID, UserId: tt.userID})
+
+			if status.Code(err) != tt.wantCode {
+				t.Fatalf("code = %s, want %s (err %v)", status.Code(err), tt.wantCode, err)
+			}
+			code, ok := commongrpc.DomainCode(err)
+			if tt.wantErr != "" && (!ok || code != tt.wantErr) {
+				t.Fatalf("domain code = %q (ok %v), want %q", code, ok, tt.wantErr)
+			}
+			if tt.wantErr == "" && ok {
+				t.Fatalf("unexpected domain code %q", code)
+			}
+			if tt.svcErr == nil && plans.removedGenerated {
+				t.Fatal("a malformed id reached the service")
 			}
 		})
 	}

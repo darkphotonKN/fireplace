@@ -176,6 +176,18 @@ service InsightsService {
   // BRIEF_DATE_OUT_OF_RANGE.
   rpc SkipDayPlanEntry(SkipDayPlanEntryRequest) returns (SkipDayPlanEntryResponse);
 
+  // RemoveDayPlanEntry deletes an entry from the caller's current generated
+  // day plan and closes the gap it leaves (FS-9UZD3 R12-R13), as
+  // RemoveCustomDayPlanEntry does for a custom plan. The plan stays, emptied
+  // or not, and a group left with no entries is no longer served. It writes
+  // nothing else: the day tick on the entry's item stays, and there is no
+  // counter, ladder or ledger row and no model call. Refusals: an entry that
+  // is not in the caller's current generated plan (unknown, another user's, a
+  // custom plan's, or only in a replaced draw) is NotFound, as is a plan the
+  // caller cannot access; the entry's date outside the date rule is
+  // BRIEF_DATE_OUT_OF_RANGE.
+  rpc RemoveDayPlanEntry(RemoveDayPlanEntryRequest) returns (RemoveDayPlanEntryResponse);
+
   // SetFocusStyle saves the caller's focus style (FS-BQ6GA R23-R26): one per
   // user, for every plan, returned on every DayPlanSettings. It takes no plan
   // and makes no plan-service call, and writes nothing else. A later save
@@ -484,6 +496,14 @@ message SkipDayPlanEntryResponse {
   // entry is the skipped entry as served, skipped_at set.
   DayPlanEntry entry = 1;
 }
+
+message RemoveDayPlanEntryRequest {
+  string entry_id = 1;
+  // user_id is the caller's verified identity, forwarded by the gateway.
+  string user_id = 2;
+}
+
+message RemoveDayPlanEntryResponse {}
 
 message SetFocusStyleRequest {
   // user_id is the caller's verified identity, forwarded by the gateway.

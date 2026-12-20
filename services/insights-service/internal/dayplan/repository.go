@@ -72,11 +72,12 @@ func (r *Repository) Find(ctx context.Context, key guided.DayKey) (DayPlan, bool
 // reason reads as "".
 //
 // The entries are read in one statement after the row, without a
-// transaction. A generated draw's entries never change once written, so the
-// read is the draw as saved. A custom draw keeps its draw_id for life and its
-// entries change in place (an add appends, a remove deletes and closes the
-// gap, each in one transaction), so the read is the entries as last committed
-// when that statement ran, possibly newer than the row.
+// transaction. A generated draw's entries are written once with the draw and
+// change after only by a remove (FS-9UZD3 R12); a custom draw keeps its
+// draw_id for life and its entries change in place (an add appends, a remove
+// deletes and closes the gap). Each change is one transaction, so the read is
+// the draw's entries as last committed when that statement ran, possibly
+// newer than the row, never a half-done change.
 func (r *Repository) find(ctx context.Context, key guided.DayKey, kind Kind) (planRow, []entryRow, bool, error) {
 	var row planRow
 	err := r.db.GetContext(ctx, &row, `
