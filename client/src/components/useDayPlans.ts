@@ -21,6 +21,7 @@ import {
   orderCustomDayPlan,
   planMyDay,
   removeCustomDayPlanEntry,
+  removeDayPlanEntry,
   setItemRevisions,
   skipDayPlanEntry,
   tickDayPlanEntry,
@@ -42,6 +43,7 @@ import {
   sameReset,
   skipStamp,
   toggled,
+  type DayPlanView,
   type ResetDay,
   type ResolvedEntry,
 } from '@/lib/dayPlan';
@@ -58,7 +60,7 @@ import {
 import { useResetSaver } from '@/components/DayPlanReset';
 import { useFocusStyleSaver } from '@/components/FocusStyleSettings';
 import { useDailyReset } from '@/components/useDailyReset';
-import type { DoneAsk } from '@/components/DayPlanRows';
+import type { DoneAsk, RemoveAsk } from '@/components/DayPlanRows';
 import {
   useEntitlements,
   type EntitlementsValue,
@@ -194,7 +196,11 @@ const NOT_FOUND = 'NOT_FOUND';
 
 const MARK_DONE_FAILED = "Couldn't mark it done. Please try again.";
 
-/** How long "Also mark '<item>' done?" stays (S12). */
+/** FireIntelligence's Remove failed and the entry is back (FS-9UZD3 R6). */
+export const REMOVE_DRAWN_FAILED =
+  "Couldn't remove it from today's plan. Please try again.";
+
+/** How long "Also mark '<item>' done?" and Done for good's ask stay (S12; FS-9UZD3 R5). */
 const ASK_MS = 8_000;
 
 /** What a row shows about its own requests in flight. */
@@ -236,7 +242,8 @@ export function useDayPlans(
   const [dayPlan, setDayPlan] = useState<DayPlan | null>(null);
   // My day (FS-QVWTD): the custom day plan for the same date.
   const [customPlan, setCustomPlan] = useState<CustomDayPlan | null>(null);
-  const [removeFailed, setRemoveFailed] = useState(false);
+  // The plan whose last Remove failed, so only that plan says so (FS-9UZD3 R6).
+  const [removeFailed, setRemoveFailed] = useState<DayPlanView | null>(null);
   // Per day and per page view: a reload brings dismissed entries back (S18).
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   // Entry id → the item Add created from it: the id its first tick binds (R76).
@@ -251,7 +258,10 @@ export function useDayPlans(
   // Entries with a Skip for now in flight (FS-BQ6GA R51). By entry: a skip is
   // the entry's, not the item's.
   const [skipping, setSkipping] = useState<ReadonlySet<string>>(new Set());
-  const [ask, setAsk] = useState<DoneAsk | null>(null);
+  // The one open ask: "Also mark done?" or Done for good's Remove (FS-9UZD3
+  // R5). One state, so a new ask replaces the old and every action that
+  // drops one drops either.
+  const [ask, setAsk] = useState<DoneAsk | RemoveAsk | null>(null);
   const [planning, setPlanning] = useState(false);
   const [notice, setNotice] = useState<PlanNotice>(null);
   // Order my day (FS-BQ6GA R54–R57): in flight, and what the last one said.
@@ -384,8 +394,9 @@ export function useDayPlans(
   // lost a race never writes over a newer one.
   const dayRef = useRef<string>('');
   const readRef = useRef(0);
-  // My day's entries removed this day: an add's response read before the
-  // remove reached the server must not bring one back (FS-QVWTD R35).
+  // Entries removed this day, from either plan: an add's response or a
+  // re-read made before the remove reached the server must not bring one
+  // back (FS-QVWTD R35, FS-9UZD3 R6).
   const removedRef = useRef<Set<string>>(new Set());
   // The items as they stand, for a callback that outlives its render.
   const itemsRef = useRef(items);
@@ -556,7 +567,7 @@ export function useDayPlans(
     [daily, readPlans, latest, adoptSettings, sinceOrder]
   );
 
-  // "Also mark done?" goes away on its own (S12).
+  // The ask goes away on its own (S12; FS-9UZD3 R5).
   useEffect(() => {
     if (!ask) return;
     const timer = setTimeout(() => setAsk(null), ASK_MS);
@@ -571,7 +582,7 @@ export function useDayPlans(
       removedRef.current = new Set();
       setDismissed(new Set());
       setAdded(new Map());
-      setRemoveFailed(false);
+      setRemoveFailed(null);
       setAsk(null);
       setNotice(null);
       // An order in flight belonged to the old day or plan: its response is
@@ -611,9 +622,9 @@ export function useDayPlans(
         startDayQuietly();
         return;
       }
-      adoptSettings(settings, nextPlan);
-      // A Remove made while this read was in flight stays (R35), and so does
-      // an order that landed meanwhile.
+      // A Remove made while this read was in flight stays (R35; FS-9UZD3
+      // R6), and so does an order that landed meanwhile.
+      adoptSettings(settings, withoutEntries(nextPlan, removedRef.current));
       setCustomPlan((prev) =>
         sinceOrder(
           {
@@ -986,11 +997,21 @@ export function useDayPlans(
 
   // Focus mode's Done for good (FS-BQ6GA R48): the day tick, then the item's
   // own done once the tick holds. Each rolls back only its own part. An item
-  // already done gets the tick only.
-  const doneForGood = async (entry: ResolvedEntry) => {
+  // already done gets the tick only. Once both hold, it asks whether to take
+  // the entry off the plan it was pressed in (FS-9UZD3 R5), if the entry is
+  // still there: a redraw meanwhile took it with the old draw.
+  const doneForGood = async (entry: ResolvedEntry, plan: DayPlanView) => {
     const itemId = await doneForToday(entry);
-    if (!itemId || itemsRef.current.find((i) => i.id === itemId)?.done) return;
-    await markDone({ itemId });
+    if (!itemId) return;
+    const done = itemsRef.current.find((i) => i.id === itemId)?.done;
+    if (!done && !(await markDone({ itemId }))) return;
+    const [shownPlan, shownCustom] = plansRef.current;
+    const still =
+      plan === 'myDay'
+        ? shownCustom?.entries.some((e) => e.id === entry.id)
+        : shownPlan?.groups.some((g) => g.entries.some((e) => e.id === entry.id));
+    if (!still) return;
+    setAsk({ kind: 'remove', entryId: entry.id, text: entry.text, plan });
   };
 
   // Skip for now (FS-BQ6GA R50), optimistic: the entry goes to the end of the
@@ -1035,7 +1056,7 @@ export function useDayPlans(
   // Remove (FS-QVWTD R31), optimistic: the row goes at once and comes back
   // where it stood if the call fails. A 404 means it is already gone (S6).
   // The day tick on its item stays (D7).
-  const remove = async (entry: ResolvedEntry) => {
+  const remove = async (entry: Pick<ResolvedEntry, 'id'>) => {
     const index = customPlan?.entries.findIndex((e) => e.id === entry.id) ?? -1;
     if (!customPlan || index < 0 || orderRef.current !== null) return;
     const removed = customPlan.entries[index];
@@ -1044,7 +1065,7 @@ export function useDayPlans(
     const before = customPlan.entries.slice(0, index).map((e) => e.id);
     removedRef.current.add(entry.id);
     setAsk(null);
-    setRemoveFailed(false);
+    setRemoveFailed(null);
     setCustomPlan(
       (prev) =>
         prev && { ...prev, entries: prev.entries.filter((e) => e.id !== entry.id) }
@@ -1063,9 +1084,68 @@ export function useDayPlans(
             entries: restoreEntry(prev.entries, removed, before),
           }
       );
-      setRemoveFailed(true);
+      setRemoveFailed('myDay');
     }
   };
+
+  // FireIntelligence's Remove (FS-9UZD3 R6, D6), optimistic as My day's: the
+  // entry leaves its group at once (a group left empty is not shown) and
+  // comes back where it stood if the call fails. A 404 means a redraw or
+  // another tab took it already, so the card quietly reads what is true. It
+  // waits on a draw in flight, as every other action does (FS-02JBZ R75).
+  const removeDrawn = async (entry: Pick<ResolvedEntry, 'id'>) => {
+    const shown = plansRef.current[0];
+    if (!shown || planningRef.current) return;
+    const group = shown.groups.findIndex((g) =>
+      g.entries.some((e) => e.id === entry.id)
+    );
+    if (group < 0) return;
+    const entries = shown.groups[group].entries;
+    const index = entries.findIndex((e) => e.id === entry.id);
+    const removed = entries[index];
+    // What stood before it, by id, as My day's Remove keeps it.
+    const before = entries.slice(0, index).map((e) => e.id);
+    const drawnAt = shown.generatedAt;
+    removedRef.current.add(entry.id);
+    setAsk(null);
+    setRemoveFailed(null);
+    setDayPlan((prev) => prev && withoutEntries(prev, new Set([entry.id])));
+    try {
+      await removeDayPlanEntry(entry.id);
+    } catch (err) {
+      // Switch on the domain code, never on `detail` (ADR-0004).
+      if (err instanceof ApiError && err.code === NOT_FOUND) {
+        refresh();
+        return;
+      }
+      console.error("Failed to remove the entry from today's plan:", err);
+      removedRef.current.delete(removed.id);
+      // Back into the draw it was taken from; a draw that replaced it since
+      // has its own entries.
+      setDayPlan(
+        (prev) =>
+          prev &&
+          (prev.generatedAt !== drawnAt
+            ? prev
+            : {
+                ...prev,
+                groups: prev.groups.map((g, i) =>
+                  i === group
+                    ? { ...g, entries: restoreEntry(g.entries, removed, before) }
+                    : g
+                ),
+              })
+      );
+      setRemoveFailed('fireIntelligence');
+    }
+  };
+
+  // Done for good's ask → Remove: the entry off the plan it was pressed in
+  // (FS-9UZD3 R6).
+  const removeAsked = (asked: RemoveAsk) =>
+    asked.plan === 'myDay'
+      ? remove({ id: asked.entryId })
+      : removeDrawn({ id: asked.entryId });
 
   // Order my day (FS-BQ6GA R53–R57): only ever on the press (ADR-0019). The
   // plan it returns is My day now, ordered or kept as it was; adds made
@@ -1150,7 +1230,7 @@ export function useDayPlans(
   const customAdded = (next: CustomDayPlan, epoch: number) => {
     const day = dayRef.current;
     if (next.date !== day || next.planId !== planRef.current) return;
-    setRemoveFailed(false);
+    setRemoveFailed((prev) => (prev === 'myDay' ? null : prev));
     setCustomPlan((prev) =>
       sinceOrder(
         {
@@ -1180,7 +1260,9 @@ export function useDayPlans(
 
   // "Also mark done?" → Yes: the item's own `done`, through the existing item
   // update (R77), optimistic. The day tick stays as it is (R28).
-  const markDone = async ({ itemId }: Pick<DoneAsk, 'itemId'>) => {
+  const markDone = async ({
+    itemId,
+  }: Pick<DoneAsk, 'itemId'>): Promise<boolean> => {
     setAsk(null);
     setError(null);
     const setDone = (done: boolean) =>
@@ -1192,10 +1274,12 @@ export function useDayPlans(
       const updated = await updateChecklistItem(itemId, { done: true }, planId);
       setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
       announce();
+      return true;
     } catch (err) {
       setDone(false);
       console.error('Failed to mark the item done:', err);
       setError(MARK_DONE_FAILED);
+      return false;
     }
   };
 
@@ -1387,7 +1471,11 @@ export function useDayPlans(
     /** The role's daily allowances for Plan my day and Order my day (FS-Y3QMN R35). */
     allowances,
     error,
-    ask,
+    /** The open "Also mark done?", if that is the ask. */
+    ask: ask && !isRemoveAsk(ask) ? ask : null,
+    /** The open Done for good ask (FS-9UZD3 R5), if that is the ask. */
+    removeAsk: ask && isRemoveAsk(ask) ? ask : null,
+    /** The plan whose last Remove failed (FS-9UZD3 R6). */
     removeFailed,
     hours,
     /** The Daily reset block's saves, from either cog (FS-KK5FT R41). */
@@ -1411,6 +1499,7 @@ export function useDayPlans(
     skip,
     setRevisions,
     remove,
+    removeAsked,
     beginAdd,
     orderMyDay,
   };
@@ -1430,6 +1519,20 @@ function isUnchangedRedraw(onScreen: DayPlan, next: DayPlan): boolean {
   return (
     onScreen.status === 'planned' && next.generatedAt === onScreen.generatedAt
   );
+}
+
+const isRemoveAsk = (ask: DoneAsk | RemoveAsk): ask is RemoveAsk =>
+  'kind' in ask && ask.kind === 'remove';
+
+/** The day plan without the entries in `ids`, wherever they sit. */
+function withoutEntries(plan: DayPlan, ids: ReadonlySet<string>): DayPlan {
+  return {
+    ...plan,
+    groups: plan.groups.map((g) => ({
+      ...g,
+      entries: g.entries.filter((e) => !ids.has(e.id)),
+    })),
+  };
 }
 
 const keepOnly = (

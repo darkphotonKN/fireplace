@@ -13,6 +13,7 @@ import FocusPath from '@/components/FocusPath';
 import FocusSpotlight from '@/components/FocusSpotlight';
 import FocusUpNext from '@/components/FocusUpNext';
 import type { FocusHandlers, FocusStyleProps } from '@/components/FocusActions';
+import type { RemoveAsk } from '@/components/DayPlanRows';
 
 /**
  * Focus mode's body on the Day plan card, on the surface the card gives it (FS-BQ6GA R42–R52, R63, R65): the
@@ -42,6 +43,10 @@ export default function FocusView({
   disabled,
   skipDisabled = disabled,
   itemDone,
+  removeAsk = null,
+  removeDisabled = false,
+  onRemove,
+  onKeep,
   ...handlers
 }: FocusHandlers & {
   /** The plan's entries on screen in position order, dismissed ones out. */
@@ -54,6 +59,12 @@ export default function FocusView({
   skipDisabled?: (entry: ResolvedEntry) => boolean;
   /** Whether an entry's item is done for good, its own `done` (R61). */
   itemDone: (entry: ResolvedEntry) => boolean;
+  /** Done for good's open ask on this plan (FS-9UZD3 R5), if any. */
+  removeAsk?: RemoveAsk | null;
+  /** Whether its Remove waits (a redraw or an order in flight). */
+  removeDisabled?: boolean;
+  onRemove?: (ask: RemoveAsk) => void;
+  onKeep?: () => void;
 }) {
   const known = focusStyleOf(style);
   const queue = useMemo(() => focusQueue(entries), [entries]);
@@ -126,6 +137,31 @@ export default function FocusView({
         />
       ) : (
         <TheDay count={entries.length} />
+      )}
+      {removeAsk && (
+        // Inline and quiet like "Also mark done?", never a modal (FS-9UZD3
+        // D4): under the current to-do, and it goes away on its own.
+        <p
+          aria-live="polite"
+          className="mt-3 flex flex-wrap items-center gap-2 px-2 text-sm text-foreground/55"
+        >
+          <span>{`'${removeAsk.text}' is done for good. Remove it from today's plan too?`}</span>
+          <button
+            type="button"
+            onClick={() => onRemove?.(removeAsk)}
+            disabled={removeDisabled}
+            className="font-medium text-primary underline-offset-4 hover:underline disabled:opacity-50"
+          >
+            Remove
+          </button>
+          <button
+            type="button"
+            onClick={onKeep}
+            className="font-medium text-primary underline-offset-4 hover:underline"
+          >
+            Keep
+          </button>
+        </p>
       )}
     </section>
   );

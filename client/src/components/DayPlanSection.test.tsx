@@ -29,6 +29,7 @@ const setDayPlanReset = vi.fn();
 const getCustomDayPlan = vi.fn();
 const addCustomDayPlanEntry = vi.fn();
 const removeCustomDayPlanEntry = vi.fn();
+const removeDayPlanEntry = vi.fn();
 const listDayPlanCandidates = vi.fn();
 const skipDayPlanEntry = vi.fn();
 const orderCustomDayPlan = vi.fn();
@@ -51,6 +52,7 @@ vi.mock('@/api/insights', () => ({
   getCustomDayPlan: (...a: unknown[]) => getCustomDayPlan(...a),
   addCustomDayPlanEntry: (...a: unknown[]) => addCustomDayPlanEntry(...a),
   removeCustomDayPlanEntry: (...a: unknown[]) => removeCustomDayPlanEntry(...a),
+  removeDayPlanEntry: (...a: unknown[]) => removeDayPlanEntry(...a),
   listDayPlanCandidates: (...a: unknown[]) => listDayPlanCandidates(...a),
   skipDayPlanEntry: (...a: unknown[]) => skipDayPlanEntry(...a),
   orderCustomDayPlan: (...a: unknown[]) => orderCustomDayPlan(...a),
@@ -91,6 +93,8 @@ const ITEMS = [
 
 const DRAWN_AT = '2026-10-25T07:00:00Z';
 const today = () => toDateOnly(new Date());
+/** Done for good's ask about STEP (FS-9UZD3 R5). */
+const STEP_ASK = "'Write the release notes' is done for good. Remove it from today's plan too?";
 
 const STEP = {
   id: 'e-step',
@@ -227,6 +231,7 @@ beforeEach(() => {
   getCustomDayPlan.mockReset().mockResolvedValue(myDay());
   addCustomDayPlanEntry.mockReset();
   removeCustomDayPlanEntry.mockReset().mockResolvedValue(undefined);
+  removeDayPlanEntry.mockReset().mockResolvedValue(undefined);
   listDayPlanCandidates.mockReset().mockResolvedValue([]);
   planMyDay.mockReset();
   setDayPlanSettings.mockReset();
@@ -332,17 +337,227 @@ describe('DayPlanSection', () => {
         expect(updateChecklistItem).toHaveBeenCalledWith('S1', { done: true }, 'plan-1')
       );
       expect(within(focus()).getByText('done for good')).toBeTruthy();
+      // Then it asks about the plan (FS-9UZD3 R5).
+      expect(await within(focus()).findByText(STEP_ASK)).toBeTruthy();
     });
 
-    it('should only tick on Done for good when the item is already done (R48)', async () => {
+    it('should only tick on Done for good when the item is already done (R48), then ask (FS-9UZD3 R5)', async () => {
       getDayPlan.mockResolvedValue(planned([{ label: 'Bugs', entries: [DONE] }]));
       await renderFocus();
 
       await press('Done for good');
 
       expect(tickDayPlanEntry).toHaveBeenCalledWith('e-done', undefined);
-      await settle();
+      expect(
+        await within(focus()).findByText(
+          "'Fix the login bug' is done for good. Remove it from today's plan too?"
+        )
+      ).toBeTruthy();
       expect(updateChecklistItem).not.toHaveBeenCalled();
+    });
+
+    describe("Done for good's ask (FS-9UZD3 R5, R6)", () => {
+      const asked = () => within(focus()).queryByText(STEP_ASK);
+      const answer = (name: 'Remove' | 'Keep') =>
+        userEvent.click(within(focus()).getByRole('button', { name }));
+      const marksDone = () =>
+        updateChecklistItem.mockImplementation(async (id: string) => ({
+          ...ITEMS.find((i) => i.id === id),
+          done: true,
+        }));
+      const doneForGood = async () => {
+        await renderFocus();
+        await press('Done for good');
+        await within(focus()).findByText(STEP_ASK);
+      };
+      const toList = () => userEvent.click(mode('List'));
+
+      beforeEach(() => marksDone());
+
+      it("should take the entry off FireIntelligence on Remove, and out of the day's progress (R6)", async () => {
+        const call = deferred<void>();
+        removeDayPlanEntry.mockReturnValue(call.promise);
+        await doneForGood();
+
+        await answer('Remove');
+
+        expect(removeDayPlanEntry).toHaveBeenCalledWith('e-step');
+        expect(asked()).toBeNull();
+        await toList();
+        // Gone at once, before the call lands.
+        expect(screen.queryByText('Write the release notes')).toBeNull();
+        expect(screen.getByText(/0 of 2 done today/)).toBeTruthy();
+        await act(async () => call.resolve());
+        expect(screen.queryByText('Write the release notes')).toBeNull();
+        expect(removeCustomDayPlanEntry).not.toHaveBeenCalled();
+      });
+
+      it('should drop a group left empty by the Remove (R6)', async () => {
+        getDayPlan.mockResolvedValue(
+          planned([
+            { label: 'Release', entries: [STEP] },
+            { label: 'Bugs', entries: [DONE] },
+          ])
+        );
+        await doneForGood();
+
+        await answer('Remove');
+        await toList();
+
+        expect(screen.queryByRole('heading', { name: 'Release' })).toBeNull();
+        expect(screen.getByRole('heading', { name: 'Bugs' })).toBeTruthy();
+      });
+
+      it('should leave the entry on Keep', async () => {
+        await doneForGood();
+
+        await answer('Keep');
+
+        expect(asked()).toBeNull();
+        expect(removeDayPlanEntry).not.toHaveBeenCalled();
+        await toList();
+        expect(screen.getByText('Write the release notes')).toBeTruthy();
+      });
+
+      it('should go away by itself after 8 seconds (R5)', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+        await doneForGood();
+
+        await act(async () => {
+          vi.advanceTimersByTime(7_900);
+        });
+        expect(asked()).toBeTruthy();
+        await act(async () => {
+          vi.advanceTimersByTime(200);
+        });
+
+        expect(asked()).toBeNull();
+        expect(removeDayPlanEntry).not.toHaveBeenCalled();
+      });
+
+      it('should be replaced by a later Done for good (R5)', async () => {
+        getDayPlan.mockResolvedValue(planned([{ label: 'Release', entries: [STEP, DONE] }]));
+        await doneForGood();
+
+        await press('Done for good');
+
+        expect(
+          await within(focus()).findByText(
+            "'Fix the login bug' is done for good. Remove it from today's plan too?"
+          )
+        ).toBeTruthy();
+        expect(asked()).toBeNull();
+      });
+
+      it('should go on Plan again, which holds the draw it asked about (R5)', async () => {
+        planMyDay.mockReturnValue(deferred<unknown>().promise);
+        await doneForGood();
+
+        await userEvent.click(planAgain());
+
+        expect(asked()).toBeNull();
+      });
+
+      it('should not ask when the done fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        updateChecklistItem.mockRejectedValue(unavailable());
+        await renderFocus();
+
+        await press('Done for good');
+
+        expect(await screen.findByText("Couldn't mark it done. Please try again.")).toBeTruthy();
+        expect(screen.queryByText(/is done for good/)).toBeNull();
+      });
+
+      it('should not ask when the tick fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        tickDayPlanEntry.mockRejectedValue(unavailable());
+        await renderFocus();
+
+        await press('Done for good');
+        await settle();
+
+        expect(updateChecklistItem).not.toHaveBeenCalled();
+        expect(screen.queryByText(/is done for good/)).toBeNull();
+      });
+
+      it('should put the entry back and say so on FireIntelligence when the Remove fails (R6)', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        removeDayPlanEntry.mockRejectedValue(unavailable('not found, prose that may change'));
+        await doneForGood();
+
+        await answer('Remove');
+
+        expect(
+          await screen.findByText("Couldn't remove it from today's plan. Please try again.")
+        ).toBeTruthy();
+        await toList();
+        expect(screen.getByText('Write the release notes')).toBeTruthy();
+        // In its place: first in its group, before the demo slot.
+        const release = screen.getByRole('heading', { name: 'Release' }).closest('div')!.parentElement!;
+        expect(within(release).getAllByRole('listitem')[0].textContent).toContain('Write the release notes');
+      });
+
+      it('should re-read quietly when the entry is already gone (R6)', async () => {
+        removeDayPlanEntry.mockRejectedValue(notFound('prose that may change'));
+        await doneForGood();
+        const reads = getDayPlan.mock.calls.length;
+
+        await answer('Remove');
+
+        await waitFor(() => expect(getDayPlan.mock.calls.length).toBe(reads + 1));
+        await settle();
+        expect(screen.queryByText(/Couldn.t remove it/)).toBeNull();
+      });
+
+      describe('on My day', () => {
+        const MINE = {
+          id: 'c-1',
+          kind: 'existing_item',
+          itemId: 'S1',
+          parentItemId: 'M1',
+          text: 'Write the release notes',
+          reason: '',
+          ticked: false,
+        };
+        const MILESTONE = { ...MINE, id: 'c-2', itemId: 'M1', parentItemId: undefined, text: 'Ship the beta' };
+
+        beforeEach(() => {
+          getDayPlan.mockResolvedValue(notPlanned());
+          getCustomDayPlan.mockResolvedValue(myDay([MINE, MILESTONE]));
+          tickDayPlanEntry.mockImplementation(async (id: string) => ({
+            ...[MINE, MILESTONE].find((e) => e.id === id),
+            ticked: true,
+          }));
+        });
+
+        it("should ask, and take the entry off My day on Remove (R5, R6)", async () => {
+          await doneForGood();
+
+          await answer('Remove');
+
+          expect(removeCustomDayPlanEntry).toHaveBeenCalledWith('c-1');
+          expect(removeDayPlanEntry).not.toHaveBeenCalled();
+          expect(asked()).toBeNull();
+          await toList();
+          expect(within(screen.getByRole('list', { name: 'My day' })).queryByText('Write the release notes')).toBeNull();
+          expect(screen.getByText('Ship the beta')).toBeTruthy();
+        });
+
+        it('should offer only the plan it was pressed in (Edge States)', async () => {
+          getDayPlan.mockResolvedValue(PLAN);
+          const pickPlan = (name: string) =>
+            userEvent.click(within(screen.getByRole('group', { name: 'Plan' })).getByRole('button', { name }));
+          await renderFocus();
+          await pickPlan('My day');
+          await press('Done for good');
+          await within(focus()).findByText(STEP_ASK);
+
+          await pickPlan('FireIntelligence');
+
+          expect(asked()).toBeNull();
+        });
+      });
     });
 
     describe('a new step (R49)', () => {
