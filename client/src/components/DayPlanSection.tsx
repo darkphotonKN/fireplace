@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { DayPlan, DayPlanSettings } from '@/api/insights';
 import {
   hoursInWords,
@@ -19,6 +20,7 @@ import { DailyResetSettings } from '@/components/DayPlanReset';
 import { FocusStyleSettings } from '@/components/FocusStyleSettings';
 import { DayProgress, EntryRow, GROUP_CARD } from '@/components/DayPlanRows';
 import DayPlanPicker from '@/components/DayPlanPicker';
+import DeleteConfirm from '@/components/DeleteConfirm';
 import { FireIntelligence } from '@/components/FireIntelligence';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import FocusView from '@/components/FocusView';
@@ -114,7 +116,7 @@ export default function DayPlanSection({ planId }: { planId: string }) {
       setAsking(false);
     },
   });
-  const { status, dayPlan, customPlan, planning, notice, error, ask } = plans;
+  const { status, dayPlan, customPlan, planning, notice, error, ask, removeAsk } = plans;
 
   // Loaded in an effect, not the initializer: there is no storage during the
   // server render.
@@ -212,7 +214,6 @@ export default function DayPlanSection({ planId }: { planId: string }) {
 
   // Focus mode's view of a plan's entries (FS-BQ6GA R42): the same actions on
   // either plan, held while a redraw or the entry's own request is in flight.
-  // Done for good asks about the plan it was pressed in only (FS-9UZD3 R5).
   const focusOn = (entries: readonly ResolvedEntry[], on: DayPlanView) => (
     <FocusView
       entries={entries}
@@ -231,11 +232,6 @@ export default function DayPlanSection({ planId }: { planId: string }) {
       onDoneForToday={plans.doneForToday}
       onDoneForGood={(entry) => plans.doneForGood(entry, on)}
       onSkip={plans.skip}
-      removeAsk={plans.removeAsk?.plan === on ? plans.removeAsk : null}
-      // My day's Remove waits on an order, as its row's X does (FS-BQ6GA R54).
-      removeDisabled={planning || (on === 'myDay' && plans.ordering)}
-      onRemove={plans.removeAsked}
-      onKeep={plans.dropAsk}
     />
   );
 
@@ -476,6 +472,23 @@ export default function DayPlanSection({ planId }: { planId: string }) {
           )}
         </div>
       )}
+      {removeAsk &&
+        // On the page, not in the card: the widget's backdrop blur would hold
+        // a fixed dialog inside it. Keyed, so the next ask takes the keyboard.
+        createPortal(
+          <DeleteConfirm
+            key={removeAsk.entryId}
+            description={removeAsk.text}
+            title={`'${removeAsk.text}' is done for good`}
+            body="It's checked off in your plan. Remove it from your day plan too?"
+            confirmLabel="Remove"
+            cancelLabel="Keep"
+            tone="calm"
+            onCancel={() => plans.keepAsked(removeAsk)}
+            onConfirm={() => plans.removeAsked(removeAsk)}
+          />,
+          document.body
+        )}
     </section>
   );
 }

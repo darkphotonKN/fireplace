@@ -247,3 +247,50 @@ gRPC: `InsightsService.RemoveDayPlanEntry(RemoveDayPlanEntryRequest{entry_id, us
 - **Asking on a past day's plan.** Only today's plans are looked up.
 - **Changing the stored `text` on an entry.** It stays what it was at add time (FS-QVWTD R10).
   The row just no longer shows it.
+
+## Change: Done for good's ask waits for an answer
+Status: shipped
+Date: 2026-12-23
+
+The owner pressed Done for good on a My day entry in production and it stayed, even after a
+refresh. The press had worked (the tick was stored), but no remove was ever sent. The ask was one
+faint line that left after 8 seconds, on the next press or on a reload; two presses came 3 seconds
+apart, then a reload 4 seconds later. Once it had gone, nothing asked again, and with **Keep the
+same to-dos** on (FS-KK5FT) the entry came back every morning. Client only.
+
+**What this supersedes.** D4 (inline and quiet), all of R5, the acceptance line "The ask goes away
+after 8 seconds untouched", and the Edge States row "Done for good, then Plan again before
+answering". R6 stands: what Remove does, and how it fails, is unchanged. FS-02JBZ's "Also mark
+done?" stays inline with its 8 seconds.
+
+### Requirements
+
+- **R15.** *(supersedes D4 and R5)* Once Done for good has landed (the tick held, and the item's
+  done set or already set), a dialog asks: "'<text>' is done for good" / "It's checked off in your
+  plan. Remove it from your day plan too?" / Keep · Remove. It stays until it is answered; Escape
+  is Keep. It is the plan's shared confirmation, readable in both themes. It holds the keyboard while it is open, so Enter can't act on the to-do beneath it. No
+  ask when the tick or the done failed.
+- **R16.** Every Done for good that lands gets its own ask. Two that overlap are asked about one
+  after the other, oldest first. An ask is dropped without an answer only when its entry has left
+  the plan (a redraw, a removal elsewhere) or a new day starts. While a redraw is in flight, or on
+  My day an order, the ask waits for it.
+
+### Acceptance Criteria
+
+- [x] Done for good opens the dialog on either plan. Remove takes the entry off the plan it was
+      pressed in only, and Keep or Escape leaves it.
+- [x] The dialog is still there after a minute untouched.
+- [x] Two overlapping presses are each asked about, and removing both removes both.
+- [x] A redraw that drops the entry drops its ask.
+
+### Edge States
+
+| Situation | Behavior |
+| --- | --- |
+| The page is reloaded with the dialog open | The ask is gone and the entry stays, ticked. My day's List still has its X. |
+| Kept, with Keep the same to-dos on | The entry comes back tomorrow unticked, and Done for good asks again. |
+
+### Out of Scope
+
+- **Remembering an unanswered ask across a reload.**
+- **Removing without asking.**

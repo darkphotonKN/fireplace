@@ -1,6 +1,6 @@
 'use client';
 
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 
 /**
  * The plan's one confirmation dialog: lifted out of the archived list so a
@@ -8,12 +8,16 @@ import { useId } from 'react';
  * no more than `description` it is the permanent-delete ask; `title`, `body`
  * and `confirmLabel` reword it, and `tone="calm"` drops the red for an action
  * that isn't destructive, such as an archive (FS-9UZD3 R8).
+ *
+ * It takes the keyboard while it is open, so Enter can't press what is under
+ * it: the focus moves to the dialog and back on close, and Escape cancels.
  */
 export default function DeleteConfirm({
   description,
   title = 'Delete Task',
   body,
   confirmLabel = 'Delete',
+  cancelLabel = 'Cancel',
   tone = 'destructive',
   onCancel,
   onConfirm,
@@ -22,23 +26,41 @@ export default function DeleteConfirm({
   title?: string;
   body?: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   tone?: 'destructive' | 'calm';
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const titleId = useId();
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const before = document.activeElement;
+    dialog.current?.focus({ preventScroll: true });
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) {
+        before.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-scrim backdrop-blur-sm flex items-center justify-center z-50">
       <div
+        ref={dialog}
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.stopPropagation();
+          onCancel();
+        }}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="bg-white/5 backdrop-blur-md border border-white/10 rounded-lg p-6 max-w-md w-full mx-4 animate-slideIn"
+        className="bg-card text-card-foreground border border-border rounded-lg p-6 max-w-md w-full mx-4 animate-slideIn outline-none"
       >
         <h3 id={titleId} className="text-lg font-medium mb-2">
           {title}
         </h3>
-        <p className="text-gray-300 mb-4">
+        <p className="text-muted-foreground mb-4">
           {body ?? (
             <>
               Are you sure you want to permanently delete &quot;{description}&quot;? This
@@ -49,9 +71,9 @@ export default function DeleteConfirm({
         <div className="flex justify-end space-x-3">
           <button
             onClick={onCancel}
-            className="px-4 py-2 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-base"
+            className="px-4 py-2 rounded bg-muted hover:bg-muted/70 border border-border text-base"
           >
-            Cancel
+            {cancelLabel}
           </button>
           <button
             onClick={onConfirm}
