@@ -3552,6 +3552,8 @@ The font is a default for every drawing, not per diagram.
   it is still Lora, stored as `font: "fireplace"`.
 
 ## Change: Tab indents
+Status: shipped
+Date: 2026-12-19
 
 Tab in a text or a Label moved focus off the editor, which finished the edit.
 
