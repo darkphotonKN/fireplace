@@ -258,10 +258,11 @@ export function useDayPlans(
   // Entries with a Skip for now in flight (FS-BQ6GA R51). By entry: a skip is
   // the entry's, not the item's.
   const [skipping, setSkipping] = useState<ReadonlySet<string>>(new Set());
-  // The one open ask: "Also mark done?" or Done for good's Remove (FS-9UZD3
-  // R5). One state, so a new ask replaces the old and every action that
-  // drops one drops either.
-  const [ask, setAsk] = useState<DoneAsk | RemoveAsk | null>(null);
+  // The one open "Also mark done?".
+  const [ask, setAsk] = useState<DoneAsk | null>(null);
+  // Done for good's asks still waiting for an answer, oldest first (FS-9UZD3
+  // R15, R16). Apart from `ask`: no timer and no other action drops one.
+  const [removeAsks, setRemoveAsks] = useState<readonly RemoveAsk[]>([]);
   const [planning, setPlanning] = useState(false);
   const [notice, setNotice] = useState<PlanNotice>(null);
   // Order my day (FS-BQ6GA R54–R57): in flight, and what the last one said.
@@ -567,7 +568,7 @@ export function useDayPlans(
     [daily, readPlans, latest, adoptSettings, sinceOrder]
   );
 
-  // The ask goes away on its own (S12; FS-9UZD3 R5).
+  // "Also mark done?" goes away on its own (S12).
   useEffect(() => {
     if (!ask) return;
     const timer = setTimeout(() => setAsk(null), ASK_MS);
@@ -584,6 +585,7 @@ export function useDayPlans(
       setAdded(new Map());
       setRemoveFailed(null);
       setAsk(null);
+      setRemoveAsks([]);
       setNotice(null);
       // An order in flight belonged to the old day or plan: its response is
       // dropped, so the new one's card doesn't wait on it.
@@ -998,21 +1000,29 @@ export function useDayPlans(
   // Focus mode's Done for good (FS-BQ6GA R48): the day tick, then the item's
   // own done once the tick holds. Each rolls back only its own part. An item
   // already done gets the tick only. Once both hold, it asks whether to take
-  // the entry off the plan it was pressed in (FS-9UZD3 R5), if the entry is
-  // still there: a redraw meanwhile took it with the old draw.
+  // the entry off the plan it was pressed in (FS-9UZD3 R15).
   const doneForGood = async (entry: ResolvedEntry, plan: DayPlanView) => {
     const itemId = await doneForToday(entry);
     if (!itemId) return;
     const done = itemsRef.current.find((i) => i.id === itemId)?.done;
     if (!done && !(await markDone({ itemId }))) return;
-    const [shownPlan, shownCustom] = plansRef.current;
-    const still =
-      plan === 'myDay'
-        ? shownCustom?.entries.some((e) => e.id === entry.id)
-        : shownPlan?.groups.some((g) => g.entries.some((e) => e.id === entry.id));
-    if (!still) return;
-    setAsk({ kind: 'remove', entryId: entry.id, text: entry.text, plan });
+    setRemoveAsks((prev) => [
+      ...prev.filter((a) => a.entryId !== entry.id),
+      { entryId: entry.id, text: entry.text, plan },
+    ]);
   };
+
+  // The ask to show: the oldest whose entry is still in its plan, since a
+  // redraw takes an entry with the old draw. It waits out a redraw, and on My
+  // day an order, because its Remove would (FS-9UZD3 R16).
+  const removeAsk =
+    removeAsks.find((a) =>
+      a.plan === 'myDay'
+        ? !ordering && customPlan?.entries.some((e) => e.id === a.entryId)
+        : dayPlan?.groups.some((g) => g.entries.some((e) => e.id === a.entryId))
+    ) ?? null;
+  const keepAsked = (asked: RemoveAsk) =>
+    setRemoveAsks((prev) => prev.filter((a) => a !== asked));
 
   // Skip for now (FS-BQ6GA R50), optimistic: the entry goes to the end of the
   // queue at once, stamped now or just after the latest skip if the server's
@@ -1142,10 +1152,12 @@ export function useDayPlans(
 
   // Done for good's ask → Remove: the entry off the plan it was pressed in
   // (FS-9UZD3 R6).
-  const removeAsked = (asked: RemoveAsk) =>
-    asked.plan === 'myDay'
+  const removeAsked = (asked: RemoveAsk) => {
+    keepAsked(asked);
+    return asked.plan === 'myDay'
       ? remove({ id: asked.entryId })
       : removeDrawn({ id: asked.entryId });
+  };
 
   // Order my day (FS-BQ6GA R53–R57): only ever on the press (ADR-0019). The
   // plan it returns is My day now, ordered or kept as it was; adds made
@@ -1471,10 +1483,10 @@ export function useDayPlans(
     /** The role's daily allowances for Plan my day and Order my day (FS-Y3QMN R35). */
     allowances,
     error,
-    /** The open "Also mark done?", if that is the ask. */
-    ask: ask && !isRemoveAsk(ask) ? ask : null,
-    /** The open Done for good ask (FS-9UZD3 R5), if that is the ask. */
-    removeAsk: ask && isRemoveAsk(ask) ? ask : null,
+    /** The open "Also mark done?". */
+    ask,
+    /** Done for good's ask to answer now (FS-9UZD3 R15, R16), if any. */
+    removeAsk: planning ? null : removeAsk,
     /** The plan whose last Remove failed (FS-9UZD3 R6). */
     removeFailed,
     hours,
@@ -1500,6 +1512,7 @@ export function useDayPlans(
     setRevisions,
     remove,
     removeAsked,
+    keepAsked,
     beginAdd,
     orderMyDay,
   };
@@ -1520,9 +1533,6 @@ function isUnchangedRedraw(onScreen: DayPlan, next: DayPlan): boolean {
     onScreen.status === 'planned' && next.generatedAt === onScreen.generatedAt
   );
 }
-
-const isRemoveAsk = (ask: DoneAsk | RemoveAsk): ask is RemoveAsk =>
-  'kind' in ask && ask.kind === 'remove';
 
 /** The day plan without the entries in `ids`, wherever they sit. */
 function withoutEntries(plan: DayPlan, ids: ReadonlySet<string>): DayPlan {

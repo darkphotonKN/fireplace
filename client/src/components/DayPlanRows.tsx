@@ -16,12 +16,10 @@ import { Checkbox } from '@/components/ui/checkbox';
 export type DoneAsk = { entryId: string; itemId: string; text: string };
 
 /**
- * The open "'<text>' is done for good. Remove it from today's plan too?"
- * (FS-9UZD3 R5): on the entry Done for good was pressed on, in the plan it
- * was pressed in. It shares the one ask with `DoneAsk`, so there is one at most.
+ * Done for good's "Remove it from your day plan too?" (FS-9UZD3 R15): about
+ * the entry it was pressed on, in the plan it was pressed in.
  */
 export type RemoveAsk = {
-  kind: 'remove';
   entryId: string;
   text: string;
   plan: DayPlanView;

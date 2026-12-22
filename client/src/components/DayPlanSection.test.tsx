@@ -93,8 +93,8 @@ const ITEMS = [
 
 const DRAWN_AT = '2026-10-25T07:00:00Z';
 const today = () => toDateOnly(new Date());
-/** Done for good's ask about STEP (FS-9UZD3 R5). */
-const STEP_ASK = "'Write the release notes' is done for good. Remove it from today's plan too?";
+/** Done for good's dialog about an entry (FS-9UZD3 R15); STEP's by default. */
+const removeDialog = (text = 'Write the release notes') => ({ name: `'${text}' is done for good` });
 
 const STEP = {
   id: 'e-step',
@@ -338,7 +338,8 @@ describe('DayPlanSection', () => {
       );
       expect(within(focus()).getByText('done for good')).toBeTruthy();
       // Then it asks about the plan (FS-9UZD3 R5).
-      expect(await within(focus()).findByText(STEP_ASK)).toBeTruthy();
+      const dialog = await screen.findByRole('dialog', removeDialog());
+      expect(within(dialog).getByText("It's checked off in your plan. Remove it from your day plan too?")).toBeTruthy();
     });
 
     it('should only tick on Done for good when the item is already done (R48), then ask (FS-9UZD3 R5)', async () => {
@@ -348,18 +349,14 @@ describe('DayPlanSection', () => {
       await press('Done for good');
 
       expect(tickDayPlanEntry).toHaveBeenCalledWith('e-done', undefined);
-      expect(
-        await within(focus()).findByText(
-          "'Fix the login bug' is done for good. Remove it from today's plan too?"
-        )
-      ).toBeTruthy();
+      expect(await screen.findByRole('dialog', removeDialog('Fix the login bug'))).toBeTruthy();
       expect(updateChecklistItem).not.toHaveBeenCalled();
     });
 
-    describe("Done for good's ask (FS-9UZD3 R5, R6)", () => {
-      const asked = () => within(focus()).queryByText(STEP_ASK);
+    describe("Done for good's ask (FS-9UZD3 R6, R15, R16)", () => {
+      const asked = () => screen.queryByRole('dialog', removeDialog());
       const answer = (name: 'Remove' | 'Keep') =>
-        userEvent.click(within(focus()).getByRole('button', { name }));
+        userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name }));
       const marksDone = () =>
         updateChecklistItem.mockImplementation(async (id: string) => ({
           ...ITEMS.find((i) => i.id === id),
@@ -368,7 +365,7 @@ describe('DayPlanSection', () => {
       const doneForGood = async () => {
         await renderFocus();
         await press('Done for good');
-        await within(focus()).findByText(STEP_ASK);
+        await screen.findByRole('dialog', removeDialog());
       };
       const toList = () => userEvent.click(mode('List'));
 
@@ -419,43 +416,59 @@ describe('DayPlanSection', () => {
         expect(screen.getByText('Write the release notes')).toBeTruthy();
       });
 
-      it('should go away by itself after 8 seconds (R5)', async () => {
+      it('should wait for an answer, however long it takes (R15)', async () => {
         vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
         await doneForGood();
 
         await act(async () => {
-          vi.advanceTimersByTime(7_900);
+          vi.advanceTimersByTime(60_000);
         });
+
         expect(asked()).toBeTruthy();
-        await act(async () => {
-          vi.advanceTimersByTime(200);
-        });
+      });
+
+      it('should ask about each of two presses that overlap, one after the other (R16)', async () => {
+        getDayPlan.mockResolvedValue(planned([{ label: 'Release', entries: [STEP, DONE] }]));
+        const slow = deferred<unknown>();
+        updateChecklistItem.mockReturnValue(slow.promise);
+        await renderFocus();
+        await press('Done for good');
+        // The second press lands first; the first one's done is still out.
+        await press('Done for good');
+        await screen.findByRole('dialog', removeDialog('Fix the login bug'));
+        await act(async () => slow.resolve({ ...ITEMS.find((i) => i.id === 'S1'), done: true }));
+
+        expect(screen.getAllByRole('dialog')).toHaveLength(1);
+        await answer('Remove');
+        expect(asked()).toBeTruthy();
+        await answer('Remove');
+
+        expect(removeDayPlanEntry.mock.calls).toEqual([['e-done'], ['e-step']]);
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      it('should keep the entry on Escape, and never tick the next to-do from the keyboard (R15)', async () => {
+        await doneForGood();
+
+        // The keyboard is the dialog's while it is open.
+        expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+        await userEvent.keyboard('{Escape}');
 
         expect(asked()).toBeNull();
         expect(removeDayPlanEntry).not.toHaveBeenCalled();
+        expect(tickDayPlanEntry).toHaveBeenCalledTimes(1);
       });
 
-      it('should be replaced by a later Done for good (R5)', async () => {
-        getDayPlan.mockResolvedValue(planned([{ label: 'Release', entries: [STEP, DONE] }]));
-        await doneForGood();
-
-        await press('Done for good');
-
-        expect(
-          await within(focus()).findByText(
-            "'Fix the login bug' is done for good. Remove it from today's plan too?"
-          )
-        ).toBeTruthy();
-        expect(asked()).toBeNull();
-      });
-
-      it('should go on Plan again, which holds the draw it asked about (R5)', async () => {
-        planMyDay.mockReturnValue(deferred<unknown>().promise);
+      it('should drop the ask when a redraw takes the entry it is about (R16)', async () => {
+        const redraw = deferred<unknown>();
+        planMyDay.mockReturnValue(redraw.promise);
         await doneForGood();
 
         await userEvent.click(planAgain());
-
         expect(asked()).toBeNull();
+        await act(async () => redraw.resolve(planned([{ label: 'Bugs', entries: [DONE] }])));
+
+        expect(screen.queryByRole('dialog')).toBeNull();
       });
 
       it('should not ask when the done fails', async () => {
@@ -544,18 +557,19 @@ describe('DayPlanSection', () => {
           expect(screen.getByText('Ship the beta')).toBeTruthy();
         });
 
-        it('should offer only the plan it was pressed in (Edge States)', async () => {
+        it('should take it off only the plan it was pressed in (Edge States)', async () => {
           getDayPlan.mockResolvedValue(PLAN);
-          const pickPlan = (name: string) =>
-            userEvent.click(within(screen.getByRole('group', { name: 'Plan' })).getByRole('button', { name }));
           await renderFocus();
-          await pickPlan('My day');
+          await userEvent.click(
+            within(screen.getByRole('group', { name: 'Plan' })).getByRole('button', { name: 'My day' })
+          );
           await press('Done for good');
-          await within(focus()).findByText(STEP_ASK);
+          await screen.findByRole('dialog', removeDialog());
 
-          await pickPlan('FireIntelligence');
+          await answer('Remove');
 
-          expect(asked()).toBeNull();
+          expect(removeCustomDayPlanEntry).toHaveBeenCalledWith('c-1');
+          expect(removeDayPlanEntry).not.toHaveBeenCalled();
         });
       });
     });
