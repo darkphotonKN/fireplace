@@ -1,31 +1,51 @@
 'use client';
 
-import { useState, Suspense } from 'react';
+import { useState, Suspense, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Card } from '@/components/ui/card';
 import { createPlan } from '@/api/plans';
 import { toast } from '@/components/ui/use-toast';
 import { errorCode } from '@/api/client';
 import { useEntitlements } from '@/context/EntitlementsContext';
 import { MembersOnlyLine } from '@/components/MembersOnly';
+import { FOCUS_RING } from '@/lib/chrome';
+import { cn } from '@/lib/utils';
 
-// Define plan types for the dropdown
+// The plan types, as text tabs
 const PLAN_TYPES = [
   { value: 'project', label: 'Project' },
   { value: 'learning', label: 'Learning' },
 ];
 
-// Interface for API response
-interface ApiResponse {
-  statusCode: number;
-  message: string;
-  result: {
-    id: string;
-    name: string;
-    focus: string;
-    description: string;
-    planType: string;
-  };
+// A field is a line to write on, not a box: a hairline that turns coral when
+// it has focus, like the home focus prompt that leads here. The example text is
+// light and slanted so it never reads as a filled-in answer.
+const LINE =
+  'block w-full border-0 border-b border-foreground/10 bg-transparent px-0 py-2 text-foreground caret-primary outline-none transition-colors placeholder:font-normal placeholder:italic placeholder:text-foreground/35 hover:border-foreground/20 focus:border-primary disabled:cursor-not-allowed disabled:opacity-60';
+const LABEL = 'block text-sm text-muted-foreground';
+
+/** The page around the form, and around the members-only line in its place. */
+function Shell({ onBack, children }: { onBack: () => void; children: ReactNode }) {
+  return (
+    <main className="min-h-screen md:p-8">
+      <div className="mx-auto max-w-2xl">
+        {/* History, not a fixed address: it returns to wherever the user came
+            from (My Plans, home, a plan). */}
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Go back"
+          className={cn(
+            'rounded-sm text-sm text-muted-foreground transition-colors hover:text-foreground',
+            FOCUS_RING,
+          )}
+        >
+          ← Back
+        </button>
+        <h1 className="mb-6 mt-8 text-xl font-medium italic">Create new plan</h1>
+        {children}
+      </div>
+    </main>
+  );
 }
 
 function CreatePlanContent() {
@@ -53,7 +73,7 @@ function CreatePlanContent() {
   // Handle form input changes
   const handleChange = (
     e: React.ChangeEvent<
-      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+      HTMLInputElement | HTMLTextAreaElement
     >
   ) => {
     const { name, value } = e.target;
@@ -109,198 +129,132 @@ function CreatePlanContent() {
     }
   };
 
-  // The members-only state: the same card, with the line in place of the form.
+  const goBack = () => router.back();
+  const locked = isSubmitting || success;
+
+  // The members-only state: the same page, with the line in place of the form.
   if (!canCreate) {
     return (
-      <main className="min-h-screen md:p-8">
-        <div className="max-w-7xl mx-auto flex items-center justify-center h-[calc(100vh-8rem)]">
-          <Card className="w-full max-w-md backdrop-blur-sm shadow-lg border-0 bg-white/5 dark:bg-gray-900/10">
-            <div className="p-8">
-              <button
-                type="button"
-                onClick={() => router.back()}
-                className="group inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-[rgb(247,111,83)] transition-colors mb-4 -ml-1 px-1 py-1 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-[rgb(247,111,83)]/50"
-                aria-label="Go back"
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  className="w-4 h-4 transition-transform group-hover:-translate-x-0.5"
-                  aria-hidden="true"
-                >
-                  <path
-                    fillRule="evenodd"
-                    d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-                Back
-              </button>
-              <h1 className="text-2xl font-bold mb-6 text-center">Create New Plan</h1>
-              <MembersOnlyLine className="text-center text-base" />
-            </div>
-          </Card>
-        </div>
-      </main>
+      <Shell onBack={goBack}>
+        <MembersOnlyLine className="text-base" />
+      </Shell>
     );
   }
 
   return (
-    <main className="min-h-screen md:p-8">
-      <div className="max-w-7xl mx-auto flex items-center justify-center h-[calc(100vh-8rem)]">
-        <Card className="w-full max-w-md backdrop-blur-sm shadow-lg border-0 bg-white/5 dark:bg-gray-900/10">
-          <div className="p-8">
-            {/* Back button — uses router.back() so it returns to wherever the
-                user came from (My Plans, dashboard, etc.). Ghost styling so it
-                doesn't compete with the form; brand-colour on hover. */}
-            <button
-              type="button"
-              onClick={() => router.back()}
-              className="group inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-[rgb(247,111,83)] transition-colors mb-4 -ml-1 px-1 py-1 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-[rgb(247,111,83)]/50"
-              aria-label="Go back"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-                className="w-4 h-4 transition-transform group-hover:-translate-x-0.5"
-                aria-hidden="true"
-              >
-                <path
-                  fillRule="evenodd"
-                  d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
-                  clipRule="evenodd"
-                />
-              </svg>
-              Back
-            </button>
+    <Shell onBack={goBack}>
+      <form onSubmit={handleSubmit} className="space-y-8">
+        <div>
+          <label htmlFor="name" className={LABEL}>
+            Plan name
+          </label>
+          <input
+            type="text"
+            id="name"
+            name="name"
+            value={formData.name}
+            onChange={handleChange}
+            placeholder="Portfolio website"
+            required
+            className={cn(LINE, 'text-3xl font-semibold')}
+            disabled={locked}
+          />
+        </div>
 
-            <h1 className="text-2xl font-bold mb-6 text-center">
-              Create New Plan
-            </h1>
+        <div>
+          <label htmlFor="focus" className={LABEL}>
+            Focus
+          </label>
+          <input
+            type="text"
+            id="focus"
+            name="focus"
+            value={formData.focus}
+            onChange={handleChange}
+            placeholder="Launch it with Next.js"
+            required
+            className={cn(LINE, 'text-xl')}
+            disabled={locked}
+          />
+        </div>
 
-            {error && (
-              <div className="mb-4 p-3 bg-red-500/10 text-red-400 text-base rounded-md">
-                {error}
-              </div>
-            )}
+        <div>
+          <label htmlFor="description" className={LABEL}>
+            Description
+          </label>
+          <textarea
+            id="description"
+            name="description"
+            value={formData.description}
+            onChange={handleChange}
+            placeholder={
+              prefilled
+                ? 'Add a quick description to get started'
+                : 'A personal site for my work and writing'
+            }
+            required
+            rows={3}
+            className={cn(LINE, 'text-note')}
+            disabled={locked}
+          />
+        </div>
 
-            {success && (
-              <div className="mb-4 p-3 bg-green-500/10 text-green-400 text-base rounded-md">
-                Plan created successfully! Redirecting to your new plan...
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="name"
-                  className="block text-base font-medium opacity-80 mb-1"
-                >
-                  Plan Name
-                </label>
-                <input
-                  type="text"
-                  id="name"
-                  name="name"
-                  value={formData.name}
-                  onChange={handleChange}
-                  placeholder="NextJS Portfolio Website"
-                  required
-                  className="w-full px-4 py-2 border rounded-md text-base bg-white/5 border-gray-700 placeholder-gray-500"
-                  disabled={isSubmitting || success}
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="focus"
-                  className="block text-base font-medium opacity-80 mb-1"
-                >
-                  Focus
-                </label>
-                <input
-                  type="text"
-                  id="focus"
-                  name="focus"
-                  value={formData.focus}
-                  onChange={handleChange}
-                  placeholder="Building a modern portfolio website using NextJS..."
-                  required
-                  className="w-full px-4 py-2 border rounded-md text-base bg-white/5 border-gray-700 placeholder-gray-500"
-                  disabled={isSubmitting || success}
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="description"
-                  className="block text-base font-medium opacity-80 mb-1"
-                >
-                  Description
-                </label>
-                <textarea
-                  id="description"
-                  name="description"
-                  value={formData.description}
-                  onChange={handleChange}
-                  placeholder={prefilled ? "Add a quick description to get started..." : "A personal portfolio site with sections for..."}
-                  required
-                  rows={3}
-                  className="w-full px-4 py-2 border rounded-md text-base bg-white/5 border-gray-700 placeholder-gray-500"
-                  disabled={isSubmitting || success}
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="planType"
-                  className="block text-base font-medium opacity-80 mb-1"
-                >
-                  Plan Type
-                </label>
-                <select
-                  id="planType"
-                  name="planType"
-                  value={formData.planType}
-                  onChange={handleChange}
-                  required
-                  className="w-full px-4 py-2 border rounded-md text-base bg-white/5 border-gray-700"
-                  disabled={isSubmitting || success}
-                >
-                  {PLAN_TYPES.map((type) => (
-                    <option key={type.value} value={type.value}>
-                      {type.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={isSubmitting || success}
-                  className="w-full px-4 py-2 rounded-md text-base text-white font-medium transition-colors"
-                  style={{
-                    backgroundColor:
-                      isSubmitting || success
-                        ? 'rgba(247, 111, 83, 0.7)'
-                        : 'rgb(247, 111, 83)',
-                  }}
-                >
-                  {isSubmitting
-                    ? 'Creating...'
-                    : success
-                    ? 'Created!'
-                    : 'Create Plan'}
-                </button>
-              </div>
-            </form>
+        <div className="flex flex-wrap items-center justify-between gap-6">
+          <div className="flex items-baseline gap-5">
+            <span id="plan-type-label" className="text-sm text-muted-foreground">
+              Plan type
+            </span>
+            {/* Text tabs, the chosen one underlined in coral, as the plans
+                panel's filter is. */}
+            <div role="group" aria-labelledby="plan-type-label" className="flex gap-5">
+              {PLAN_TYPES.map(({ value, label }) => {
+                const isChosen = formData.planType === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={isChosen}
+                    onClick={() => setFormData((prev) => ({ ...prev, planType: value }))}
+                    disabled={locked}
+                    className={cn(
+                      'relative h-9 rounded-sm text-base transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+                      FOCUS_RING,
+                      isChosen
+                        ? 'font-medium text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-primary'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </Card>
-      </div>
-    </main>
+
+          <button
+            type="submit"
+            disabled={locked}
+            className={cn(
+              'rounded-control bg-action px-6 py-2 text-base font-medium text-action-foreground transition-colors hover:bg-action/90 focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-60',
+              FOCUS_RING,
+            )}
+          >
+            {isSubmitting ? 'Creating…' : success ? 'Created' : 'Create plan'}
+          </button>
+        </div>
+
+        {error && (
+          <p role="alert" className="text-base text-destructive">
+            {error}
+          </p>
+        )}
+        {success && (
+          <p role="status" className="text-base text-muted-foreground">
+            Plan created. Opening it now…
+          </p>
+        )}
+      </form>
+    </Shell>
   );
 }
 

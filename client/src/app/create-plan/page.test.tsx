@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@/api/client';
 
@@ -26,8 +26,8 @@ import CreatePlan from './page';
 
 const expectMembersOnly = () => {
   expect(screen.getByText(/Members only ·/)).toHaveTextContent('Members only · sign up free');
-  expect(screen.queryByRole('button', { name: 'Create Plan' })).toBeNull();
-  expect(screen.queryByRole('textbox', { name: 'Plan Name' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Create plan' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: 'Plan name' })).toBeNull();
 };
 
 beforeEach(() => {
@@ -43,16 +43,41 @@ describe('Create plan', () => {
     expect(createPlan).not.toHaveBeenCalled();
   });
 
+  it('should create the plan with the type chosen from the tabs', async () => {
+    features = { plan_create: true };
+    createPlan.mockResolvedValue({ id: 'p1' });
+    const user = userEvent.setup();
+    render(<CreatePlan />);
+
+    const types = screen.getByRole('group', { name: 'Plan type' });
+    expect(within(types).getByRole('button', { name: 'Project' })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.type(screen.getByRole('textbox', { name: 'Plan name' }), 'Sourdough');
+    await user.type(screen.getByRole('textbox', { name: 'Focus' }), 'A good crumb');
+    await user.type(screen.getByRole('textbox', { name: 'Description' }), 'Weekend bakes');
+    await user.click(within(types).getByRole('button', { name: 'Learning' }));
+    expect(within(types).getByRole('button', { name: 'Learning' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Create plan' }));
+
+    expect(createPlan).toHaveBeenCalledWith({
+      name: 'Sourdough',
+      focus: 'A good crumb',
+      description: 'Weekend bakes',
+      planType: 'learning',
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('Plan created');
+  });
+
   it('should turn to the members-only state when the server refuses by role', async () => {
     features = { plan_create: true };
     createPlan.mockRejectedValue(new ApiError({ code: 'FEATURE_NOT_IN_ROLE' } as never, 403));
     const user = userEvent.setup();
     render(<CreatePlan />);
 
-    await user.type(screen.getByRole('textbox', { name: 'Plan Name' }), 'Garden');
+    await user.type(screen.getByRole('textbox', { name: 'Plan name' }), 'Garden');
     await user.type(screen.getByRole('textbox', { name: 'Focus' }), 'Beds');
     await user.type(screen.getByRole('textbox', { name: 'Description' }), 'Raised beds');
-    await user.click(screen.getByRole('button', { name: 'Create Plan' }));
+    await user.click(screen.getByRole('button', { name: 'Create plan' }));
 
     expect(createPlan).toHaveBeenCalledTimes(1);
     expectMembersOnly();
